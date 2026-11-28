@@ -112,7 +112,7 @@ REFUSED_EVENTS = frozenset({
 SUBINTERPRETER_EXTENSIONS = frozenset({"_xxsubinterpreters", "_interpreters", "_testcapi", "_testinternalcapi"})
 SUBINTERPRETER_MODULES = frozenset({"concurrent.interpreters", "concurrent.futures.interpreter",
                                     "test.support.interpreters"})
-LIBRARY_PROGRAMS = frozenset({"pandoc", "mineru-kit", "marker_single", "docling"})
+LIBRARY_PROGRAMS = frozenset({"pandoc", "mineru-kit", "marker_single", "docling", "ebook-convert"})
 REQUIRED_TOOLS = frozenset(os.environ.get("TRANSLATE_BOOK_REQUIRED_TOOLS", "").split())
 UNDER_HOME = {"XDG_CONFIG_HOME": ".config", "XDG_CACHE_HOME": ".cache",
               "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"}

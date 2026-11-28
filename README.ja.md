@@ -345,6 +345,8 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 
 その後: マージ → Pandoc で HTML → 目次を挿入 → Calibre で DOCX、EPUB、PDF を生成。
 
+ビルドの最後に形式ごとの結果が一覧表示されます。OK は、そのビルドで生成した形式か、ファイルがすでにあり、生成元の HTML、画像、カバーより古くない形式です。後者のファイルはそのまま残します。SKIPPED は、生成が必要なのに Calibre がインストールされていない形式です。すべての形式が OK か SKIPPED なら、ビルドは 0 で終了します。FAILED は、Calibre はインストールされているものの、その形式を生成できなかったことを示します。ビルドは理由を表示し（最後に Calibre の出力の末尾）、生成できた形式は残したまま、状態 3 で終了します。PDF がほかの理由で失敗した場合はもう一度試し、タイムアウトした場合は再試行しません。Calibre は各形式を作業ディレクトリに書き出し、完成してから正式な名前に変更されるため、変換に失敗しても `book.*` ファイルが新しく作られたり、途中まで書かれたり、置き換えられたりすることはありません。変換を断念するとき（タイムアウト、失敗、Ctrl+C によるビルドの中断）は、作業ディレクトリを削除する前、次の形式に進む前に、Calibre が起動したプロセスがすべて終了しています。`ebook-convert` は PATH 上のものを PATH の順にすべて試し、次に Calibre の一般的なインストール先を探します。探すのはビルドごとに 1 回だけです。
+
 ビルド後も中間ファイルは一時ディレクトリに残るため、問題のある数か所を直すのに書籍全体を再翻訳する必要はありません。該当する `output_chunkNNNN.md` を編集して `python3 scripts/run_state.py record <temp_dir> chunkNNNN` を実行するか、そのファイルを削除してスキルを再実行し、再翻訳させます。`record` はそのチャンクを現在の用語集とソースに一致するものとして記録するので、先に `python3 scripts/run_state.py plan <temp_dir>` を実行してください。用語集やソースの変更によってそのチャンクが再翻訳の対象になっている場合は、その変更も編集に反映するか、代わりに再翻訳します。ソースチャンク自体を編集した場合は、`manifest.json` に変更が記録されるよう先に `convert.py` を再実行してください。そうしないとマージは "Source changed since splitting" で停止します。この再実行では `--strip-page-numbers` などのページ番号フラグを付けないでください。チャンクが存在すると、それらのフラグはチャンクを捨てる代わりに `convert.py` を止めます。再実行では、翻訳後に用語が変わった他のチャンクが再翻訳の対象に並ぶこともあります。その場合、スキルは再翻訳する前に確認します。最後に `merge_and_build.py` を再実行します。`output.md` より新しいチャンクがあれば再マージし、出力を作り直します。`output.md` 自体は編集しないでください。以降の再マージでチャンクから作り直されます。`--cleanup` は `chunk*.md`、`output_chunk*.md`、`input.*`、`output.html` を完全に削除するため、こうした修正はできなくなります。書籍を仕上げ終えたときだけ使ってください。
 
 **注意:** `{book_name}_temp/` は 1 回の翻訳実行のための作業ディレクトリです。タイトル、著者、テンプレート、画像アセットを変更する場合は、新しい一時ディレクトリを使うか、再実行の前に `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してください（以前のビルドが `build_outputs.json` に記録し、その後変更されていない最終成果物 `book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf` と `--export-name` のコピーを削除し、チャンクと翻訳は残します。これらの名前のほかのファイル、たとえば記録を残さない旧バージョンが作った成果物や、その後編集したファイルは、理由を示して残し、エラーで終了します。それらを自分で削除または移動してから、もう一度実行してください）。出力言語を変える場合は翻訳し直しになるため、新しい一時ディレクトリを使ってください。
@@ -364,6 +366,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | `scripts/run_state.py` | 選択的再翻訳のプランナーと `run_state.json` の記録 |
 | `scripts/merge_and_build.py` | チャンクのマージ → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | フォーマット変換用の Calibre ラッパー |
+| `scripts/calibre_runner.py` | Calibre の `ebook-convert` を探し、タイムアウト、失敗、中断のあとに Calibre が起動したプロセスが残らないように実行する |
 | `scripts/template.html` | フローティング目次付きの Web 用 HTML テンプレート |
 | `scripts/template_ebook.html` | 電子書籍用 HTML テンプレート |
 | `tests/baselines/` | パイプライン全体のテスト用にリポジトリに含めたベースライン書籍 |
@@ -374,6 +377,8 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | 問題 | 対処 |
 |---------|----------|
 | `Calibre ebook-convert not found` | Calibre をインストールし、`ebook-convert` が PATH に含まれていることを確認してください |
+| `Calibre's ebook-convert is installed but does not run` | `ebook-convert --version` がエラーになったか、10 秒以内に応答しませんでした。メッセージには見つかった各 `ebook-convert` と問題の内容が示されます。このコマンドを自分で実行して原因を確認するか、Calibre を再インストールしてください |
+| 大きな書籍で `.pdf: FAILED (timed out)` | 一部の Linux ディストリビューションの Calibre パッケージ（Ubuntu 24.04 の Calibre 7.6.0 など）は、約 1000 チャンクの書籍でレンダラーのメモリが尽き、タイムアウトまで止まったままになります。[calibre-ebook.com](https://calibre-ebook.com/download_linux) から Calibre をインストールし、その `ebook-convert` を PATH の先頭に置いて、`merge_and_build.py` をもう一度実行してください。メモリを多く使います。1216 チャンクのテスト用書籍では約 9 GB でした |
 | `Manifest validation failed` | 分割後にソースチャンクが変更されています — `convert.py` を再実行してください |
 | `was created from different source bytes` | 一時ディレクトリが別のソースファイルのものか、別の書籍のファイル名が同じ一時ディレクトリ名になっています — 別の `--temp-root`（スキルのリクエストファイルでは `temp_root`）で変換してください |
 | `temp_root ...: the part ... has characters other than letters, digits ...` | 一時ディレクトリのパスはシェルのコマンドに入るため、英字、数字、`.`、`_`、`-`、`/` しか使えません。そうしたディレクトリを選ぶか、`--temp-root` を指定しないでください |

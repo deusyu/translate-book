@@ -12,6 +12,7 @@ import re
 import glob
 import json
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -24,6 +25,8 @@ from pathlib import Path
 
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest,
                       read_output_text, validate_for_merge)
+from calibre_html_publish import EXIT_TIMED_OUT
+from calibre_runner import CalibreProblem, find_calibre_convert, run_tree
 from convert import (Own, _fenced_code_line_indices, _remove_own_file, _write_atomically,
                      check_cover_file, load_stored_request)
 
@@ -1125,13 +1128,54 @@ def add_toc(temp_dir):
 # Step 7: Generate DOCX/EPUB/PDF with error transparency
 # =============================================================================
 
-def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None):
-    """Generate a specific format using calibre_html_publish.py"""
+FORMAT_OK = "OK"
+FORMAT_SKIPPED = "SKIPPED"
+FORMAT_FAILED = "FAILED"
+FORMAT_TIMED_OUT = "FAILED (timed out)"
+# How much of calibre_html_publish.py's output a failed format shows; it
+# ends with the end of Calibre's own output.
+PUBLISH_OUTPUT_LINES = 40
+# The exit status of a build in which a format failed. 1 is a build that
+# stopped before the formats, and 2 is argparse's usage error.
+EXIT_FORMATS_FAILED = 3
+# How long calibre_html_publish.py gets, once interrupted, to stop Calibre and
+# remove its working directory before it is killed.
+PUBLISHER_STOP_WAIT = 60
+
+
+class CalibreOnce:
+    """Looks for Calibre once, when a format first needs it, and remembers what it found."""
+
+    def __init__(self):
+        self.looked = False
+        self.path = None
+        self.problem = None
+
+    def find(self):
+        if not self.looked:
+            self.looked = True
+            try:
+                self.path = find_calibre_convert()
+            except CalibreProblem as e:
+                self.problem = str(e)
+        return self.path
+
+
+def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, calibre=None):
+    """Generate a specific format using calibre_html_publish.py.
+
+    Returns FORMAT_OK when the file was made, or is there and not older than
+    what it is made from; FORMAT_SKIPPED when it has to be made and Calibre is
+    not installed; FORMAT_TIMED_OUT when Calibre ran out of time; and
+    FORMAT_FAILED otherwise. calibre, a CalibreOnce, is shared by the formats
+    of one build.
+    """
+    calibre = calibre or CalibreOnce()
     output_file = os.path.join(temp_dir, f"book{output_ext}")
     cover = cover if output_ext == '.epub' else None
     if cover and not os.path.isfile(cover):
         print(f"Cover image not found: {cover}")
-        return None
+        return FORMAT_FAILED
 
     if os.path.exists(output_file):
         output_mtime = os.path.getmtime(output_file)
@@ -1154,7 +1198,7 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None):
         if not html_newer and not images_newer and not cover_newer:
             file_size = os.path.getsize(output_file)
             print(f"Skipping {output_ext} - already exists and up to date ({file_size:,} bytes)")
-            return output_file
+            return FORMAT_OK
         else:
             reasons = []
             if html_newer:
@@ -1168,33 +1212,36 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None):
     publish_script = os.path.join(SCRIPT_DIR, "calibre_html_publish.py")
     if not os.path.exists(publish_script):
         print(f"calibre_html_publish.py not found at: {publish_script}")
-        return None
+        return FORMAT_FAILED
 
+    calibre_path = calibre.find()
+    if calibre.problem:
+        print(f"Cannot make {output_ext}: {calibre.problem}")
+        return FORMAT_FAILED
+    if not calibre_path:
+        print(f"Skipping {output_ext} - Calibre ebook-convert not found")
+        return FORMAT_SKIPPED
+
+    cmd = ["python3", publish_script, html_file, "-o", output_file, "--lang", lang_attr,
+           "--calibre", calibre_path]
+    if cover:
+        cmd.extend(["--cover", cover])
     try:
-        cmd = ["python3", publish_script, html_file, "-o", output_file, "--lang", lang_attr]
-        if cover:
-            cmd.extend(["--cover", cover])
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-
-        if os.path.exists(output_file):
-            _record_outputs(temp_dir, f"book{output_ext}")
-            file_size = os.path.getsize(output_file)
-            return output_file
-        else:
-            print(f"Failed to generate {output_ext}")
-            if result.stdout:
-                print(f"  stdout: {result.stdout[-500:]}")
-            return None
-    except subprocess.CalledProcessError as e:
-        print(f"Failed to generate {output_ext}")
-        if e.stdout:
-            print(f"  stdout: {e.stdout[-500:]}")
-        if e.stderr:
-            print(f"  stderr: {e.stderr[-500:]}")
-        return None
-    except Exception as e:
+        # Interrupted, the publisher stops Calibre and removes its working
+        # directory itself; SIGKILL would leave both behind.
+        result = run_tree(cmd, stop_signal=signal.SIGINT, stop_wait=PUBLISHER_STOP_WAIT)
+    except OSError as e:
         print(f"Error generating {output_ext}: {e}")
-        return None
+        return FORMAT_FAILED
+
+    if result.returncode == 0 and os.path.isfile(output_file):
+        _record_outputs(temp_dir, f"book{output_ext}")
+        return FORMAT_OK
+    print(f"Failed to generate {output_ext} (calibre_html_publish.py exited {result.returncode}):")
+    for output in (result.stdout, result.stderr):
+        for line in output.rstrip().splitlines()[-PUBLISH_OUTPUT_LINES:]:
+            print(f"  {line}")
+    return FORMAT_TIMED_OUT if result.returncode == EXIT_TIMED_OUT else FORMAT_FAILED
 
 
 def _metadata_title(title):
@@ -1209,8 +1256,15 @@ def _metadata_title(title):
     return title
 
 
+FORMAT_EXTS = ('.docx', '.epub', '.pdf')
+
+
 def generate_formats(temp_dir, lang_attr, cover=None):
-    """Generate DOCX, EPUB, and PDF with result summary"""
+    """Generate DOCX, EPUB, and PDF; print a summary and return {ext: status}.
+
+    A status is FORMAT_OK, FORMAT_SKIPPED, FORMAT_FAILED or FORMAT_TIMED_OUT,
+    as generate_format() returns it for that format alone.
+    """
     print("=== Generating output formats ===")
 
     html_file = os.path.join(temp_dir, "book_doc.html")
@@ -1220,33 +1274,31 @@ def generate_formats(temp_dir, lang_attr, cover=None):
             html_file = max(html_files, key=os.path.getmtime)
         else:
             print("No HTML files found for format generation")
-            return
+            return {ext: FORMAT_FAILED for ext in FORMAT_EXTS}
 
     results = {}
-    for ext in ['.docx', '.epub', '.pdf']:
-        result = generate_format(html_file, temp_dir, ext, lang_attr, cover=cover)
-        if not result and ext == '.pdf':
+    calibre = CalibreOnce()
+    for ext in FORMAT_EXTS:
+        status = generate_format(html_file, temp_dir, ext, lang_attr, cover=cover, calibre=calibre)
+        if status == FORMAT_FAILED and ext == '.pdf' and calibre.path:
             # Calibre's PDF renderer (Qt WebEngine) fails intermittently on
             # macOS with GPU backend errors; a second run usually succeeds.
+            # A conversion that timed out is not tried again.
             print("Retrying .pdf once")
-            result = generate_format(html_file, temp_dir, ext, lang_attr, cover=cover)
-        if result:
-            file_size = os.path.getsize(result)
-            results[ext] = ('OK', f"{file_size:,} bytes")
-        else:
-            results[ext] = ('FAILED', '')
+            status = generate_format(html_file, temp_dir, ext, lang_attr, cover=cover, calibre=calibre)
+        results[ext] = status
 
-    # Print summary table
     print("\nFormat results:")
-    has_failures = False
-    for ext, (status, detail) in results.items():
-        if status == 'OK':
-            print(f"  {ext}: {status} ({detail})")
+    for ext, status in results.items():
+        if status == FORMAT_OK:
+            print(f"  {ext}: {status} ({os.path.getsize(os.path.join(temp_dir, 'book' + ext)):,} bytes)")
+        elif status == FORMAT_SKIPPED:
+            print(f"  {ext}: {status} (Calibre is not installed)")
         else:
             print(f"  {ext}: {status}")
-            has_failures = True
-
-    return not has_failures
+    if FORMAT_SKIPPED in results.values():
+        print("Install Calibre (https://calibre-ebook.com/) to make DOCX, EPUB and PDF.")
+    return results
 
 
 # Files the pipeline keeps in temp_dir under the name the HTML alias of these
@@ -1780,7 +1832,9 @@ def main():
     add_toc(temp_dir)
 
     # Step 7: Generate formats
-    all_formats_ok = generate_formats(temp_dir, lang_cfg['lang_attr'], cover=cover)
+    format_results = generate_formats(temp_dir, lang_cfg['lang_attr'], cover=cover)
+    all_formats_ok = all(status == FORMAT_OK for status in format_results.values())
+    failed = [ext for ext, status in format_results.items() if status not in (FORMAT_OK, FORMAT_SKIPPED)]
 
     if export_name:
         if all_formats_ok:
@@ -1790,24 +1844,33 @@ def main():
                 for name in aliases:
                     print(f"  {name}")
         else:
-            print("\nSkipping export aliases — some formats failed.")
+            print("\nSkipping export aliases — some formats were not made.")
 
-    print("\n=== Build Complete ===")
-    print(f"All outputs saved to: {temp_dir}")
+    if failed:
+        print(f"\n=== Build finished, but {', '.join(failed)} failed ===")
+        print(f"The other outputs are saved to: {temp_dir}")
+    else:
+        print("\n=== Build Complete ===")
+        print(f"All outputs saved to: {temp_dir}")
 
     # List generated files
     for ext in ['book.html', 'book_doc.html', 'book.docx', 'book.epub', 'book.pdf']:
         filepath = os.path.join(temp_dir, ext)
         if os.path.exists(filepath):
             size = os.path.getsize(filepath)
-            print(f"  {ext}: {size:,} bytes")
+            earlier = format_results.get(os.path.splitext(ext)[1], FORMAT_OK) != FORMAT_OK
+            print(f"  {ext}: {size:,} bytes" + (" (from an earlier build, not made by this one)" if earlier else ""))
 
     # Cleanup intermediate artifacts if requested (skip if any format failed)
     if args.cleanup:
         if all_formats_ok:
             cleanup_intermediate_files(temp_dir)
         else:
-            print("\nSkipping cleanup — some formats failed. Intermediate files kept for diagnosis/retry.")
+            print("\nSkipping cleanup — some formats were not made. Intermediate files kept for diagnosis/retry.")
+
+    if failed:
+        print(f"\nError: {', '.join(failed)} could not be made; the reason is under \"Failed to generate\" above.")
+        sys.exit(EXIT_FORMATS_FAILED)
 
 
 def cleanup_intermediate_files(temp_dir):
