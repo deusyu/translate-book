@@ -521,7 +521,16 @@ def _empty_own_dir(fd):
     for name in os.listdir(fd):
         try:
             if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
-                shutil.rmtree(name, dir_fd=fd, ignore_errors=True)
+                sub_fd = os.open(
+                    name,
+                    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                    dir_fd=fd,
+                )
+                try:
+                    _empty_own_dir(sub_fd)
+                finally:
+                    os.close(sub_fd)
+                os.rmdir(name, dir_fd=fd)
             else:
                 os.unlink(name, dir_fd=fd)
         except OSError:
