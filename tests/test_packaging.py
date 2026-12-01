@@ -1317,9 +1317,10 @@ class DirectoryRemovalTest(unittest.TestCase):
     It lists the rmtree, rmdir and removedirs calls it finds in scripts/*.py by
     name, and expects only the two in convert.OwnDir: an OwnDir is one this
     run created new (mkdtemp, or mkdir of a name that is not taken) and holds
-    open, and remove() empties it through that descriptor, where rmtree runs
-    with dir_fd on what is inside, and rmdir removes it only while its path
-    still leads to it. A new call fails it until the list here changes, so it
+    open, and remove() empties it through that descriptor — opening each
+    subdirectory relative to its parent descriptor, emptying it recursively,
+    then calling rmdir with dir_fd — and rmdir removes the root only while
+    its path still leads to it. A new call fails it until the list here changes, so it
     gets a look in review. It is not a proof: a call made through another name
     or getattr gets past it.
     """
@@ -1346,7 +1347,7 @@ class DirectoryRemovalTest(unittest.TestCase):
     def test_directories_are_removed_only_through_own_dir(self):
         removals = {path.name: sorted(self.removals(path)) for path in sorted(SCRIPT_DIR.glob("*.py"))}
         self.assertEqual({name: calls for name, calls in removals.items() if calls},
-                         {"convert.py": sorted([("_remove_own_dir", "rmdir", False), ("_empty_own_dir", "rmtree", True)])})
+                         {"convert.py": sorted([("_remove_own_dir", "rmdir", False), ("_empty_own_dir", "rmdir", True)])})
 
 
 if __name__ == "__main__":

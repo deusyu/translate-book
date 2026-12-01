@@ -4121,5 +4121,27 @@ class SplitResumeTests(unittest.TestCase):
                 manifest.save_manifest(str(self.temp), {"chunk_count": 0, "source_hash": "", "chunks": []})
         self.assertEqual(sorted(p.name for p in self.temp.iterdir()), ["input.md", "manifest.json"])
 
+
+class EmptyOwnDirTests(unittest.TestCase):
+    def test_remove_nested_subdirs_without_rmtree_dir_fd(self):
+        with tempfile.TemporaryDirectory() as parent:
+            target = Path(parent) / "work"
+            own = convert.OwnDir.make(str(target))
+            (target / "images" / "nested").mkdir(parents=True)
+            (target / "images" / "a.png").write_bytes(b"png")
+            (target / "images" / "nested" / "b.png").write_bytes(b"png2")
+            (target / "index.html").write_text("<html></html>", encoding="utf-8")
+
+            def _old_py_rmtree(*args, **kwargs):
+                if "dir_fd" in kwargs:
+                    raise TypeError("rmtree() got an unexpected keyword argument 'dir_fd'")
+                raise AssertionError("rmtree should not be called by _empty_own_dir")
+
+            with mock.patch.object(convert.shutil, "rmtree", side_effect=_old_py_rmtree):
+                own.remove()
+
+            self.assertFalse(target.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
