@@ -55,7 +55,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **Agent 运行环境** — 任何支持 Agent Skills、能从 Skill 里派出子 agent 的 agent（见[兼容性](#兼容性)）
 - **Calibre** — `ebook-convert` 命令可用（[下载](https://calibre-ebook.com/)）
 - **Pandoc** — 用于 HTML↔Markdown 转换（[下载](https://pandoc.org/)）
-- **Python 3**，需要：
+- **Python 3.9 及以上**（macOS 上 Xcode 命令行工具自带的 `/usr/bin/python3`，即 3.9.6，就能用），需要：
   - `pypandoc` — 可选（`pip install pypandoc`）；没有时直接调用 `pandoc` 命令
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
 - **版面感知 PDF 解析器** — 可选，仅用于把公式、表格密集的 PDF 预先转成 Markdown；支持的解析器见[第一步](#第一步转换)中的表格

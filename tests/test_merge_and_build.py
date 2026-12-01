@@ -19,6 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from compat import enter_context
+
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
@@ -83,8 +85,8 @@ class ConvertWithPandocTests(unittest.TestCase):
 
 class GenerateFormatTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
-                                            return_value="/x/ebook-convert"))
+        enter_context(self, mock.patch.object(merge_and_build, "find_calibre_convert",
+                                              return_value="/x/ebook-convert"))
 
     def _write_file(self, path, content="data"):
         Path(path).write_text(content, encoding="utf-8")
@@ -428,8 +430,8 @@ class ExportAliasTests(unittest.TestCase):
 
 class OutputsRecordTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
-                                            return_value="/x/ebook-convert"))
+        enter_context(self, mock.patch.object(merge_and_build, "find_calibre_convert",
+                                              return_value="/x/ebook-convert"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -2079,8 +2081,8 @@ class FormatResultTests(unittest.TestCase):
     """What a build reports, and how it exits, when a format is not made."""
 
     def setUp(self):
-        self.find = self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
-                                                        return_value="/x/ebook-convert"))
+        self.find = enter_context(self, mock.patch.object(merge_and_build, "find_calibre_convert",
+                                                          return_value="/x/ebook-convert"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.temp_dir = tmp.name

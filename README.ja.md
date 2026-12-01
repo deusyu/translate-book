@@ -55,7 +55,7 @@ Merge → Pandoc → HTML (with TOC) → Calibre → DOCX / EPUB / PDF
 - **エージェント実行環境** — Agent Skills に対応し、スキルからサブエージェントを起動できるエージェント（[互換性](#互換性) を参照）
 - **Calibre** — `ebook-convert` コマンドが使えること（[ダウンロード](https://calibre-ebook.com/)）
 - **Pandoc** — HTML↔Markdown 変換に使用（[ダウンロード](https://pandoc.org/)）
-- **Python 3** と以下のパッケージ:
+- **Python 3.9 以上**（macOS の Xcode コマンドラインツールに付属する `/usr/bin/python3`（3.9.6）で動きます）と以下のパッケージ:
   - `pypandoc` — 任意（`pip install pypandoc`）。ない場合は `pandoc` コマンドを直接呼び出します
   - `beautifulsoup4` — 任意。目次生成の精度が上がります（`pip install beautifulsoup4`）
 - **レイアウトを理解する PDF パーサー** — 任意。数式や表の多い PDF を事前に Markdown へ抽出する場合のみ。対応パーサーは [ステップ 1](#ステップ-1変換) の表を参照
