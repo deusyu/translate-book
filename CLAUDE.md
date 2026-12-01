@@ -18,6 +18,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper
+- `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group however the call ends
 - `scripts/template.html`, `scripts/template_ebook.html` — HTML templates
 
 ## Prerequisites
@@ -26,14 +27,20 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
   command line, and `tests/process_guard.py`, stops at once with a message that points to WSL
   (Windows Subsystem for Linux). `tests/test_platform.py` and `tests/test_process_guard.py`
   check this.
-- **Python 3.12+** — the version CI runs.
+- **Python 3.12+** — the oldest version CI runs. CI has three jobs: Linux with Python 3.12;
+  Linux with Python 3.15 and python-markdown; macOS with Python 3.15.
 - **Unit tests need nothing else.** Every third-party import in `scripts/` is guarded
   (`try/except ImportError` or function-local), so the suite runs on a bare stdlib.
-  Tests that need Pandoc or zsh skip without them; CI installs both and sets
-  `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, which makes those tests fail instead.
+  Tests that need Pandoc or zsh skip without them; every CI job has both and sets
+  `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, which makes those tests fail instead. The job
+  that installs python-markdown adds `python-markdown` to that list, so its test fails instead of
+  skipping too.
 - **The full pipeline additionally needs** Calibre (`ebook-convert`) and Pandoc binaries,
   plus the `beautifulsoup4` and `markdown` packages (`pypandoc` is optional: `convert.py` calls the `pandoc` binary without it). Missing pieces degrade
-  individual output formats rather than failing the run.
+  individual output formats rather than failing the run: without Calibre, the DOCX, EPUB and
+  PDF that have to be made are SKIPPED and `merge_and_build.py` exits 0. A format that Calibre
+  is installed for but cannot make is FAILED, and `merge_and_build.py` exits 3 once it has
+  built the rest.
 
 ## Testing changes
 

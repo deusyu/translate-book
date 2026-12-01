@@ -18,8 +18,8 @@ raised, if any, and for TEST_RUNS how the test ended. The attempt
 this probe got.
 
 asyncio and concurrent.futures are imported only where an attempt uses them:
-on Python 3.14 they load _interpreters, and process_guard refuses to start
-once that is loaded.
+from Python 3.14 on, which includes the 3.15 that CI runs, they load
+_interpreters, and process_guard refuses to start once that is loaded.
 """
 import _imp
 import builtins

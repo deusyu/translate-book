@@ -37,25 +37,21 @@ if os.name == "nt":
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
 
-def find_calibre_convert():
-    """Find ebook-convert command from Calibre installation"""
-    possible_paths = [
-        "/Applications/calibre.app/Contents/MacOS/ebook-convert",
-        "/usr/bin/ebook-convert",
-        "/usr/local/bin/ebook-convert",
-        "ebook-convert"  # If in PATH
-    ]
+from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
 
-    for path in possible_paths:
-        try:
-            result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
-            if result.returncode == 0:
-                print(f"Found Calibre ebook-convert: {path}")
-                return path
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            continue
 
-    return None
+def require_calibre():
+    """find_calibre_convert(), or exit 1 saying whether Calibre is missing or does not run."""
+    try:
+        calibre_path = find_calibre_convert()
+    except CalibreProblem as e:
+        print(f"Error: {e}")
+        sys.exit(1)
+    if not calibre_path:
+        print("Error: Calibre ebook-convert not found")
+        print("Please install Calibre: https://calibre-ebook.com/")
+        sys.exit(1)
+    return calibre_path
 
 
 def convert_to_htmlz(input_file, htmlz_file, calibre_path):
@@ -63,7 +59,7 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path):
     try:
         print(f"Converting {input_file} to HTMLZ...")
         cmd = [calibre_path, input_file, htmlz_file]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = run_tree(cmd, 600)
 
         if result.returncode == 0:
             file_size = os.path.getsize(htmlz_file)
@@ -72,7 +68,7 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path):
         else:
             print(f"HTMLZ conversion failed: {result.stderr}")
             return False
-    except subprocess.TimeoutExpired:
+    except TimedOut:
         print("HTMLZ conversion timed out")
         return False
     except Exception as e:
@@ -3123,11 +3119,7 @@ def main():
             os.path.isfile(os.path.join(d, "input.html")) for d in (
                 build_temp_dir(input_file, request["temp_root"]),
                 legacy_temp_dir(input_file, request["temp_root"]))):
-        calibre_path = find_calibre_convert()
-        if not calibre_path:
-            print("Error: Calibre ebook-convert not found")
-            print("Please install Calibre: https://calibre-ebook.com/")
-            sys.exit(1)
+        calibre_path = require_calibre()
 
     temp_dir = None
     succeeded = False
@@ -3202,11 +3194,7 @@ def main():
                                               detect_page_numbers=detect_page_numbers):
                 sys.exit(1)
         else:
-            calibre_path = calibre_path or find_calibre_convert()
-            if not calibre_path:
-                print("Error: Calibre ebook-convert not found")
-                print("Please install Calibre: https://calibre-ebook.com/")
-                sys.exit(1)
+            calibre_path = calibre_path or require_calibre()
 
             # Never next to the source: that path may be the user's own
             # <book>.htmlz, which Calibre would overwrite and we would delete.

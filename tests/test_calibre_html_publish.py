@@ -14,6 +14,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import calibre_html_publish  # noqa: E402
+import calibre_runner  # noqa: E402
 import merge_and_build  # noqa: E402
 
 # Characters that are special in HTML, and a backslash.
@@ -92,16 +93,16 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             output_file = Path(temp_dir) / "output.epub"
             input_html.write_text("<html><head><title>Book</title></head></html>", encoding="utf-8")
 
-            def fake_run(cmd, capture_output, text, timeout):
+            def fake_run(cmd, timeout):
                 output_file.write_text("epub", encoding="utf-8")
-                return mock.Mock(returncode=0, stderr="")
+                return mock.Mock(returncode=0, stdout="", stderr="")
 
             with mock.patch.object(
                 calibre_html_publish, "find_calibre_convert", return_value="/usr/bin/ebook-convert"
             ), mock.patch.object(
                 calibre_html_publish, "extract_html_metadata", return_value=("Book", "Author")
             ), mock.patch.object(
-                calibre_html_publish.subprocess, "run", side_effect=fake_run
+                calibre_html_publish, "run_tree", side_effect=fake_run
             ) as run_mock:
                 ok = calibre_html_publish.convert_html_with_calibre(
                     str(input_html), str(output_file), "epub", timeout=12, lang="ja"
@@ -135,16 +136,16 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            def fake_run(cmd, capture_output, text, timeout):
+            def fake_run(cmd, timeout):
                 output_file.write_text("epub", encoding="utf-8")
-                return mock.Mock(returncode=0, stderr="")
+                return mock.Mock(returncode=0, stdout="", stderr="")
 
             with mock.patch.object(
                 calibre_html_publish, "find_calibre_convert", return_value="/usr/bin/ebook-convert"
             ), mock.patch.object(
                 calibre_html_publish, "extract_html_metadata", return_value=("Book", "Author")
             ), mock.patch.object(
-                calibre_html_publish.subprocess, "run", side_effect=fake_run
+                calibre_html_publish, "run_tree", side_effect=fake_run
             ) as run_mock:
                 ok = calibre_html_publish.convert_html_with_calibre(
                     str(input_html), str(output_file), "epub", timeout=12, lang="zh-CN"
@@ -167,16 +168,16 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             input_html.write_text("<html><head><title>Book</title></head></html>", encoding="utf-8")
             cover_file.write_text("img", encoding="utf-8")
 
-            def fake_run(cmd, capture_output, text, timeout):
+            def fake_run(cmd, timeout):
                 output_file.write_text("epub", encoding="utf-8")
-                return mock.Mock(returncode=0, stderr="")
+                return mock.Mock(returncode=0, stdout="", stderr="")
 
             with mock.patch.object(
                 calibre_html_publish, "find_calibre_convert", return_value="/usr/bin/ebook-convert"
             ), mock.patch.object(
                 calibre_html_publish, "extract_html_metadata", return_value=("Book", "Author")
             ), mock.patch.object(
-                calibre_html_publish.subprocess, "run", side_effect=fake_run
+                calibre_html_publish, "run_tree", side_effect=fake_run
             ) as run_mock:
                 ok = calibre_html_publish.convert_html_with_calibre(
                     str(input_html),
@@ -193,9 +194,9 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             self.assertIn(str(cover_file), cmd)
 
     def test_passes_the_whole_title_and_author_for_every_format(self):
-        def fake_run(cmd, capture_output, text, timeout):
+        def fake_run(cmd, timeout):
             Path(cmd[2]).write_text("x", encoding="utf-8")
-            return mock.Mock(returncode=0, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
 
         with tempfile.TemporaryDirectory() as temp_dir:
             book = Path(temp_dir) / "book_doc.html"
@@ -206,7 +207,7 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
                     with mock.patch.object(sys, "argv", argv), mock.patch.object(
                         calibre_html_publish, "find_calibre_convert", return_value="ebook-convert"
                     ), mock.patch.object(
-                        calibre_html_publish.subprocess, "run", side_effect=fake_run
+                        calibre_html_publish, "run_tree", side_effect=fake_run
                     ) as run_mock, contextlib.redirect_stdout(io.StringIO()):
                         calibre_html_publish.main()
 
@@ -230,19 +231,19 @@ class WorkingDirectoryTests(unittest.TestCase):
         self.seen = []
 
     def convert(self, calibre=None):
-        def run(cmd, capture_output, text, timeout):
+        def run(cmd, timeout):
             work = Path(cmd[1]).parent
             self.seen.append((Path(cmd[1]), sorted(p.relative_to(work).as_posix() for p in work.rglob("*"))))
             if calibre:
                 return calibre(cmd)
             Path(cmd[2]).write_text("x", encoding="utf-8")
-            return mock.Mock(returncode=0, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
 
         out = io.StringIO()
         argv = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / "book.docx")]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(
             calibre_html_publish, "find_calibre_convert", return_value="ebook-convert"
-        ), mock.patch.object(calibre_html_publish.subprocess, "run", side_effect=run), \
+        ), mock.patch.object(calibre_html_publish, "run_tree", side_effect=run), \
                 contextlib.redirect_stdout(out):
             try:
                 calibre_html_publish.main()
@@ -282,7 +283,7 @@ class WorkingDirectoryTests(unittest.TestCase):
 
     def test_the_working_directory_goes_when_the_conversion_fails(self):
         def fails(cmd):
-            return mock.Mock(returncode=1, stderr="Calibre failed")
+            return mock.Mock(returncode=1, stdout="", stderr="Calibre failed")
 
         def crashes(cmd):
             raise OSError("ebook-convert crashed")
@@ -304,17 +305,133 @@ class WorkingDirectoryTests(unittest.TestCase):
             work.mkdir()
             (work / "theirs.txt").write_text("theirs", encoding="utf-8")
             Path(cmd[2]).write_text("x", encoding="utf-8")
-            return mock.Mock(returncode=0, stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
 
         code, out = self.convert(swap)
 
-        self.assertEqual(code, 0)
+        # What Calibre wrote went into the directory put in its place, so
+        # there is no finished file to rename over the output.
+        self.assertEqual(code, 1)
+        self.assertFalse((self.root / "book.docx").exists())
         work = self.seen[0][0].parent
-        self.assertEqual((work / "theirs.txt").read_text(encoding="utf-8"), "theirs")
+        self.assertEqual(sorted(p.name for p in work.iterdir()), ["book.docx", "theirs.txt"])
         self.assertIn(f"Warning: {work} was left as it is", out)
         # The run's own directory, emptied through the descriptor it held.
         self.assertEqual(list((self.root / "moved").iterdir()), [])
 
+    def test_calibre_writes_under_the_output_name_in_the_working_directory(self):
+        (self.root / "book.docx").write_text("earlier", encoding="utf-8")
+        before = self.tree()
+        written = []
 
-if __name__ == "__main__":
-    unittest.main()
+        def calibre(cmd):
+            written.append(Path(cmd[2]))
+            Path(cmd[2]).write_text("new", encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        code, _ = self.convert(calibre)
+
+        self.assertEqual(code, 0)
+        # Calibre picks the format by the extension, so the name is kept.
+        self.assertEqual(written[0].name, "book.docx")
+        self.assertEqual(written[0].parent, self.seen[0][0].parent)
+        self.assertEqual((self.root / "book.docx").read_text(encoding="utf-8"), "new")
+        self.assertEqual(self.tree(), before)
+
+    def test_a_failed_conversion_leaves_the_earlier_output_and_shows_calibres_output(self):
+        (self.root / "book.docx").write_text("earlier", encoding="utf-8")
+        before = self.tree()
+
+        def half_written(cmd):
+            Path(cmd[2]).write_text("half", encoding="utf-8")
+            stderr = "".join(f"line {i}\n" for i in range(60)) + "Traceback: it broke\n"
+            return mock.Mock(returncode=1, stdout="progress\n", stderr=stderr)
+
+        code, out = self.convert(half_written)
+
+        self.assertEqual(code, 1)
+        self.assertEqual((self.root / "book.docx").read_text(encoding="utf-8"), "earlier")
+        self.assertEqual(self.tree(), before)
+        self.assertIn("failed with exit status 1", out)
+        self.assertIn("Traceback: it broke", out)
+        self.assertNotIn("line 10\n", out)
+        # stderr comes last, so the tail merge_and_build.py shows keeps it.
+        self.assertLess(out.index("progress"), out.index("Traceback: it broke"))
+
+    def test_a_conversion_that_times_out_exits_with_its_own_status_and_shows_calibres_output(self):
+        before = self.tree()
+
+        def hangs(cmd):
+            Path(cmd[2]).write_text("half", encoding="utf-8")
+            stdout = "Rendering 1 HTML files\n" + "".join(f"progress {i}\n" for i in range(60))
+            stderr = "".join(f"js: warning {i}\n" for i in range(60))
+            raise calibre_runner.TimedOut(600, stdout, stderr + "V8 process OOM (Oilpan: Unprotecting memory.).\n")
+
+        code, out = self.convert(hangs)
+
+        self.assertEqual(code, calibre_html_publish.EXIT_TIMED_OUT)
+        self.assertEqual(self.tree(), before)
+        # merge_and_build.py shows only the tail of this output; the reason must be in it.
+        tail = "\n".join(out.splitlines()[-merge_and_build.PUBLISH_OUTPUT_LINES:])
+        self.assertIn("still converting after 600 seconds", tail)
+        self.assertIn("V8 process OOM", tail)
+        self.assertIn("progress 59", out)
+
+    def test_an_empty_file_is_not_a_finished_conversion(self):
+        (self.root / "book.docx").write_text("earlier", encoding="utf-8")
+        before = self.tree()
+
+        def empty(cmd):
+            Path(cmd[2]).write_bytes(b"")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        code, out = self.convert(empty)
+
+        self.assertEqual(code, 1)
+        self.assertEqual((self.root / "book.docx").read_text(encoding="utf-8"), "earlier")
+        self.assertEqual(self.tree(), before)
+        self.assertIn("the DOCX file it wrote is empty", out)
+
+    def test_an_ebook_convert_given_by_the_caller_is_not_looked_for_again(self):
+        argv = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / "book.docx"),
+                "--calibre", "/given/ebook-convert"]
+        commands = []
+
+        def calibre(cmd, timeout):
+            commands.append(cmd)
+            Path(cmd[2]).write_text("x", encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(calibre_html_publish, "find_calibre_convert") as find, \
+                mock.patch.object(calibre_html_publish, "run_tree", side_effect=calibre), \
+                contextlib.redirect_stdout(io.StringIO()):
+            calibre_html_publish.main()
+        find.assert_not_called()
+        self.assertEqual(commands[0][0], "/given/ebook-convert")
+
+    def run_main_finding(self, **find):
+        out = io.StringIO()
+        argv = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / "book.pdf")]
+        before = self.tree()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(calibre_html_publish, "find_calibre_convert", **find), \
+                mock.patch.object(calibre_html_publish, "run_tree") as run_mock, \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+            calibre_html_publish.main()
+        run_mock.assert_not_called()
+        self.assertEqual(self.tree(), before)
+        return raised.exception.code, out.getvalue()
+
+    def test_without_calibre_it_exits_with_its_own_status(self):
+        code, out = self.run_main_finding(return_value=None)
+        self.assertEqual(code, calibre_html_publish.EXIT_NO_CALIBRE)
+        self.assertIn("Calibre ebook-convert not found. Please install Calibre", out)
+
+    def test_a_calibre_that_does_not_run_is_a_failure_not_a_missing_calibre(self):
+        problem = calibre_runner.CalibreProblem("Calibre's ebook-convert is installed but does not run: "
+                                         "/x/ebook-convert did not answer --version within 10 seconds")
+        code, out = self.run_main_finding(side_effect=problem)
+        self.assertEqual(code, 1)
+        self.assertIn("/x/ebook-convert did not answer --version within 10 seconds", out)
+        self.assertNotIn("Please install", out)

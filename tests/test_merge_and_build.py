@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -23,6 +24,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import calibre_html_publish  # noqa: E402
 import merge_and_build  # noqa: E402
 
 
@@ -80,6 +82,10 @@ class ConvertWithPandocTests(unittest.TestCase):
 
 
 class GenerateFormatTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
+                                            return_value="/x/ebook-convert"))
+
     def _write_file(self, path, content="data"):
         Path(path).write_text(content, encoding="utf-8")
 
@@ -95,12 +101,12 @@ class GenerateFormatTests(unittest.TestCase):
             self._set_mtime(html_file, 100)
             self._set_mtime(output_file, 200)
 
-            with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
+            with mock.patch.object(merge_and_build, "run_tree") as run_mock:
                 result = merge_and_build.generate_format(
                     html_file, temp_dir, ".epub", "zh-CN"
                 )
 
-            self.assertEqual(result, output_file)
+            self.assertEqual(result, merge_and_build.FORMAT_OK)
             run_mock.assert_not_called()
 
     def test_rebuilds_when_image_assets_are_newer(self):
@@ -120,15 +126,15 @@ class GenerateFormatTests(unittest.TestCase):
             self._set_mtime(image_file, 300)
 
             with mock.patch.object(
-                merge_and_build.subprocess,
-                "run",
-                return_value=SimpleNamespace(stdout="", stderr=""),
+                merge_and_build,
+                "run_tree",
+                return_value=SimpleNamespace(returncode=0, stdout="", stderr=""),
             ) as run_mock:
                 result = merge_and_build.generate_format(
                     html_file, temp_dir, ".epub", "zh-CN"
                 )
 
-            self.assertEqual(result, output_file)
+            self.assertEqual(result, merge_and_build.FORMAT_OK)
             run_mock.assert_called_once()
             cmd = run_mock.call_args.args[0]
             self.assertEqual(cmd[0], "python3")
@@ -154,15 +160,15 @@ class GenerateFormatTests(unittest.TestCase):
             self._set_mtime(cover_file, 300)
 
             with mock.patch.object(
-                merge_and_build.subprocess,
-                "run",
-                return_value=SimpleNamespace(stdout="", stderr=""),
+                merge_and_build,
+                "run_tree",
+                return_value=SimpleNamespace(returncode=0, stdout="", stderr=""),
             ) as run_mock:
                 result = merge_and_build.generate_format(
                     html_file, temp_dir, ".epub", "zh-CN", cover=cover_file
                 )
 
-            self.assertEqual(result, output_file)
+            self.assertEqual(result, merge_and_build.FORMAT_OK)
             run_mock.assert_called_once()
             cmd = run_mock.call_args.args[0]
             self.assertIn("--cover", cmd)
@@ -422,6 +428,8 @@ class ExportAliasTests(unittest.TestCase):
 
 class OutputsRecordTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
+                                            return_value="/x/ebook-convert"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -448,12 +456,13 @@ class OutputsRecordTests(unittest.TestCase):
         for name in ["book_doc.html", "book.pdf"]:
             os.utime(self.temp_dir / name, (200, 200))
 
-        with mock.patch.object(merge_and_build.subprocess, "run") as run_mock, \
+        with mock.patch.object(merge_and_build, "run_tree") as run_mock, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(merge_and_build.convert_md_to_html(
                 str(self.temp_dir), "Title", merge_and_build.get_lang_config("zh")))
-            self.assertTrue(merge_and_build.generate_format(
-                str(self.temp_dir / "book_doc.html"), str(self.temp_dir), ".pdf", "zh-CN"))
+            self.assertEqual(merge_and_build.generate_format(
+                str(self.temp_dir / "book_doc.html"), str(self.temp_dir), ".pdf", "zh-CN"),
+                merge_and_build.FORMAT_OK)
 
         run_mock.assert_not_called()
         self.assertIsNone(_recorded(self.temp_dir))
@@ -535,21 +544,21 @@ class OutputsRecordTests(unittest.TestCase):
         (self.temp_dir / "book_doc.html").write_text("<html></html>", encoding="utf-8")
         made = []
 
-        def calibre(cmd, check, capture_output, text):
+        def calibre(cmd, **kwargs):
             output = Path(cmd[4])
             made.append(output.name)
             if output.name == "book.pdf" and made.count("book.pdf") == 1:
-                raise subprocess.CalledProcessError(1, cmd, "", "GPU error")
+                return SimpleNamespace(returncode=1, stdout="", stderr="GPU error")
             output.write_bytes(b"made from " + cmd[2].encode())
             if output.name == "book.epub":
-                raise subprocess.CalledProcessError(1, cmd, "", "half written")
-            return SimpleNamespace(stdout="", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="half written")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with mock.patch.object(merge_and_build.subprocess, "run", side_effect=calibre), \
+        with mock.patch.object(merge_and_build, "run_tree", side_effect=calibre), \
                 contextlib.redirect_stdout(io.StringIO()):
-            ok = merge_and_build.generate_formats(str(self.temp_dir), "zh-CN")
+            results = merge_and_build.generate_formats(str(self.temp_dir), "zh-CN")
 
-        self.assertFalse(ok)
+        self.assertEqual(results, {".docx": "OK", ".epub": "FAILED", ".pdf": "OK"})
         self.assertEqual(made, ["book.docx", "book.epub", "book.pdf", "book.pdf"])
         # The EPUB step failed, so what it left is not recorded; the PDF retry succeeded.
         self.assertTrue((self.temp_dir / "book.epub").is_file())
@@ -567,12 +576,12 @@ class OutputsRecordTests(unittest.TestCase):
                                                   encoding="utf-8")
         (self.temp_dir / "export_name.txt").write_text("My Book\n", encoding="utf-8")
 
-        def calibre(cmd, check, capture_output, text):
+        def calibre(cmd, **kwargs):
             Path(cmd[4]).write_bytes(b"made from " + cmd[2].encode())
-            return SimpleNamespace(stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with mock.patch.object(merge_and_build, "check_pandoc_available", return_value=False), \
-                mock.patch.object(merge_and_build.subprocess, "run", side_effect=calibre), \
+                mock.patch.object(merge_and_build, "run_tree", side_effect=calibre), \
                 mock.patch.object(sys, "argv", ["merge_and_build.py", "--temp-dir", str(self.temp_dir)]), \
                 contextlib.redirect_stdout(io.StringIO()):
             merge_and_build.main()
@@ -2055,7 +2064,8 @@ class LangConfigTests(unittest.TestCase):
             ) as html_mock, mock.patch.object(
                 merge_and_build, "add_toc", return_value=True
             ), mock.patch.object(
-                merge_and_build, "generate_formats", return_value=True
+                merge_and_build, "generate_formats",
+                return_value=dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK),
             ) as formats_mock, mock.patch.object(
                 sys, "argv", ["merge_and_build.py", "--temp-dir", temp_dir]
             ), contextlib.redirect_stdout(io.StringIO()):
@@ -2065,27 +2075,208 @@ class LangConfigTests(unittest.TestCase):
         self.assertEqual(formats_mock.call_args.args[1], "pt-BR")
 
 
-class PdfRetryTests(unittest.TestCase):
-    def test_generate_formats_retries_pdf_once(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            Path(temp_dir, "book_doc.html").write_text("<html></html>", encoding="utf-8")
-            attempts = {".pdf": 0}
+class FormatResultTests(unittest.TestCase):
+    """What a build reports, and how it exits, when a format is not made."""
 
-            def fake_generate_format(html_file, temp_dir_, ext, lang_attr, cover=None):
-                path = os.path.join(temp_dir_, "book" + ext)
-                if ext == ".pdf":
-                    attempts[".pdf"] += 1
-                    if attempts[".pdf"] == 1:
-                        return None
-                Path(path).write_bytes(b"x")
-                return path
+    def setUp(self):
+        self.find = self.enterContext(mock.patch.object(merge_and_build, "find_calibre_convert",
+                                                        return_value="/x/ebook-convert"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.temp_dir = tmp.name
+        Path(self.temp_dir, "book_doc.html").write_text("<html></html>", encoding="utf-8")
+        Path(self.temp_dir, "config.txt").write_text("output_lang=zh\n", encoding="utf-8")
 
-            with mock.patch.object(merge_and_build, "generate_format", side_effect=fake_generate_format), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                ok = merge_and_build.generate_formats(temp_dir, "zh-CN")
+    def generate(self, statuses):
+        """Run generate_formats with generate_format answering from statuses[ext] in turn."""
+        calls = []
 
-            self.assertTrue(ok)
-            self.assertEqual(attempts[".pdf"], 2)
+        def fake_generate_format(html_file, temp_dir, ext, lang_attr, cover=None, calibre=None):
+            calls.append(ext)
+            calibre.find()
+            status = statuses[ext].pop(0)
+            if status == merge_and_build.FORMAT_OK:
+                Path(temp_dir, "book" + ext).write_bytes(b"x")
+            return status
+
+        out = io.StringIO()
+        with mock.patch.object(merge_and_build, "generate_format", side_effect=fake_generate_format), \
+                contextlib.redirect_stdout(out):
+            results = merge_and_build.generate_formats(self.temp_dir, "zh-CN")
+        return results, calls, out.getvalue()
+
+    def test_a_failed_pdf_is_tried_once_more(self):
+        ok, failed = merge_and_build.FORMAT_OK, merge_and_build.FORMAT_FAILED
+        results, calls, _ = self.generate({".docx": [ok], ".epub": [ok], ".pdf": [failed, ok]})
+        self.assertEqual(results, {".docx": ok, ".epub": ok, ".pdf": ok})
+        self.assertEqual(calls, [".docx", ".epub", ".pdf", ".pdf"])
+
+    def test_a_pdf_that_timed_out_is_not_tried_again(self):
+        ok, timed_out = merge_and_build.FORMAT_OK, merge_and_build.FORMAT_TIMED_OUT
+        results, calls, out = self.generate({".docx": [ok], ".epub": [ok], ".pdf": [timed_out, ok]})
+        self.assertEqual(results[".pdf"], timed_out)
+        self.assertEqual(calls, [".docx", ".epub", ".pdf"])
+        self.assertIn(".pdf: FAILED (timed out)", out)
+
+    def generate_with_publisher(self, publish=None):
+        """Run generate_formats with the real generate_format; publish stands in for the publisher run."""
+        commands = []
+
+        def run(cmd, **kwargs):
+            commands.append((cmd, kwargs))
+            if publish:
+                return publish(cmd)
+            Path(cmd[4]).write_bytes(b"made")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        out = io.StringIO()
+        with mock.patch.object(merge_and_build, "run_tree", side_effect=run), contextlib.redirect_stdout(out):
+            results = merge_and_build.generate_formats(self.temp_dir, "zh-CN")
+        return results, commands, out.getvalue()
+
+    def make_up_to_date(self, name):
+        os.utime(Path(self.temp_dir, "book_doc.html"), (100, 100))
+        Path(self.temp_dir, name).write_bytes(b"made earlier")
+        os.utime(Path(self.temp_dir, name), (200, 200))
+
+    def test_calibre_is_looked_for_once_and_handed_to_each_publisher_run(self):
+        def publish(cmd):
+            if cmd[4].endswith(".pdf") and not Path(cmd[4] + ".tried").exists():
+                Path(cmd[4] + ".tried").write_bytes(b"")
+                return SimpleNamespace(returncode=1, stdout="", stderr="GPU error")
+            Path(cmd[4]).write_bytes(b"made")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        results, commands, _ = self.generate_with_publisher(publish)
+        self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK))
+        self.assertEqual(self.find.call_count, 1)
+        self.assertEqual(len(commands), 4)
+        for cmd, kwargs in commands:
+            self.assertEqual(cmd[cmd.index("--calibre") + 1], "/x/ebook-convert")
+            # Interrupted, the publisher gets SIGINT and time to stop Calibre itself.
+            self.assertEqual(kwargs, {"stop_signal": signal.SIGINT,
+                                      "stop_wait": merge_and_build.PUBLISHER_STOP_WAIT})
+
+    def test_without_calibre_each_format_that_has_to_be_made_is_skipped(self):
+        self.find.return_value = None
+        results, commands, out = self.generate_with_publisher()
+        self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_SKIPPED))
+        self.assertEqual(commands, [])
+        self.assertEqual(self.find.call_count, 1)
+        self.assertIn(".pdf: SKIPPED (Calibre is not installed)", out)
+        self.assertIn("Install Calibre", out)
+
+    def test_without_calibre_an_up_to_date_format_after_a_skipped_one_is_ok(self):
+        self.find.return_value = None
+        self.make_up_to_date("book.pdf")
+        results, commands, out = self.generate_with_publisher()
+        self.assertEqual(results, {".docx": merge_and_build.FORMAT_SKIPPED, ".epub": merge_and_build.FORMAT_SKIPPED,
+                                   ".pdf": merge_and_build.FORMAT_OK})
+        self.assertEqual(Path(self.temp_dir, "book.pdf").read_bytes(), b"made earlier")
+        self.assertIn(".pdf: OK (12 bytes)", out)
+
+    def test_up_to_date_formats_do_not_look_for_calibre(self):
+        for name in ("book.docx", "book.epub", "book.pdf"):
+            self.make_up_to_date(name)
+        results, commands, _ = self.generate_with_publisher()
+        self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK))
+        self.find.assert_not_called()
+        self.assertEqual(commands, [])
+
+    def test_a_calibre_that_does_not_run_fails_each_format_with_the_reason_and_is_probed_once(self):
+        self.find.side_effect = merge_and_build.CalibreProblem(
+            "Calibre's ebook-convert is installed but does not run: /x/ebook-convert exited with status 1")
+        results, commands, out = self.generate_with_publisher()
+        self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_FAILED))
+        self.assertEqual(self.find.call_count, 1)
+        self.assertEqual(commands, [])
+        self.assertNotIn("Retrying .pdf", out)
+        for ext in merge_and_build.FORMAT_EXTS:
+            self.assertIn(f"Cannot make {ext}: Calibre's ebook-convert is installed but does not run", out)
+
+    def run_publish(self, returncode, stdout="", stderr=""):
+        def publish(cmd, **kwargs):
+            return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+        out = io.StringIO()
+        with mock.patch.object(merge_and_build, "run_tree", side_effect=publish), \
+                contextlib.redirect_stdout(out):
+            status = merge_and_build.generate_format(
+                os.path.join(self.temp_dir, "book_doc.html"), self.temp_dir, ".pdf", "zh-CN")
+        return status, out.getvalue()
+
+    def test_generate_format_tells_the_publisher_exit_statuses_apart(self):
+        cases = [
+            (calibre_html_publish.EXIT_TIMED_OUT, merge_and_build.FORMAT_TIMED_OUT),
+            (1, merge_and_build.FORMAT_FAILED),
+            # The publisher was given an ebook-convert, so "not installed" is a failure here.
+            (calibre_html_publish.EXIT_NO_CALIBRE, merge_and_build.FORMAT_FAILED),
+            # Exited 0 but wrote nothing.
+            (0, merge_and_build.FORMAT_FAILED),
+        ]
+        for returncode, expected in cases:
+            with self.subTest(returncode=returncode):
+                self.assertEqual(self.run_publish(returncode)[0], expected)
+
+    def test_a_failure_shows_the_end_of_calibres_output(self):
+        stdout = "".join(f"progress {i}\n" for i in range(100)) + "  V8 process OOM\nERROR: Conversion to PDF failed!\n"
+        status, out = self.run_publish(calibre_html_publish.EXIT_TIMED_OUT, stdout=stdout)
+        self.assertEqual(status, merge_and_build.FORMAT_TIMED_OUT)
+        self.assertIn("V8 process OOM", out)
+        self.assertIn("ERROR: Conversion to PDF failed!", out)
+        self.assertNotIn("progress 10\n", out)
+
+    def build(self, results):
+        argv = ["merge_and_build.py", "--temp-dir", self.temp_dir, "--cleanup"]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(merge_and_build, "load_manifest"), \
+                mock.patch.object(merge_and_build, "list_chunk_files"), \
+                mock.patch.object(merge_and_build, "merge_markdown_files", return_value=True), \
+                mock.patch.object(merge_and_build, "convert_md_to_html", return_value=True), \
+                mock.patch.object(merge_and_build, "add_toc"), \
+                mock.patch.object(merge_and_build, "generate_formats", return_value=results), \
+                mock.patch.object(merge_and_build, "cleanup_intermediate_files") as cleanup, \
+                contextlib.redirect_stdout(out):
+            try:
+                merge_and_build.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), cleanup.called
+
+    def test_the_build_exits_nonzero_only_when_a_format_failed(self):
+        ok, skipped = merge_and_build.FORMAT_OK, merge_and_build.FORMAT_SKIPPED
+        failed, timed_out = merge_and_build.FORMAT_FAILED, merge_and_build.FORMAT_TIMED_OUT
+        cases = [
+            ({".docx": ok, ".epub": ok, ".pdf": ok}, 0, True),
+            ({".docx": skipped, ".epub": skipped, ".pdf": skipped}, 0, False),
+            ({".docx": skipped, ".epub": skipped, ".pdf": ok}, 0, False),
+            ({".docx": ok, ".epub": failed, ".pdf": ok}, merge_and_build.EXIT_FORMATS_FAILED, False),
+            ({".docx": ok, ".epub": ok, ".pdf": timed_out}, merge_and_build.EXIT_FORMATS_FAILED, False),
+            ({".docx": skipped, ".epub": failed, ".pdf": ok}, merge_and_build.EXIT_FORMATS_FAILED, False),
+        ]
+        for results, expected, cleaned in cases:
+            with self.subTest(results=results):
+                code, out, cleanup_called = self.build(results)
+                self.assertEqual(code, expected)
+                self.assertEqual(cleanup_called, cleaned)
+                if expected:
+                    self.assertIn("=== Build finished, but", out)
+                    self.assertNotIn("=== Build Complete ===", out)
+                    failed_exts = ", ".join(ext for ext, s in results.items() if s not in (ok, skipped))
+                    self.assertIn(f"Error: {failed_exts} could not be made", out)
+                else:
+                    self.assertIn("=== Build Complete ===", out)
+
+    def test_the_file_list_does_not_pass_off_an_earlier_file_as_made_by_this_build(self):
+        Path(self.temp_dir, "book.docx").write_bytes(b"earlier")
+        Path(self.temp_dir, "book.pdf").write_bytes(b"made now")
+        code, out, _ = self.build({".docx": merge_and_build.FORMAT_FAILED, ".epub": merge_and_build.FORMAT_FAILED,
+                                   ".pdf": merge_and_build.FORMAT_OK})
+        self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED)
+        self.assertIn("book.docx: 7 bytes (from an earlier build, not made by this one)", out)
+        self.assertIn("book.pdf: 8 bytes\n", out)
 
 
 class HeadingOutlineTests(unittest.TestCase):
@@ -2179,7 +2370,7 @@ class NameFilesTests(unittest.TestCase):
 
         def formats(temp_dir, lang_attr, cover=None):
             calls["cover"] = cover
-            return True
+            return dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK)
 
         def aliases(temp_dir, export_name):
             calls["export_name"] = export_name

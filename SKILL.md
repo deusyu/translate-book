@@ -647,6 +647,19 @@ This produces in the temp directory:
 - `book_doc.html` — ebook version
 - `book.docx`, `book.epub`, `book.pdf` — format conversions (requires Calibre)
 
+The build ends with a list of format results. OK means this build made the
+format, or its file was already there and is not older than what it is made
+from. SKIPPED means the format had to be made and Calibre is not installed;
+when every format is OK or SKIPPED the build exits 0. FAILED means Calibre is
+installed but the format could not be made: the reason is printed for it
+under "Cannot make" or "Failed to generate", ending with the end of Calibre's
+output, and the build exits with status 3; the outputs that were made are
+complete. Do not run the whole build again for that: report the failure with
+the lines the build printed (Step 8). A PDF that failed because it timed out
+on a large book usually means the installed Calibre cannot lay out the whole
+book at once; the build from calibre-ebook.com handles larger books than some
+Linux distributions' packages.
+
 ### 8. Report Results
 
 Tell the user:
@@ -655,7 +668,8 @@ Tell the user:
 - How many chunks were translated
 - The translated title
 - List generated output files with sizes
-- Any format generation failures
+- Any format listed as SKIPPED or FAILED, with the reason the build printed
+  for it
 - Any `pandoc left N formula(s) as raw TeX` warning with the formulas it lists;
   those show as LaTeX source in the book and can be fixed as in Step 9
 - That the intermediate files are kept so passages can still be fixed

@@ -18,6 +18,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper
+- `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group however the call ends
 - `scripts/template.html`, `scripts/template_ebook.html` — HTML templates
 
 ## Prerequisites
@@ -80,7 +81,7 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 
 - Python 3.12+ is pre-installed; no version manager needed.
 - System dependencies (Calibre, Pandoc) and pip packages (pypandoc, beautifulsoup4) are installed by the update script.
-- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as CI does, to make them fail instead.
+- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as every CI job does, to make them fail instead. CI runs three jobs (Linux with Python 3.12; Linux with Python 3.15 and python-markdown; macOS with Python 3.15); the python-markdown job adds `python-markdown` to that list.
 
 ### Running tests
 
@@ -101,5 +102,6 @@ python3 ../../scripts/merge_and_build.py --temp-dir standard-alice_temp --title 
 
 ### Known issues
 
-- Ubuntu's Calibre 7.6.0 package has an EPUB generation bug (bytes/str mismatch in `container.py`). DOCX and PDF generation work fine. This is a distro packaging issue, not a codebase bug.
+- Ubuntu's Calibre 7.6.0 package has an EPUB generation bug (bytes/str mismatch in `container.py`). DOCX and PDF generation work fine for small books. This is a distro packaging issue, not a codebase bug.
+- The same package cannot make the PDF of a book of about a thousand chunks or more: its renderer (Qt WebEngine 6.4) runs out of memory and Calibre stalls until the 600-second timeout, so `.pdf` is FAILED (timed out) and `merge_and_build.py` exits 3. The calibre-ebook.com build makes it, using about 9 GB for 1216 chunks. To test large books, install that build in its own directory and put its `ebook-convert` first on PATH.
 - `pypandoc` installs its CLI script to `~/.local/bin` which may not be on PATH, but the Python library import works regardless.
