@@ -64,6 +64,7 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 - README host tables mark an agent "Verified" only after it passes the minimal test in the README's Compatibility section
 - Subagent instructions in SKILL.md must be platform-neutral (work on Codex, Claude Code, OpenClaw)
 - Checked-in baseline inputs live under `tests/baselines/<book-id>/`; generated full-pipeline outputs live under `tests/.artifacts/`
+- `scripts/` and `tests/` must run on Python 3.9: no syntax or standard-library API added after it, such as `match`, `X | Y` types, `zip(strict=True)`, `tomllib`, `contextlib.chdir` or `TestCase.enterContext` (`tests/compat.py` stands in for the last two). The CI job "macOS, system Python" runs everything on the `/usr/bin/python3` of macOS (3.9.6)
 - README changes must be synced to README.md, README.zh-CN.md, and README.ja.md
 - The package published to ClawHub contains only `SKILL.md`, `LICENSE` and `scripts/`; new docs, assets and tests must also be added to `.clawhubignore`
 - Releases follow `.claude/commands/release.md`; agents that cannot run it as a slash command (Codex, Cursor, OpenClaw) read the file directly and follow it, replacing `$1` with the version number
@@ -79,9 +80,9 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 
 ### Environment
 
-- Python 3.12+ is pre-installed; no version manager needed.
+- Python 3.12 or later is pre-installed; no version manager needed. The project supports Python 3.9+ (see Conventions); `uv python install 3.9` gives a 3.9 to check a change on.
 - System dependencies (Calibre, Pandoc) and pip packages (pypandoc, beautifulsoup4) are installed by the update script.
-- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as every CI job does, to make them fail instead. CI runs three jobs (Linux with Python 3.12; Linux with Python 3.15 and python-markdown; macOS with Python 3.15); the python-markdown job adds `python-markdown` to that list.
+- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as every CI job does, to make them fail instead. CI runs four jobs (Linux with Python 3.12; Linux with Python 3.15 and python-markdown; macOS with Python 3.15; macOS with its system Python, 3.9); the python-markdown job adds `python-markdown` to that list.
 
 ### Running tests
 

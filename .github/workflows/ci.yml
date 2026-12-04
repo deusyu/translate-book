@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported Python, standard library only.
+          # Standard library only.
           - name: Linux, Python 3.12
             os: ubuntu-24.04
             python: "3.12"
@@ -45,6 +45,12 @@ jobs:
             os: macos-26
             python: "3.15"
             python-markdown: false
+          # The oldest supported Python, standard library only: the /usr/bin/python3 that Xcode's
+          # Command Line Tools install on macOS, which an agent's PATH often finds first.
+          - name: macOS, system Python
+            os: macos-26
+            python: system
+            python-markdown: false
     env:
       PYTHONPYCACHEPREFIX: .pycache
       # Tests that need one of these fail, instead of skipping, when it is missing.
@@ -55,9 +61,27 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Python
+        if: matrix.python != 'system'
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+
+      # The later steps run `python`; this puts one first on PATH that runs /usr/bin/python3.
+      - name: Use the system Python
+        if: matrix.python == 'system'
+        run: |
+          mkdir "$RUNNER_TEMP/system-python"
+          printf '#!/bin/sh\nexec /usr/bin/python3 "$@"\n' > "$RUNNER_TEMP/system-python/python"
+          chmod +x "$RUNNER_TEMP/system-python/python"
+          echo "$RUNNER_TEMP/system-python" >> "$GITHUB_PATH"
+
+      # Xcode 14 to 27 all install 3.9.6. If a new image moves on, this step says so, and the job and
+      # the docs that name 3.9 as the oldest supported Python are updated together.
+      - name: Show the system Python
+        if: matrix.python == 'system'
+        run: |
+          command -v python
+          python -c 'import sys; print(sys.executable, sys.version); assert sys.version_info[:2] == (3, 9), "not 3.9"'
 
       # apt on ubuntu-24.04 installs Pandoc 3.1.3 and zsh 5.9.
       - name: Install Pandoc and zsh

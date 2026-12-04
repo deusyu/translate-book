@@ -16,6 +16,8 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
+from compat import chdir, enter_context
+
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
@@ -1401,7 +1403,7 @@ HTML_FOOTNOTE_SHAPES = [
 @process_guard.needs("pandoc")
 class ConvertHtmlToMarkdownPandocTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(process_guard.library_processes("pandoc"))
+        enter_context(self, process_guard.library_processes("pandoc"))
 
     def test_issue_49_50_reproduction(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3050,7 +3052,7 @@ class RequestRunTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(sys, "argv", ["convert.py", "--request", convert.REQUEST_FILE_NAME]), \
                 mock.patch.object(convert, "import_markdown_input", side_effect=import_then_fail), \
-                contextlib.chdir(self.cwd), contextlib.redirect_stdout(out), \
+                chdir(self.cwd), contextlib.redirect_stdout(out), \
                 self.assertRaises(SystemExit):
             convert.main()
         self.assertEqual(sorted(p.name for p in self.temp_dir().iterdir()),
@@ -3127,7 +3129,7 @@ class RequestRunTests(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["convert.py", "--request", convert.REQUEST_FILE_NAME]), \
                 mock.patch.object(convert, "import_markdown_input", side_effect=import_then_swap), \
                 mock.patch.object(convert.os, "rename", side_effect=rename), \
-                contextlib.chdir(self.cwd), contextlib.redirect_stdout(out):
+                chdir(self.cwd), contextlib.redirect_stdout(out):
             convert.main()
         [scratch] = swapped
         self.addCleanup(shutil.rmtree, scratch)
@@ -3196,7 +3198,7 @@ class RequestRunTests(unittest.TestCase):
                 out = io.StringIO()
                 with mock.patch.object(sys, "argv", ["convert.py", "--request", convert.REQUEST_FILE_NAME]), \
                         mock.patch.object(convert, "find_calibre_convert", return_value=None), \
-                        contextlib.chdir(self.cwd), contextlib.redirect_stdout(out), \
+                        chdir(self.cwd), contextlib.redirect_stdout(out), \
                         self.assertRaises(SystemExit) as raised:
                     convert.main()
                 self.assertEqual(raised.exception.code, 1)
@@ -3215,7 +3217,7 @@ class RequestRunTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(sys, "argv", ["convert.py", "--request", convert.REQUEST_FILE_NAME]), \
                 mock.patch.object(convert, "run_identity", side_effect=identify_then_replace), \
-                contextlib.chdir(self.cwd), contextlib.redirect_stdout(out), \
+                chdir(self.cwd), contextlib.redirect_stdout(out), \
                 self.assertRaises(SystemExit) as raised:
             convert.main()
         self.assertEqual(raised.exception.code, 1)
@@ -3246,7 +3248,7 @@ class RequestRunTests(unittest.TestCase):
                 mock.patch.object(convert, "find_calibre_convert", return_value="ebook-convert"), \
                 mock.patch.object(convert, "convert_to_htmlz", side_effect=fake_calibre), \
                 mock.patch.object(convert, "convert_html_to_markdown", side_effect=fake_markdown), \
-                contextlib.chdir(self.cwd), contextlib.redirect_stdout(io.StringIO()):
+                chdir(self.cwd), contextlib.redirect_stdout(io.StringIO()):
             convert.main()
         [(path, data)] = seen
         self.assertEqual(data, b"epub bytes")

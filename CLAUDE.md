@@ -27,8 +27,9 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
   command line, and `tests/process_guard.py`, stops at once with a message that points to WSL
   (Windows Subsystem for Linux). `tests/test_platform.py` and `tests/test_process_guard.py`
   check this.
-- **Python 3.12+** — the oldest version CI runs. CI has three jobs: Linux with Python 3.12;
-  Linux with Python 3.15 and python-markdown; macOS with Python 3.15.
+- **Python 3.9+** — the oldest version CI runs, as the `/usr/bin/python3` of macOS (3.9.6,
+  from Xcode's Command Line Tools). CI has four jobs: Linux with Python 3.12; Linux with
+  Python 3.15 and python-markdown; macOS with Python 3.15; macOS with that system Python.
 - **Unit tests need nothing else.** Every third-party import in `scripts/` is guarded
   (`try/except ImportError` or function-local), so the suite runs on a bare stdlib.
   Tests that need Pandoc or zsh skip without them; every CI job has both and sets
@@ -76,6 +77,7 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 - README host tables mark an agent "Verified" only after it passes the minimal test in the README's Compatibility section
 - Subagent instructions in SKILL.md must be platform-neutral (work on Codex, Claude Code, OpenClaw)
 - Checked-in baseline inputs live under `tests/baselines/<book-id>/`; generated full-pipeline outputs live under `tests/.artifacts/`
+- `scripts/` and `tests/` must run on Python 3.9: no syntax or standard-library API added after it, such as `match`, `X | Y` types, `zip(strict=True)`, `tomllib`, `contextlib.chdir` or `TestCase.enterContext` (`tests/compat.py` stands in for the last two). The CI job "macOS, system Python" runs everything on the `/usr/bin/python3` of macOS (3.9.6)
 - README changes must be synced to README.md, README.zh-CN.md, and README.ja.md
 - The package published to ClawHub contains only `SKILL.md`, `LICENSE` and `scripts/`; new docs, assets and tests must also be added to `.clawhubignore`
 - Releases follow `.claude/commands/release.md`; agents that cannot run it as a slash command (Codex, Cursor, OpenClaw) read the file directly and follow it, replacing `$1` with the version number
