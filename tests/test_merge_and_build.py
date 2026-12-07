@@ -72,6 +72,26 @@ class ConvertWithPandocTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("pandoc left 1 formula(s) as raw TeX", buf.getvalue())
 
+    @process_guard.needs("pandoc")
+    def test_real_pandoc_keeps_hard_line_breaks_in_east_asian_text(self):
+        # east_asian_line_breaks joins CJK lines without a trailing backslash
+        # into one line; a poem keeps its lines only through the backslashes.
+        def render(md_text):
+            with tempfile.TemporaryDirectory() as tmp:
+                md = Path(tmp) / "in.md"
+                html = Path(tmp) / "out.html"
+                md.write_text(md_text, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()), process_guard.library_processes("pandoc"):
+                    self.assertTrue(merge_and_build.convert_with_pandoc(str(md), str(html), "T", "zh-CN"))
+                return html.read_text(encoding="utf-8")
+
+        kept = render("> 威廉老爸，你老了，\\\n> 头发已经白透，\\\n> 却总是倒立。\n")
+        self.assertEqual(kept.count("<br />"), 2)
+        self.assertIn("威廉老爸，你老了，<br />", kept)
+        self.assertNotIn("\\", kept)
+        joined = render("> 威廉老爸，你老了，\n> 头发已经白透，\n")
+        self.assertIn("威廉老爸，你老了，头发已经白透，", joined)
+
     def test_uses_ascii_heading_ids(self):
         # Non-ASCII ids lose their anchors in Calibre's split EPUB TOC.
         with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
@@ -1518,6 +1538,99 @@ class FootnoteValidationTests(unittest.TestCase):
             rendered = html.read_text(encoding="utf-8")
         self.assertIn('class="footnote"', rendered)
         self.assertNotIn("[^1]", rendered)
+
+
+class FallbackHardBreakTests(unittest.TestCase):
+    """Only pandoc turns a backslash at the end of a line into a line break.
+    The fallback renderers print every backslash of the Markdown, so they never
+    drop one that belongs to code, raw HTML or math; their lines stay apart all
+    the same, through nl2br in python-markdown and a paragraph per line in the
+    regex fallback."""
+
+    # No input holds a Markdown escape such as a doubled backslash, which
+    # python-markdown prints as one.
+    # (Markdown, the text of each line that ends in a hard-break backslash)
+    BREAKS = {
+        "poem": ("你老了，\\\n头发白了。\n", ["你老了，"]),
+        "quote": ("> 你老了，\\\n> 头发白了，\\\n> 却总倒立。\n", ["你老了，", "头发白了，"]),
+        "list item": ("-   第一行\\\n    第二行\n", ["第一行"]),
+        "indented line": ("安乐乡，\\\n    梦在眼前飘；\\\n城堡在云中。\n", ["安乐乡，", "梦在眼前飘；"]),
+        "footnote": ("正文[^1]\n\n[^1]: 注一\\\n    注二\n", ["注一"]),
+    }
+    OTHERS = {
+        "ending a paragraph": "路径 C:\\\n\n下一段\n",
+        "a line of its own": "上\n\n\\\n\n下\n",
+        "fenced code": "```\ncat \\\n  x\n```\n",
+        "fenced code, five backticks": "`````\nprintf x \\\n  y\n`````\n",
+        "fenced code, tildes": "~~~\nls \\\n~~~\n",
+        "highlighted code": '```python\ns = "hello \\\nworld"\nx = 1 + \\\n    2\n```\n',
+        "indented code": "说明\n\n    ls \\\n      -l\n",
+        "code span over two lines": "运行 `ls \\\n-l` 即可\n",
+        "script": '<script>\nvar s = "a\\\nb";\n</script>\n',
+        "style": '<style>\np::after { content: "x\\\ny"; }\n</style>\n',
+        "textarea": "<textarea>\nls \\\n-l\n</textarea>\n",
+        "pre": "<pre>\nls \\\n-l\n</pre>\n",
+        "pre inside a paragraph": "见 <pre>ls \\\n-l</pre> 完\n",
+        "table cell": "| a | b |\n|---|---|\n| x\\ | y |\n",
+        "HTML attribute": '见 <span title="a\\\nb">字</span>\n',
+        "inline math": "公式 $x + \\\ny$ 结束。\n",
+        "display math": "$$\na + \\\nb\n$$\n",
+        "TeX environment": "\\begin{equation}\na + \\\nb\n\\end{equation}\n",
+    }
+
+    def _write(self, path, content):
+        Path(path).write_text(content, encoding="utf-8")
+
+    def _render(self, converter, md_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "output.md"
+            html = Path(tmp) / "output.html"
+            self._write(md, md_text)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(converter(str(md), str(html), "T"))
+            rendered = html.read_text(encoding="utf-8")
+        return rendered[rendered.index("<body>"):]
+
+    def _require_python_markdown(self):
+        if not merge_and_build.MARKDOWN_AVAILABLE:
+            # Like installed() for programs: the CI job that installs python-markdown names it.
+            if "python-markdown" in process_guard.REQUIRED_TOOLS:
+                self.fail("python-markdown is not installed, and TRANSLATE_BOOK_REQUIRED_TOOLS requires it")
+            self.skipTest("python-markdown is not installed")
+
+    def _cases(self):
+        cases = {name: md for name, (md, _) in self.BREAKS.items()}
+        cases.update(self.OTHERS)
+        return cases
+
+    def test_python_markdown_keeps_every_backslash(self):
+        self._require_python_markdown()
+        for name, md_text in self._cases().items():
+            with self.subTest(name):
+                rendered = self._render(merge_and_build.convert_with_python_markdown, md_text)
+                self.assertEqual(rendered.count("\\"), md_text.count("\\"), rendered)
+
+    def test_basic_regex_keeps_every_backslash(self):
+        for name, md_text in self._cases().items():
+            with self.subTest(name):
+                rendered = self._render(merge_and_build.convert_with_basic_regex, md_text)
+                self.assertEqual(rendered.count("\\"), md_text.count("\\"), rendered)
+
+    def test_python_markdown_keeps_lines_apart(self):
+        self._require_python_markdown()
+        for name, (md_text, lines) in self.BREAKS.items():
+            with self.subTest(name):
+                rendered = self._render(merge_and_build.convert_with_python_markdown, md_text)
+                for text in lines:
+                    self.assertIn(text + "\\<br />\n", rendered)
+
+    def test_basic_regex_keeps_lines_apart(self):
+        for name, (md_text, lines) in self.BREAKS.items():
+            with self.subTest(name):
+                rendered = self._render(merge_and_build.convert_with_basic_regex, md_text)
+                for text in lines:
+                    ends = [text + "\\</p>\n", text + "\\</li>\n"]
+                    self.assertTrue(any(end in rendered for end in ends), rendered)
 
 
 class FigureTextValidationTests(unittest.TestCase):

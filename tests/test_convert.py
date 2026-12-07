@@ -1405,6 +1405,27 @@ class ConvertHtmlToMarkdownPandocTests(unittest.TestCase):
     def setUp(self):
         enter_context(self, process_guard.library_processes("pandoc"))
 
+    def test_line_breaks_become_trailing_backslashes(self):
+        # SKILL.md's translation rule 3 tells sub-agents to keep these.
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "input.html"
+            md = Path(tmp) / "input.md"
+            html.write_text(
+                "<html><body><blockquote><p>You are old, Father William,<br/>"
+                "And your hair has become very white;</p></blockquote>"
+                "<p>A paragraph.</p></body></html>",
+                encoding="utf-8",
+            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(convert.convert_html_to_markdown(str(html), str(md)))
+            self.assertEqual(
+                md.read_text(encoding="utf-8").strip(),
+                "> You are old, Father William,\\\n"
+                "> And your hair has become very white;\n"
+                "\n"
+                "A paragraph.",
+            )
+
     def test_issue_49_50_reproduction(self):
         with tempfile.TemporaryDirectory() as tmp:
             html = Path(tmp) / "input.html"
