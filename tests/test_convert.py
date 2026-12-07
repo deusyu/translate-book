@@ -2712,13 +2712,13 @@ class ReadRequestTests(unittest.TestCase):
         self.assertTrue(read_from.is_this(self.path.stat()))
         self.assertEqual(read_from.data, raw)
         self.assertEqual(request, {"input": str(self.book), "target_lang": "zh", "temp_root": None,
-                                   "cover": None, "parser": None})
+                                   "cover": None, "parser": None, "bilingual": False})
 
     def test_full_request(self):
         _, request, _ = self.read({"input": str(self.pdf), "target_lang": "zh_TW", "temp_root": "work/a",
                                 "cover": str(self.cover), "parser": "marker"})
         self.assertEqual(request, {"input": str(self.pdf), "target_lang": "zh-TW", "temp_root": "work/a",
-                                   "cover": str(self.cover), "parser": "marker"})
+                                   "cover": str(self.cover), "parser": "marker", "bilingual": False})
 
     def test_expands_home_and_accepts_bom_and_nulls(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
@@ -3311,7 +3311,7 @@ class RequestRunTests(unittest.TestCase):
         self.write_request()
         result = self.run_step_2(str(self.book))
         self.assertEqual(result.returncode, 2)
-        self.assertIn("give the input file, the language and temp_root in the request file", result.stderr)
+        self.assertIn("give the input file, the language, temp_root and bilingual in the request file", result.stderr)
 
     def test_cover_is_named_in_the_stored_request_and_not_copied(self):
         png = self.root / "c.png"

@@ -45,6 +45,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **Manifest 校验** — SHA-256 hash 追踪，防止过时或损坏的输出被合并
 - **多格式输出** — HTML（含浮动目录）、DOCX、EPUB、PDF
 - **可选输出控制** — 显式 EPUB 封面、自定义 temp root、面向用户的导出别名
+- **双语对照页（可选）** — 要求双语或对照版时，构建会另外生成 `book_bilingual.html`，原文每一段旁边就是它的译文
 - **命令不经手外部文本** — Skill 的命令只含固定文本；书的路径、书名和其他书中文字都经文件交给脚本，所以 `$(rm -rf ~).epub` 这样的文件名也执行不了任何东西
 - **多语言** — 任意语言代码，例如 zh、en、ja、ko、fr、de、es、意大利语 it，也可以带地区，例如 zh-TW、pt-BR
 - **多格式输入** — PDF/DOCX/EPUB/Markdown，Calibre 负责格式转换；公式、表格密集的 PDF 可先用版面感知解析器转成 Markdown（见[第一步](#第一步转换)）
@@ -153,6 +154,7 @@ Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合
 | `book.docx` | Word 文档 |
 | `book.epub` | 电子书 |
 | `book.pdf` | 可打印 PDF |
+| `book_bilingual.html` | 原文与译文逐段对照（只在 temp 目录有 `bilingual.json` 时生成，要求双语或对照版时会写这个文件） |
 
 ## 兼容性
 
@@ -250,7 +252,7 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 
 默认工作目录是当前目录下的 `{book_name}_temp/`，其中 `{book_name}` 只保留文件名里的字母、数字、`.`、`_` 和 `-`，因此这个路径放进 shell 命令也安全。如果要换父目录，可使用 `--temp-root /path/to/work`；叶子目录名仍保持 `{book_name}_temp/`，父目录路径只能含字母、数字、`.`、`_`、`-` 和 `/`。两个文件名化简后得到同一个 temp 目录名时，靠目录一创建就写入的 `source_fingerprint.json` 区分两本书：后一本会被拒绝，需要换一个 `--temp-root`。还没转换出任何东西就失败的运行会撤回这份指纹，所以改正设置后重跑不会被拒绝。旧版本按原始文件名命名的 temp 目录，能确认是同一本书时会改名为新名称，否则原样保留。
 
-Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本，请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
+Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
 
 #### 公式、表格密集的 PDF：改为转换 Markdown（可选）
 
@@ -333,7 +335,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名"
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名" --cover cover.jpg --export-name "译后书名"
 ```
 
-`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`input.html` 或 `output.html`。
+`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`book_bilingual`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`input.html` 或 `output.html`。
 
 Skill 不在命令行上传这些值，因为书名和文件名都属于书中文字。agent 把译后书名、导出名和要覆盖的作者分别写进 temp 目录里的 `title.txt`、`export_name.txt` 和 `author.txt`，再运行 `merge_and_build.py --temp-dir <temp_dir>`；没有对应参数时，脚本会读取这些文件。没有 `--cover` 时，它使用 `<temp_dir>/request.json` 里写的封面图片。
 
@@ -345,11 +347,13 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 校验通过后：合并 → Pandoc 生成 HTML → 注入目录 → Calibre 生成 DOCX、EPUB、PDF。
 
-构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装 Calibre；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示装了 Calibre 但没能生成该格式：构建会打印原因，最后是 Calibre 输出的末尾部分，保留已生成的格式，并以状态 3 退出。每次转换的时限按 `book_doc.html` 的大小算，每 MB 240 秒，至少 10 分钟（一本 1216 个 chunk 的测试书约 24 分钟，它的 PDF 实际用了约 5 分钟），构建在开始转换前会打印这个时限；机器慢得多时，转换仍可能超时。PDF 因其他原因失败会再试一次，超时的、或转换被 SIGTERM、SIGHUP 停掉的不再重试。Calibre 先在工作目录里写出每个格式，写完整后才改名到正式位置，所以失败的转换既不会新建、截断，也不会替换 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），构建会先结束 Calibre 启动的所有进程，再删除工作目录、开始下一个格式；只有信号恰好落在一次意外错误之后的极短瞬间，这些进程才可能留在后台。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
+**双语对照页。** 要求双语或对照版时，skill 在请求里写 `"bilingual": true`（命令行上是 `convert.py --bilingual`），`convert.py` 会在 chunk 的每个顶层块（段落、标题、列表、表格、代码块；绝不在代码块、`:::` 围栏 div、HTML 块或多行表格内部；分隔线和以横线行开头的表格不单独加标记，归入前一块）上方加一行 `<!-- tb:0001.002 -->` 这样的标记，并把打了标记的 chunk 记在 `<temp_dir>/bilingual.json` 里；去掉标记行后，chunk 和不加标记时切出来的完全相同。译者把每个标记留在它那一段译文的上方；有 `bilingual.json` 的 temp 目录每次构建都会按标记把原文和译文配对，生成 `book_bilingual.html`：宽屏左右两栏，窄屏原文在上、译文在下，并带有章节目录。没有 `bilingual.json` 的 temp 目录照旧构建，chunk 里一个字节都不去，书里本来就有的标记样文字也不动。两边都只有同一张图的块只显示一次，横跨两栏，alt 文字用译文那边的。译文丢失、多出或挪动了标记的 chunk 会整块对照；代码块、围栏 div、表格或 HTML 元素跨过了几对的 chunk 也整块对照（跨进下一个 chunk 时和它并成一块）；构建会列出它们和原因。标记行前面带行号的，比如 `30|<!-- tb:0001.002 -->`，照常配对，合并时连行号整行去掉；构建会列出这样的 chunk，因为照抄了行号的译者可能在别的行也留下了行号。合并时只去掉 `bilingual.json` 列出的 chunk 里的标记，所以 `output.md` 和其他所有产物都和不加标记时一样。只有原文侧包含全部原文 chunk、译文侧包含整份 `output.md`、而且标签都配平时，对照页才是 OK；否则为 FAILED 并写明原因，之前生成的对照页保持原样。对照页需要 Pandoc，没有 Pandoc 时为 SKIPPED；每次构建都会从 chunk 重新生成，所以和定点修正一样，`--cleanup` 之后就无法再生成。temp 目录保持它切分时的样子：不带标记切分的，之后再要双语也保留原有 chunk，对照页按整块配对；带标记切分的会一直保留标记。只要要求过一次双语，temp 目录里就有 `bilingual.json`，之后的请求怎么写，构建都会生成对照页。没有双语版的 DOCX、EPUB 或 PDF。
+
+构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装它所需的程序（DOCX、EPUB、PDF 需要 Calibre，对照页需要 Pandoc），或者对照页没有可用的 chunk；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示没能生成该格式：构建会打印原因（Calibre 生成的格式，最后是 Calibre 输出的末尾部分），保留已生成的格式，并以状态 3 退出。每次转换的时限按 `book_doc.html` 的大小算，每 MB 240 秒，至少 10 分钟（一本 1216 个 chunk 的测试书约 24 分钟，它的 PDF 实际用了约 5 分钟），构建在开始转换前会打印这个时限；机器慢得多时，转换仍可能超时。PDF 因其他原因失败会再试一次，超时的、或转换被 SIGTERM、SIGHUP 停掉的不再重试。Calibre 先在工作目录里写出每个格式，写完整后才改名到正式位置，所以失败的转换既不会新建、截断，也不会替换 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），构建会先结束 Calibre 启动的所有进程，再删除工作目录、开始下一个格式；只有信号恰好落在一次意外错误之后的极短瞬间，这些进程才可能留在后台。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
 
 构建完成后中间文件会保留在 temp 目录里，因此少量译文有问题时不必整本重译：可以直接修改对应的 `output_chunkNNNN.md`，再运行 `python3 scripts/run_state.py record <temp_dir> chunkNNNN`；也可以删除该文件后重新运行 Skill 重译它。`record` 会把这个 chunk 标记为与当前术语表和源文一致，所以先运行 `python3 scripts/run_state.py plan <temp_dir>` 看一下：如果这个 chunk 因为术语表或源文有改动而被列入重译，就在修改时一并改掉，或者改为重译。如果改动的是源 chunk 本身，要先重跑 `convert.py`，让 `manifest.json` 记下新内容，否则合并会报“Source changed since splitting”。这次重跑不要带 `--strip-page-numbers` 这类页码参数：chunk 已存在时它们会让 `convert.py` 停下，而不是丢掉 chunk。重新运行 Skill 时，计划里还可能列出翻译之后术语有变动的其他 chunk，Skill 会先询问再重译。然后重跑 `merge_and_build.py`：只要有 chunk 比 `output.md` 新，它就会重新合并并重新生成各格式成品。不要直接改 `output.md` — 之后任何一次重新合并都会用 chunk 重建它。`--cleanup` 会永久删除 `chunk*.md`、`output_chunk*.md`、`input.*` 和 `output.html`，之后就无法再做这类局部修订；只在整本书定稿后使用。
 
-**注意：** `{book_name}_temp/` 是单次翻译运行的工作目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
+**注意：** `{book_name}_temp/` 是单次翻译运行的工作目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
 
 ## 项目结构
 
@@ -364,6 +368,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `scripts/meta.py` | 子 agent 单 chunk 观察文件 schema（`output_chunkNNNN.meta.json`） |
 | `scripts/merge_meta.py` | 批次边界合并：子 agent 观察 → canonical 术语表 |
 | `scripts/run_state.py` | 精确重译规划器和 `run_state.json` 记录器 |
+| `scripts/bilingual.py` | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | `scripts/merge_and_build.py` | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre 格式转换封装 |
 | `scripts/calibre_runner.py` | 查找 Calibre 的 `ebook-convert`；运行它，并在超时、失败或中断后结束它启动的所有进程 |

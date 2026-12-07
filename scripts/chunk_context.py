@@ -14,7 +14,8 @@ import os
 import sys
 from pathlib import Path
 
-from manifest import chunk_id_from_file_name
+from bilingual import load_record, strip_book
+from manifest import chunk_id_from_file_name, list_chunk_files
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -38,10 +39,16 @@ def _neighbor_path(temp_dir, number, width):
     return path if path.exists() else None
 
 
-def _read_excerpt(path, chars, tail=False):
+def _read_excerpt(path, chars, marked, tail=False):
     if path is None:
         return ""
     text = path.read_text(encoding='utf-8')
+    if marked and path.name in marked:
+        # The chunks before it say whether it starts inside a code block or other block.
+        names = list_chunk_files(path.parent)
+        names = names[:names.index(path.name)]
+        texts = [(path.parent / name).read_text(encoding='utf-8') for name in names] + [text]
+        text = strip_book(texts, [name in marked for name in names] + [True])[-1]
     excerpt = text[-chars:] if tail else text[:chars]
     return excerpt.strip()
 
@@ -63,13 +70,14 @@ def get_neighbor_context(temp_dir, chunk_name, chars=300):
 
     prev_path = _neighbor_path(temp_path, number - 1, width)
     next_path = _neighbor_path(temp_path, number + 1, width)
+    marked = load_record(temp_path)
 
     return {
         "chunk_id": chunk_id,
         "prev_chunk": prev_path.name if prev_path else None,
         "next_chunk": next_path.name if next_path else None,
-        "prev_excerpt": _read_excerpt(prev_path, chars, tail=True),
-        "next_excerpt": _read_excerpt(next_path, chars, tail=False),
+        "prev_excerpt": _read_excerpt(prev_path, chars, marked, tail=True),
+        "next_excerpt": _read_excerpt(next_path, chars, marked, tail=False),
     }
 
 

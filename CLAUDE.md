@@ -16,10 +16,11 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/merge_meta.py` — Batch-boundary merge of sub-agent observations into the canonical glossary
 - `scripts/run_state.py` — Selective re-translation planner and run_state.json recorder
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
-- `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF
+- `scripts/bilingual.py` — Paragraph markers (`<!-- tb:NNNN.KKK -->`) that `convert.py --bilingual` puts between the top-level blocks of chunks and records in `<temp_dir>/bilingual.json`, and pairing source and translation by them
+- `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF; also `book_bilingual.html` when the temp dir has `bilingual.json`; without it the merge removes nothing from the chunks
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper
 - `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group when the call ends, except when a signal lands in the few instructions right after an unexpected error
-- `scripts/template.html`, `scripts/template_ebook.html` — HTML templates
+- `scripts/template.html`, `scripts/template_ebook.html` — HTML templates; the bilingual page's template is `template.html` with the styles `merge_and_build.py` adds when it builds the page
 
 ## Prerequisites
 
@@ -66,7 +67,7 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 ## Conventions
 
 - Only `chunk*.md` naming — no `page*` legacy support
-- Pipeline output artifacts use the canonical names `book.html`, `book_doc.html`, `book.docx`, `book.epub`, `book.pdf`. Internal scripts and skip/cache logic depend on these names; if title-based filenames are added later they must be optional aliases/copies, not silent replacements
+- Pipeline output artifacts use the canonical names `book.html`, `book_doc.html`, `book.docx`, `book.epub`, `book.pdf`, and `book_bilingual.html` for a bilingual build. Internal scripts and skip/cache logic depend on these names; if title-based filenames are added later they must be optional aliases/copies, not silent replacements
 - `--delete-outputs` deletes only the files a build recorded in `build_outputs.json` (size and SHA-256), and only while they are unchanged; it never deletes by name. Code that writes an output or copy must call `merge_and_build._record_outputs` once the write has succeeded, and not for a file a step skipped; `--delete-outputs` leaves every file that is not recorded
 - SKILL.md frontmatter must stay single-line per field (OpenClaw parser requirement)
 - Script paths in SKILL.md use `"{baseDir}"` (quoted) not hardcoded paths

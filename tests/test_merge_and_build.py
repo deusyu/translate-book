@@ -610,7 +610,9 @@ class OutputsRecordTests(unittest.TestCase):
             merge_and_build.main()
 
         copies = ["My Book.html", "My Book_doc.html", "My Book.docx", "My Book.epub", "My Book.pdf"]
-        self.assert_recorded_as_they_are(list(merge_and_build.BUILD_OUTPUTS) + copies)
+        outputs = [name for name in merge_and_build.BUILD_OUTPUTS if name != "book_bilingual.html"]
+        self.assert_recorded_as_they_are(outputs + copies)
+        self.assertFalse((self.temp_dir / "book_bilingual.html").exists())
 
     def test_symlinks_fifos_and_directories_under_written_names_are_not_recorded(self):
         target = self.root / "target.pdf"
@@ -865,7 +867,7 @@ class DeleteOutputsTests(unittest.TestCase):
             self.assertEqual(self.files(temp_dir), sorted(self.KEPT + decoys + [self.RECORD]))
             self.assertEqual(_recorded(temp_dir), {})
             self.assertEqual(list(Path(tmp).glob("pwned*")), [])
-            self.assertIn("Deleted 11 file(s):", out)
+            self.assertIn("Deleted 12 file(s):", out)
             self.assertIn("Nothing was built; run the build command to rebuild.", out)
             self.assertEqual(self.leftovers(temp_dir), [])
 
@@ -2052,6 +2054,17 @@ class _HeadReader(HTMLParser):
             self.title += data
 
 
+# The bilingual page's template is made from template.html when the page is built.
+BILINGUAL_TEMPLATE = "bilingual page"
+
+
+def apply_template(template, html, *args, **kwargs):
+    if template == BILINGUAL_TEMPLATE:
+        return merge_and_build.apply_template_to_html(
+            html, None, *args, template_text=merge_and_build.bilingual_template(), **kwargs)
+    return merge_and_build.apply_template_to_html(html, str(SCRIPT_DIR / template), *args, **kwargs)
+
+
 class TemplateMetadataTests(unittest.TestCase):
     # Characters that are special in HTML, and a backslash, which re.sub
     # reads as a group reference in a replacement string.
@@ -2059,11 +2072,11 @@ class TemplateMetadataTests(unittest.TestCase):
     AUTHOR = "Flann O'Brien & \"Myles\" <na gCopaleen> \\1"
 
     def test_title_and_author_parse_back_unchanged(self):
-        for template in ("template_ebook.html", "template.html"):
+        for template in ("template_ebook.html", "template.html", BILINGUAL_TEMPLATE):
             with self.subTest(template=template), tempfile.TemporaryDirectory() as temp_dir:
                 out = Path(temp_dir) / "book.html"
-                ok = merge_and_build.apply_template_to_html(
-                    "<p>x</p>", str(SCRIPT_DIR / template), str(out),
+                ok = apply_template(
+                    template, "<p>x</p>", str(out),
                     self.TITLE, merge_and_build.get_lang_config("en"), self.AUTHOR,
                 )
 
@@ -2076,15 +2089,15 @@ class TemplateMetadataTests(unittest.TestCase):
 
 class TemplatePlaceholderTests(unittest.TestCase):
     # A book about templates can show the placeholders in its text and title.
-    BODY = "<pre><code>$title$ $lang$ $body_font$ $toc_label$ $body$ {{content}}</code></pre>"
+    BODY = "<pre><code>$title$ $lang$ $body_font$ $toc_label$ $toc$ $body$ {{content}}</code></pre>"
     TITLE = "Writing $title$, $lang$ and $body$"
 
     def test_placeholders_in_the_book_text_are_kept(self):
-        for template in ("template_ebook.html", "template.html"):
+        for template in ("template_ebook.html", "template.html", BILINGUAL_TEMPLATE):
             with self.subTest(template=template), tempfile.TemporaryDirectory() as temp_dir:
                 out = Path(temp_dir) / "book.html"
-                ok = merge_and_build.apply_template_to_html(
-                    self.BODY, str(SCRIPT_DIR / template), str(out),
+                ok = apply_template(
+                    template, self.BODY, str(out),
                     self.TITLE, merge_and_build.get_lang_config("de"),
                 )
 
@@ -2096,7 +2109,7 @@ class TemplatePlaceholderTests(unittest.TestCase):
                 self.assertEqual(reader.title, self.TITLE)
                 self.assertEqual(reader.lang, "de")
                 rest = html.replace(self.BODY, "").replace(self.TITLE, "")
-                self.assertNotRegex(rest, r"\$(title|lang|body_font|toc_label|body)\$")
+                self.assertNotRegex(rest, r"\$(title|lang|body_font|toc_label|toc|body)\$")
 
 
 class LangConfigTests(unittest.TestCase):
@@ -2157,11 +2170,11 @@ class LangConfigTests(unittest.TestCase):
 
     def test_html_lang_is_the_language_tag(self):
         for code, lang in (("zh", "zh-CN"), ("it", "it"), ("zh-TW", "zh-TW"), ("pt_BR", "pt-BR")):
-            for template in ("template_ebook.html", "template.html"):
+            for template in ("template_ebook.html", "template.html", BILINGUAL_TEMPLATE):
                 with self.subTest(code=code, template=template), tempfile.TemporaryDirectory() as temp_dir:
                     out = Path(temp_dir) / "book.html"
-                    ok = merge_and_build.apply_template_to_html(
-                        "<p>x</p>", str(SCRIPT_DIR / template), str(out),
+                    ok = apply_template(
+                        template, "<p>x</p>", str(out),
                         "Title", merge_and_build.get_lang_config(code),
                     )
 
@@ -2689,7 +2702,7 @@ class NameFilesTests(unittest.TestCase):
             calls["cover"] = cover
             return dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK)
 
-        def aliases(temp_dir, export_name):
+        def aliases(temp_dir, export_name, bilingual=False):
             calls["export_name"] = export_name
             return []
 
