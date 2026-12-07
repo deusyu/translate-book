@@ -6,6 +6,7 @@ import os
 import signal
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,8 +23,8 @@ import convert  # noqa: E402
 # FAKE_VERSION_MODE) says, it starts a process of its own, as Calibre starts
 # its renderer. Both hold a shared lock on FAKE_LOCK, which can be taken
 # exclusively only once neither runs any more; FAKE_STARTED gets that
-# process's PID, so a test knows it was started. In "hang" mode it creates
-# FAKE_READY once that process runs and its V8 line is written.
+# process's PID, so a test knows it was started. The modes that hang create
+# FAKE_READY once that process runs and, in "hang", its V8 line is written.
 FAKE_CALIBRE = r'''
 import fcntl, os, signal, subprocess, sys, time
 
@@ -78,6 +79,25 @@ elif mode == "cleanup-on-int":
     signal.signal(signal.SIGINT, clean_up)
     os.kill(ancestor(1), signal.SIGINT)
     time.sleep(300)
+elif mode == "hang-then-term-runner-on-int":
+    def clean_up(signum, frame):
+        os.kill(ancestor(1), signal.SIGTERM)
+        time.sleep(0.5)
+        open(os.environ["FAKE_CLEANED"], "w").close()
+        sys.exit(1)
+    signal.signal(signal.SIGINT, clean_up)
+    open(os.environ["FAKE_READY"], "w").close()
+    time.sleep(300)
+elif mode.startswith("signal-then-on-int:"):
+    _, first, second = mode.split(":")
+    def clean_up(signum, frame):
+        os.kill(ancestor(1), getattr(signal, "SIG" + second))
+        time.sleep(0.5)
+        open(os.environ["FAKE_CLEANED"], "w").close()
+        sys.exit(1)
+    signal.signal(signal.SIGINT, clean_up)
+    os.kill(ancestor(1), getattr(signal, "SIG" + first))
+    time.sleep(300)
 '''
 
 
@@ -107,7 +127,7 @@ class FakeCalibre:
 
     def assert_all_ended(self, test, mode="ok"):
         """No process of the fake runs any more; it must have started its own, unless it hung and was not ready."""
-        if mode != "hang" or self.ready.is_file():
+        if not mode.startswith("hang") or self.ready.is_file():
             test.assertTrue(self.started.is_file() and self.started.read_text().strip(),
                             "the fake Calibre did not get to start its own process")
         with open(self.lock, "a") as lock:
@@ -122,11 +142,11 @@ class FakeCalibre:
 HANG_TIMEOUTS = (2, 4, 8, 16, 32, 64)
 
 
-def until_ready(root, attempt):
+def until_ready(root, attempt, wrapper=True):
     """Return attempt(calibre, timeout), for a new FakeCalibre under root and each of HANG_TIMEOUTS in turn,
     from the first attempt whose fake was ready."""
     for timeout in HANG_TIMEOUTS:
-        calibre = FakeCalibre(Path(tempfile.mkdtemp(dir=root)))
+        calibre = FakeCalibre(Path(tempfile.mkdtemp(dir=root)), wrapper)
         returned = attempt(calibre, timeout)
         if calibre.ready.is_file():
             return timeout, returned
@@ -204,6 +224,88 @@ class RunTreeTests(unittest.TestCase):
             self.run_tree("cleanup-on-int", wrapper=False, stop_signal=signal.SIGINT, stop_wait=30)
         self.assertTrue((self.root / "cleaned").is_file())
 
+    def test_a_signal_before_the_wait_begins_ends_the_tree_before_it_is_passed_on(self):
+        # The signal arrives once the program runs, before run_tree() waits
+        # for it: where one that arrived during Popen also ends up.
+        start_raising = calibre_runner._Signals.start_raising
+        for name, raised_type in [("INT", KeyboardInterrupt), ("TERM", calibre_runner.Terminated)]:
+            with self.subTest(signal=name):
+                self.setUp()
+                calibre = FakeCalibre(self.root)
+
+                def signal_then_start_raising(signals):
+                    deadline = time.monotonic() + 60
+                    while not calibre.ready.is_file():
+                        self.assertLess(time.monotonic(), deadline, "the fake Calibre was not ready")
+                        time.sleep(0.02)
+                    os.kill(os.getpid(), getattr(signal, "SIG" + name))
+                    start_raising(signals)
+
+                with mock.patch.object(calibre_runner._Signals, "start_raising", signal_then_start_raising), \
+                        self.assertRaises(raised_type):
+                    self.run_tree("hang", calibre=calibre, timeout=60)
+                self.assertTrue(calibre.ready.is_file())
+
+    def test_a_signal_is_held_until_the_wait_begins_and_raised_then(self):
+        signals = calibre_runner._Signals()
+        signals(signal.SIGTERM, None)
+        with self.assertRaises(calibre_runner.Terminated) as raised:
+            signals.start_raising()
+        self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
+        signals.start_raising()
+        with self.assertRaises(KeyboardInterrupt):
+            signals(signal.SIGINT, None)
+        signals(signal.SIGHUP, None)
+        self.assertEqual(signals.arrived, [signal.SIGHUP])
+
+    def test_another_exception_while_waiting_ends_the_tree_before_it_is_passed_on(self):
+        def raise_error(signum, frame):
+            raise RuntimeError("raised while waiting")
+
+        saved = signal.signal(signal.SIGUSR1, raise_error)
+        self.addCleanup(signal.signal, signal.SIGUSR1, saved)
+        with self.assertRaisesRegex(RuntimeError, "raised while waiting"):
+            self.run_tree("signal:USR1:2", timeout=60)
+
+    def test_a_signal_while_the_tree_is_being_ended_is_passed_on_once_it_is_gone(self):
+        # The timeout sends the fake SIGINT, and the fake sends SIGTERM back
+        # before it finishes cleaning up.
+        def attempt(calibre, timeout):
+            with self.assertRaises((calibre_runner.Terminated, calibre_runner.TimedOut)) as raised:
+                self.run_tree("hang-then-term-runner-on-int", calibre=calibre, timeout=timeout,
+                              stop_signal=signal.SIGINT, stop_wait=30)
+            return calibre, raised.exception
+
+        _, (calibre, raised) = until_ready(self.root, attempt, wrapper=False)
+        self.assertIsInstance(raised, calibre_runner.Terminated)
+        self.assertEqual(raised.code, 128 + signal.SIGTERM)
+        self.assertTrue(calibre.cleaned.is_file())
+
+    def run_signal_then_on_int(self, first, second, raised_type):
+        """The fake sends its runner first; the stop signal, SIGINT, makes it send second before it cleans up."""
+        with self.assertRaises(raised_type) as raised:
+            self.run_tree(f"signal-then-on-int:{first}:{second}", wrapper=False, timeout=60,
+                          stop_signal=signal.SIGINT, stop_wait=30)
+        self.assertTrue((self.root / "cleaned").is_file())
+        return raised.exception
+
+    def test_a_second_interrupt_while_the_tree_is_being_ended_is_not_raised_again(self):
+        raised = self.run_signal_then_on_int("INT", "INT", KeyboardInterrupt)
+        self.assertIsNone(raised.__context__)
+
+    def test_an_interrupt_while_the_tree_is_being_ended_keeps_sigterms_exit_status(self):
+        raised = self.run_signal_then_on_int("TERM", "INT", calibre_runner.Terminated)
+        self.assertEqual(raised.code, 128 + signal.SIGTERM)
+
+    def test_a_signal_after_another_exception_waits_for_the_tree_to_be_gone(self):
+        def raise_error(signum, frame):
+            raise RuntimeError("raised while waiting")
+
+        saved = signal.signal(signal.SIGUSR1, raise_error)
+        self.addCleanup(signal.signal, signal.SIGUSR1, saved)
+        raised = self.run_signal_then_on_int("USR1", "INT", KeyboardInterrupt)
+        self.assertIsInstance(raised.__context__, RuntimeError)
+
 
 class CalibreProbeTests(unittest.TestCase):
     """`ebook-convert --version`, the probe, ends its process tree too and never crashes on what it reads."""
@@ -223,8 +325,10 @@ class CalibreProbeTests(unittest.TestCase):
         return problem
 
     def test_a_probe_that_hangs_is_stopped_with_everything_it_started(self):
-        timeout, problem = until_ready(self.root, lambda calibre, timeout: self.probe("hang", calibre, timeout))
-        self.assertEqual(problem, f"did not answer --version within {timeout} seconds")
+        def attempt(calibre, timeout):
+            self.assertEqual(self.probe("hang", calibre, timeout), f"did not answer --version within {timeout} seconds")
+
+        until_ready(self.root, attempt)
 
     def test_a_probe_that_fails_says_why_whatever_bytes_it_wrote(self):
         self.assertEqual(self.probe("fail"), "exited with status 1 on --version: Traceback: it broke")
@@ -375,10 +479,13 @@ class PublisherProcessTreeTests(unittest.TestCase):
         return result
 
     def test_a_timeout_exits_4_with_the_tree_gone_and_the_earlier_output_kept(self):
-        timeout, result = until_ready(
-            self.root, lambda calibre, timeout: self.publish("hang", "--timeout", str(timeout), calibre=calibre))
-        self.assertEqual(result.returncode, calibre_html_publish.EXIT_TIMED_OUT, result.stdout + result.stderr)
-        self.assertEqual(self.output.read_text(encoding="utf-8"), "earlier")
+        def attempt(calibre, timeout):
+            result = self.publish("hang", "--timeout", str(timeout), calibre=calibre)
+            self.assertEqual(result.returncode, calibre_html_publish.EXIT_TIMED_OUT, result.stdout + result.stderr)
+            self.assertEqual(self.output.read_text(encoding="utf-8"), "earlier")
+            return result
+
+        timeout, result = until_ready(self.root, attempt)
         self.assertIn("V8 process OOM", result.stdout)
         self.assertIn(f"still converting after {timeout} seconds", result.stdout)
 
