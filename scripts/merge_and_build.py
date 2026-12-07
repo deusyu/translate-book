@@ -954,21 +954,12 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
 # Step 6: Add TOC
 # =============================================================================
 
-def generate_heading_id(text, existing_ids):
-    """Generate unique ID for heading"""
-    base_id = re.sub(r'[^\w\s-]', '', text.lower())
-    base_id = re.sub(r'[-\s]+', '-', base_id)
-    base_id = base_id.strip('-')
-
-    if not base_id:
-        base_id = 'heading'
-
-    heading_id = base_id
-    counter = 1
-    while heading_id in existing_ids:
-        heading_id = f"{base_id}-{counter}"
-        counter += 1
-
+def _new_heading_id(number, taken_ids):
+    """heading-<number>, or the next number that is not already an id in the page."""
+    while f"heading-{number}" in taken_ids:
+        number += 1
+    heading_id = f"heading-{number}"
+    taken_ids.add(heading_id)
     return heading_id
 
 
@@ -1016,16 +1007,19 @@ def insert_toc_with_bs4(html_file):
     soup = BeautifulSoup(html_content, 'html.parser')
 
     toc_data = []
-    existing_ids = []
+    taken_ids = {element['id'] for element in soup.find_all(id=True)}
 
     for heading in soup.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']):
+        if heading.find_parent(class_='toc-sidebar'):
+            continue
         level = int(heading.name[1])
         text = heading.get_text().strip()
         if not text:
             continue
 
-        heading_id = generate_heading_id(text, existing_ids)
-        existing_ids.append(heading_id)
+        # Links in the book may point to the id a heading already has
+        # (Pandoc and python-markdown give each one); keep it.
+        heading_id = heading.get('id') or _new_heading_id(len(toc_data) + 1, taken_ids)
         heading['id'] = heading_id
         toc_data.append({'level': level, 'text': text, 'id': heading_id})
 
@@ -1054,6 +1048,13 @@ def insert_toc_with_bs4(html_file):
         return False
 
 
+_ID_ATTR_RE = re.compile(r'''\sid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))''', re.IGNORECASE)
+
+
+def _id_value(match):
+    return next(value for value in match.groups() if value is not None)
+
+
 def insert_toc_with_regex(html_file):
     """Insert TOC using regex (fallback)"""
     try:
@@ -1063,35 +1064,62 @@ def insert_toc_with_regex(html_file):
         print(f"Error reading HTML file: {e}")
         return False
 
+    # The sidebar's own label heading sits between its opening tag and its
+    # .toc-content div; it is not part of the book.
+    label_span = None
+    sidebar = re.search(r'<div[^>]*class="toc-sidebar[^"]*"[^>]*>', html_content)
+    if sidebar:
+        own_content = re.compile(r'<div[^>]*class="toc-content[^"]*"[^>]*>').search(
+            html_content, sidebar.end())
+        if own_content:
+            label_span = (sidebar.end(), own_content.start())
+
     heading_pattern = r'<(h[1-6])(?:[^>]*)>(.*?)</\1>'
-    headings = re.findall(heading_pattern, html_content, re.IGNORECASE | re.DOTALL)
+    headings = [
+        m for m in re.finditer(heading_pattern, html_content, re.IGNORECASE | re.DOTALL)
+        if not (label_span and label_span[0] <= m.start() < label_span[1])
+    ]
 
     if not headings:
         print("No headings found for TOC")
         return False
 
+    taken_ids = {_id_value(m) for m in _ID_ATTR_RE.finditer(html_content)}
     toc_html = '<ul>\n'
-    for i, (tag, text) in enumerate(headings):
+    pieces = []
+    copied_to = 0
+    for i, match in enumerate(headings):
+        tag, text = match.group(1), match.group(2)
         level = int(tag[1])
         clean_text = re.sub(r'<[^>]+>', '', text).strip()
-        heading_id = f"heading-{i+1}"
 
-        old_heading = f'<{tag}>{text}</{tag}>'
-        new_heading = f'<{tag} id="{heading_id}">{text}</{tag}>'
-        html_content = html_content.replace(old_heading, new_heading, 1)
+        # Links in the book may point to the id a heading already has
+        # (Pandoc and python-markdown give each one); keep it.
+        opening = html_content[match.start():match.start(2)]
+        own_id = _ID_ATTR_RE.search(opening)
+        if own_id:
+            heading_id = _id_value(own_id)
+        else:
+            heading_id = _new_heading_id(i + 1, taken_ids)
+            pieces.append(html_content[copied_to:match.start()])
+            pieces.append(f'<{tag} id="{heading_id}"{opening[1 + len(tag):]}')
+            copied_to = match.start(2)
 
         if level > 1:
             for _ in range(level - 1):
                 toc_html += '  '
-        toc_html += f'<li><a href="#{heading_id}">{clean_text}</a></li>\n'
+        href = heading_id.replace('"', '&quot;')
+        toc_html += f'<li><a href="#{href}">{clean_text}</a></li>\n'
 
+    pieces.append(html_content[copied_to:])
+    html_content = ''.join(pieces)
     toc_html += '</ul>\n'
 
     toc_content_pattern = r'(<div[^>]*class="toc-content[^"]*"[^>]*>).*?(</div>)'
     if re.search(toc_content_pattern, html_content, re.DOTALL):
         html_content = re.sub(
             toc_content_pattern,
-            r'\1' + toc_html + r'\2',
+            lambda m: m.group(1) + toc_html + m.group(2),
             html_content,
             flags=re.DOTALL
         )

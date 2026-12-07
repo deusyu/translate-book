@@ -6,6 +6,7 @@ import inspect
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -2457,6 +2458,167 @@ class HeadingOutlineTests(unittest.TestCase):
 
             self.assertEqual(out.getvalue(), "output_chunk0001.md:1: # 标题\n")
             self.assertEqual(os.listdir(temp_dir), ["output_chunk0001.md"])
+
+
+class _TocReader(HTMLParser):
+    HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self):
+        super().__init__()
+        self.divs = []
+        self.ids = []
+        self.links = []
+        self.book_links = []
+        self.headings = []
+        self._link = self._heading = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get("id") is not None:
+            self.ids.append(attrs["id"])
+        if tag == "div":
+            self.divs.append((attrs.get("class") or "").split())
+        if tag == "a" and any("toc-content" in classes for classes in self.divs):
+            self._link = [attrs.get("href"), ""]
+        elif tag == "a" and (attrs.get("href") or "").startswith("#"):
+            self.book_links.append(attrs["href"])
+        if tag in self.HEADINGS:
+            in_sidebar = any("toc-sidebar" in classes for classes in self.divs)
+            self._heading = [attrs.get("id"), "", in_sidebar]
+
+    def handle_endtag(self, tag):
+        if tag == "div" and self.divs:
+            self.divs.pop()
+        if tag == "a" and self._link:
+            self.links.append((self._link[0], self._link[1].strip()))
+            self._link = None
+        if tag in self.HEADINGS and self._heading:
+            self.headings.append((self._heading[0], self._heading[1].strip(), self._heading[2]))
+            self._heading = None
+
+    def handle_data(self, data):
+        for open_element in (self._link, self._heading):
+            if open_element:
+                open_element[1] += data
+
+
+class TocTests(unittest.TestCase):
+    TEMPLATE = SCRIPT_DIR / "template.html"
+    # The book has a heading that reads like the sidebar's own label.
+    LABEL_BODY = "<h1>书名</h1>\n<h2>第一章</h2>\n<p>一</p>\n<h3>目录</h3>\n<p>二</p>\n"
+    # Shaped like Pandoc's output: ids it made, with links in the book to
+    # them, a title with only a class, an id written in single quotes that
+    # the heading-N scheme would also make, a heading without one, and a
+    # backslash in a heading.
+    PANDOC_BODY = (
+        '<header id="title-block-header">\n<h1 class="title">书名</h1>\n</header>\n'
+        '<p><a href="#chapter-one">见第一章</a>，<a href="#mu-lu">见目录一节</a></p>\n'
+        '<h2 id="chapter-one">第一章</h2>\n<p>一</p>\n'
+        "<h2 class=\"unnumbered\" id='heading-4'>单引号</h2>\n"
+        "<h3>没有 id</h3>\n"
+        "<h3>C:\\path \\1</h3>\n"
+        '<h3 id="mu-lu">目录</h3>\n'
+    )
+    PANDOC_TEXTS = ["书名", "第一章", "单引号", "没有 id", "C:\\path \\1", "目录"]
+    PANDOC_BOOK_LINKS = ["#chapter-one", "#mu-lu"]
+
+    def assert_every_entry_leads_to_its_heading(self, html, texts):
+        reader = _TocReader()
+        reader.feed(html)
+        self.assertEqual([text for _, text in reader.links], texts)
+        self.assertEqual(sorted(set(reader.ids)), sorted(reader.ids), "ids are not unique")
+        label = [h for h in reader.headings if h[2]]
+        self.assertEqual(label, [(None, "目录", True)])
+
+        book = {heading_id: text for heading_id, text, in_sidebar in reader.headings
+                if heading_id is not None and not in_sidebar}
+        for href, text in reader.links:
+            self.assertTrue(href.startswith("#"), href)
+            self.assertIn(href[1:], book, f"{text!r} leads nowhere")
+            self.assertEqual(book[href[1:]], text)
+        for href in reader.book_links:
+            self.assertIn(href[1:], reader.ids, f"the book's link to {href} leads nowhere")
+        return reader
+
+    def _check(self, insert_toc, body, texts):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            book = os.path.join(temp_dir, "book.html")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(merge_and_build.apply_template_to_html(
+                    body, str(self.TEMPLATE), book, "书名", merge_and_build.get_lang_config("zh")))
+                self.assertTrue(insert_toc(book))
+            return self.assert_every_entry_leads_to_its_heading(
+                Path(book).read_text(encoding="utf-8"), texts)
+
+    def _needs_bs4(self):
+        # As for python-markdown: the CI job that installs beautifulsoup4 names it.
+        if not merge_and_build.BS4_AVAILABLE:
+            if "beautifulsoup4" in process_guard.REQUIRED_TOOLS:
+                self.fail("beautifulsoup4 is not installed, and TRANSLATE_BOOK_REQUIRED_TOOLS requires it")
+            self.skipTest("beautifulsoup4 is not installed")
+
+    def test_regex_toc_leaves_out_the_sidebar_label(self):
+        self._check(merge_and_build.insert_toc_with_regex, self.LABEL_BODY, ["书名", "第一章", "目录"])
+
+    def test_bs4_toc_leaves_out_the_sidebar_label(self):
+        self._needs_bs4()
+        self._check(merge_and_build.insert_toc_with_bs4, self.LABEL_BODY, ["书名", "第一章", "目录"])
+
+    def test_regex_toc_keeps_the_ids_headings_already_have(self):
+        reader = self._check(merge_and_build.insert_toc_with_regex, self.PANDOC_BODY, self.PANDOC_TEXTS)
+        self.assertEqual(reader.book_links, self.PANDOC_BOOK_LINKS)
+
+    def test_bs4_toc_keeps_the_ids_headings_already_have(self):
+        self._needs_bs4()
+        reader = self._check(merge_and_build.insert_toc_with_bs4, self.PANDOC_BODY, self.PANDOC_TEXTS)
+        self.assertEqual(reader.book_links, self.PANDOC_BOOK_LINKS)
+
+    @process_guard.needs("pandoc")
+    def test_every_entry_leads_to_its_heading_in_a_book_made_with_pandoc(self):
+        # Markdown input (MinerU, Marker) keeps a book's own links to its headings.
+        markdown_text = (
+            "# 第一章 掉进兔子洞 {#ch1}\n\n正文，见[小节](#xiao-jie)。\n\n## 小节 {#xiao-jie}\n\n### 目录\n\n"
+            "回到[第一章](#ch1)。\n\n## C:\\\\path\n\n文字。\n"
+        )
+        texts = ["Book", "第一章 掉进兔子洞", "小节", "目录", "C:\\path"]
+        for bs4 in (False, True):
+            with self.subTest(bs4=bs4), tempfile.TemporaryDirectory() as temp_dir:
+                if bs4:
+                    self._needs_bs4()
+                Path(temp_dir, "output.md").write_text(markdown_text, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        process_guard.library_processes("pandoc"), \
+                        mock.patch.object(merge_and_build, "BS4_AVAILABLE", bs4):
+                    self.assertTrue(merge_and_build.convert_md_to_html(
+                        temp_dir, "Book", merge_and_build.get_lang_config("zh")))
+                    self.assertTrue(merge_and_build.add_toc(temp_dir))
+                html = Path(temp_dir, "book.html").read_text(encoding="utf-8")
+                reader = self.assert_every_entry_leads_to_its_heading(html, texts)
+                self.assertEqual(reader.book_links, ["#xiao-jie", "#ch1"])
+
+    def test_open_toc_button_sits_beside_the_panel_at_every_width(self):
+        template = self.TEMPLATE.read_text(encoding="utf-8")
+        style = template[:template.index("@media print")]
+        scopes = re.split(r"@media \(max-width: \d+px\)", style)
+        self.assertEqual(len(scopes), 3)
+
+        def px(css, selector, prop):
+            rule = re.search(r"(?<![\w.-])%s\s*\{([^}]*)\}" % re.escape(selector), css)
+            value = rule and re.search(r"(?<![\w-])%s:\s*(\d+)px" % prop, rule.group(1))
+            return int(value.group(1)) if value else None
+
+        width = button_left = None
+        for scope in scopes:
+            width = px(scope, ".toc-sidebar", "width") or width
+            button_left = px(scope, ".toc-toggle.active", "left") or button_left
+            self.assertIsNotNone(button_left, "no rule moves the open TOC's button")
+            self.assertGreaterEqual(button_left, width)
+
+        script = template[template.index("function openToc"):]
+        opened, closed = script.split("function closeToc")
+        self.assertIn("getElementById('tocToggle').classList.add('active')", opened)
+        self.assertIn("getElementById('tocToggle').classList.remove('active')", closed)
+        self.assertIn('id="tocToggle"', template)
 
 
 

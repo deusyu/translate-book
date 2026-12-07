@@ -29,13 +29,14 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
   check this.
 - **Python 3.9+** — the oldest version CI runs, as the `/usr/bin/python3` of macOS (3.9.6,
   from Xcode's Command Line Tools). CI has four jobs: Linux with Python 3.12; Linux with
-  Python 3.15 and python-markdown; macOS with Python 3.15; macOS with that system Python.
+  Python 3.15, python-markdown and beautifulsoup4; macOS with Python 3.15; macOS with that
+  system Python.
 - **Unit tests need nothing else.** Every third-party import in `scripts/` is guarded
   (`try/except ImportError` or function-local), so the suite runs on a bare stdlib.
   Tests that need Pandoc or zsh skip without them; every CI job has both and sets
   `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, which makes those tests fail instead. The job
-  that installs python-markdown adds `python-markdown` to that list, so its test fails instead of
-  skipping too.
+  that installs python-markdown and beautifulsoup4 adds `python-markdown beautifulsoup4` to that
+  list, so their tests fail instead of skipping too.
 - **The full pipeline additionally needs** Calibre (`ebook-convert`) and Pandoc binaries,
   plus the `beautifulsoup4` and `markdown` packages (`pypandoc` is optional: `convert.py` calls the `pandoc` binary without it). Missing pieces degrade
   individual output formats rather than failing the run: without Calibre, the DOCX, EPUB and
