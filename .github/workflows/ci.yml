@@ -91,24 +91,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pandoc zsh
 
-      # The same upstream Pandoc version as Ubuntu's package on Linux (a different build of it), so the
-      # jobs do not differ by Pandoc release. Homebrew would install whatever version it has that day,
-      # and is slower. zsh comes with macOS.
+      # Not pinned: Homebrew's current Pandoc, the one a Mac user who installs it today gets, so the
+      # macOS jobs test the newest release and the Linux jobs the oldest one this project meets
+      # (Ubuntu 24.04's 3.1.3). `brew update` first, so that a stale formula cache on the runner image
+      # cannot install an older version. zsh comes with macOS.
       - name: Install Pandoc
         if: runner.os == 'macOS'
-        env:
-          PANDOC_VERSION: 3.1.3
-          PANDOC_SHA256: dd33afe7445cf5fb95add881bd11b9dea8e586d6fb30fc3274617b313207f87e
         run: |
-          zip="$RUNNER_TEMP/pandoc.zip"
-          curl --fail --silent --show-error --location --retry 3 --output "$zip" \
-            "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-arm64-macOS.zip"
-          echo "$PANDOC_SHA256  $zip" | shasum -a 256 -c -
-          unzip -q "$zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/pandoc-$PANDOC_VERSION-arm64/bin" >> "$GITHUB_PATH"
+          set -o pipefail
+          brew update --quiet
+          brew install pandoc
+          want="$(brew info --json=v2 --formula pandoc | jq -r '.formulae[0].versions.stable')"
+          got="$(pandoc --version)"
+          got="${got%%$'\n'*}"
+          echo "Homebrew's Pandoc: $want; on PATH: $(command -v pandoc), $got"
+          test "$got" = "pandoc $want"
 
       - name: Show Pandoc and zsh
         run: |
+          command -v pandoc
           pandoc --version
           zsh --version
 
