@@ -345,7 +345,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 校验通过后：合并 → Pandoc 生成 HTML → 注入目录 → Calibre 生成 DOCX、EPUB、PDF。
 
-构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装 Calibre；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示装了 Calibre 但没能生成该格式：构建会打印原因，最后是 Calibre 输出的末尾部分，保留已生成的格式，并以状态 3 退出。PDF 因其他原因失败会再试一次，超时的不再重试。Calibre 先在工作目录里写出每个格式，写完整后才改名到正式位置，所以失败的转换既不会新建、截断，也不会替换 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），Calibre 启动的所有进程都会在删除工作目录之前、开始下一个格式之前结束。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
+构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装 Calibre；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示装了 Calibre 但没能生成该格式：构建会打印原因，最后是 Calibre 输出的末尾部分，保留已生成的格式，并以状态 3 退出。每次转换的时限按 `book_doc.html` 的大小算，每 MB 240 秒，至少 10 分钟（一本 1216 个 chunk 的测试书约 24 分钟，它的 PDF 实际用了约 5 分钟），构建在开始转换前会打印这个时限；机器慢得多时，转换仍可能超时。PDF 因其他原因失败会再试一次，超时的、或转换被 SIGTERM、SIGHUP 停掉的不再重试。Calibre 先在工作目录里写出每个格式，写完整后才改名到正式位置，所以失败的转换既不会新建、截断，也不会替换 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），构建会先结束 Calibre 启动的所有进程，再删除工作目录、开始下一个格式；只有信号恰好落在一次意外错误之后的极短瞬间，这些进程才可能留在后台。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
 
 构建完成后中间文件会保留在 temp 目录里，因此少量译文有问题时不必整本重译：可以直接修改对应的 `output_chunkNNNN.md`，再运行 `python3 scripts/run_state.py record <temp_dir> chunkNNNN`；也可以删除该文件后重新运行 Skill 重译它。`record` 会把这个 chunk 标记为与当前术语表和源文一致，所以先运行 `python3 scripts/run_state.py plan <temp_dir>` 看一下：如果这个 chunk 因为术语表或源文有改动而被列入重译，就在修改时一并改掉，或者改为重译。如果改动的是源 chunk 本身，要先重跑 `convert.py`，让 `manifest.json` 记下新内容，否则合并会报“Source changed since splitting”。这次重跑不要带 `--strip-page-numbers` 这类页码参数：chunk 已存在时它们会让 `convert.py` 停下，而不是丢掉 chunk。重新运行 Skill 时，计划里还可能列出翻译之后术语有变动的其他 chunk，Skill 会先询问再重译。然后重跑 `merge_and_build.py`：只要有 chunk 比 `output.md` 新，它就会重新合并并重新生成各格式成品。不要直接改 `output.md` — 之后任何一次重新合并都会用 chunk 重建它。`--cleanup` 会永久删除 `chunk*.md`、`output_chunk*.md`、`input.*` 和 `output.html`，之后就无法再做这类局部修订；只在整本书定稿后使用。
 
@@ -366,7 +366,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `scripts/run_state.py` | 精确重译规划器和 `run_state.json` 记录器 |
 | `scripts/merge_and_build.py` | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre 格式转换封装 |
-| `scripts/calibre_runner.py` | 查找 Calibre 的 `ebook-convert`；运行它时保证超时、失败或中断后它启动的进程都不会留下 |
+| `scripts/calibre_runner.py` | 查找 Calibre 的 `ebook-convert`；运行它，并在超时、失败或中断后结束它启动的所有进程 |
 | `scripts/template.html` | 网页 HTML 模板，含浮动目录 |
 | `scripts/template_ebook.html` | 电子书 HTML 模板 |
 | `tests/baselines/` | 纳入仓库的完整链路 baseline 输入 |

@@ -660,6 +660,12 @@ on a large book usually means the installed Calibre cannot lay out the whole
 book at once; the build from calibre-ebook.com handles larger books than some
 Linux distributions' packages.
 
+Each format of a large book can take many minutes: Calibre gets 240 seconds
+per MB of `book_doc.html`, at least 10 minutes, and the build prints that
+limit before each format. Give the build command the longest time limit your
+runtime allows, or run it in the background and wait for it to finish, so
+that your runtime does not stop it first.
+
 ### 8. Report Results
 
 Tell the user:

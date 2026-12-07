@@ -216,6 +216,52 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
                     self.assertEqual(cmd[cmd.index("--title") + 1], TITLE)
 
 
+class TimeLimitTests(unittest.TestCase):
+    """Calibre's time limit grows with the book, so a large book is not stopped while it is laid out."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.book = self.root / "book_doc.html"
+
+    def limit_for(self, size):
+        with open(self.book, "wb") as book:
+            book.truncate(size)
+        return calibre_html_publish.calibre_timeout(str(self.book))
+
+    def test_the_limit_is_240_seconds_per_mb_and_at_least_600(self):
+        self.assertEqual(self.limit_for(13), 600)
+        self.assertEqual(self.limit_for(2_500_000), 600)
+        self.assertEqual(self.limit_for(2_500_001), 601)
+        # The size of the 1216-chunk test book, whose PDF took 322 seconds.
+        self.assertEqual(self.limit_for(5_930_000), 1424)
+
+    def run_main(self, *args):
+        limits = []
+
+        def calibre(cmd, timeout):
+            limits.append(timeout)
+            Path(cmd[2]).write_text("x", encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        out = io.StringIO()
+        argv = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / "book.pdf"),
+                "--calibre", "/x/ebook-convert", *args]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(calibre_html_publish, "run_tree", side_effect=calibre), \
+                contextlib.redirect_stdout(out):
+            calibre_html_publish.main()
+        return limits, out.getvalue()
+
+    def test_without_timeout_the_limit_comes_from_the_size_and_a_given_one_is_kept(self):
+        self.limit_for(5_000_000)
+        limits, out = self.run_main()
+        self.assertEqual(limits, [1200])
+        self.assertIn("Timeout: 1200 seconds", out)
+        self.assertEqual(self.run_main("--timeout", "30")[0], [30])
+
+
 class WorkingDirectoryTests(unittest.TestCase):
     """Calibre reads from a directory of the run's own, which goes afterwards; nothing else is touched."""
 

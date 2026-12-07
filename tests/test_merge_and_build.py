@@ -2113,6 +2113,13 @@ class FormatResultTests(unittest.TestCase):
         self.assertEqual(results, {".docx": ok, ".epub": ok, ".pdf": ok})
         self.assertEqual(calls, [".docx", ".epub", ".pdf", ".pdf"])
 
+    def test_a_pdf_whose_publisher_was_stopped_is_not_tried_again(self):
+        ok, stopped = merge_and_build.FORMAT_OK, merge_and_build.FORMAT_STOPPED
+        results, calls, out = self.generate({".docx": [ok], ".epub": [ok], ".pdf": [stopped, ok]})
+        self.assertEqual(results[".pdf"], stopped)
+        self.assertEqual(calls, [".docx", ".epub", ".pdf"])
+        self.assertIn(".pdf: FAILED (stopped by a signal)", out)
+
     def test_a_pdf_that_timed_out_is_not_tried_again(self):
         ok, timed_out = merge_and_build.FORMAT_OK, merge_and_build.FORMAT_TIMED_OUT
         results, calls, out = self.generate({".docx": [ok], ".epub": [ok], ".pdf": [timed_out, ok]})
@@ -2196,6 +2203,32 @@ class FormatResultTests(unittest.TestCase):
         for ext in merge_and_build.FORMAT_EXTS:
             self.assertIn(f"Cannot make {ext}: Calibre's ebook-convert is installed but does not run", out)
 
+    def test_the_publisher_gets_a_time_limit_that_grows_with_the_book(self):
+        with open(Path(self.temp_dir, "book_doc.html"), "wb") as book:
+            book.truncate(5_000_000)
+        _, commands, out = self.generate_with_publisher()
+        self.assertEqual(len(commands), 3)
+        for cmd, _ in commands:
+            self.assertEqual(cmd[cmd.index("--timeout") + 1], "1200")
+        self.assertIn("Making .pdf with Calibre (time limit: 1200 seconds)", out)
+
+    def test_no_html_to_make_formats_from_is_a_failure_said_under_cannot_make(self):
+        os.remove(Path(self.temp_dir, "book_doc.html"))
+        results, commands, out = self.generate_with_publisher()
+        self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_FAILED))
+        self.assertEqual(commands, [])
+        self.assertIn("Cannot make any format: no HTML files found", out)
+
+    def test_a_publisher_that_cannot_be_started_is_a_failure_said_under_cannot_make(self):
+        out = io.StringIO()
+        with mock.patch.object(merge_and_build, "run_tree", side_effect=PermissionError(13, "Permission denied")), \
+                contextlib.redirect_stdout(out):
+            status = merge_and_build.generate_format(
+                os.path.join(self.temp_dir, "book_doc.html"), self.temp_dir, ".pdf", "zh-CN")
+        self.assertEqual(status, merge_and_build.FORMAT_FAILED)
+        self.assertIn("Cannot make .pdf: calibre_html_publish.py could not be started: [Errno 13] Permission denied",
+                      out.getvalue())
+
     def run_publish(self, returncode, stdout="", stderr=""):
         def publish(cmd, **kwargs):
             return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
@@ -2210,7 +2243,13 @@ class FormatResultTests(unittest.TestCase):
     def test_generate_format_tells_the_publisher_exit_statuses_apart(self):
         cases = [
             (calibre_html_publish.EXIT_TIMED_OUT, merge_and_build.FORMAT_TIMED_OUT),
+            (128 + signal.SIGTERM, merge_and_build.FORMAT_STOPPED),
+            (128 + signal.SIGHUP, merge_and_build.FORMAT_STOPPED),
+            # SIGTERM before the publisher installed its handlers.
+            (-signal.SIGTERM, merge_and_build.FORMAT_STOPPED),
+            # A publisher interrupted with SIGINT exits 1, like any other failure.
             (1, merge_and_build.FORMAT_FAILED),
+            (-signal.SIGKILL, merge_and_build.FORMAT_FAILED),
             # The publisher was given an ebook-convert, so "not installed" is a failure here.
             (calibre_html_publish.EXIT_NO_CALIBRE, merge_and_build.FORMAT_FAILED),
             # Exited 0 but wrote nothing.
@@ -2267,7 +2306,8 @@ class FormatResultTests(unittest.TestCase):
                     self.assertIn("=== Build finished, but", out)
                     self.assertNotIn("=== Build Complete ===", out)
                     failed_exts = ", ".join(ext for ext, s in results.items() if s not in (ok, skipped))
-                    self.assertIn(f"Error: {failed_exts} could not be made", out)
+                    self.assertIn(f"Error: {failed_exts} could not be made; the reason is under "
+                                  f"\"Cannot make\" or \"Failed to generate\" above.", out)
                 else:
                     self.assertIn("=== Build Complete ===", out)
 

@@ -32,6 +32,19 @@ EXIT_TIMED_OUT = 4
 # How much of Calibre's output a failure shows.
 CALIBRE_OUTPUT_LINES = 25
 
+# Calibre gets TIMEOUT_PER_MB seconds per MB of HTML, at least MIN_TIMEOUT.
+# The PDF of a 5.9 MB book took calibre-ebook.com's Calibre 9.19 322 seconds
+# on 4 cores, about 55 per MB: room for a machine about four times slower,
+# while a Calibre that stalls is still stopped. A slower machine can still
+# run out of time.
+MIN_TIMEOUT = 600
+TIMEOUT_PER_MB = 240
+
+
+def calibre_timeout(html_file):
+    """The seconds Calibre gets to convert html_file, which grow with its size."""
+    return max(MIN_TIMEOUT, -(-os.path.getsize(html_file) * TIMEOUT_PER_MB // 1_000_000))
+
 
 class ConversionTimedOut(Exception):
     """Calibre did not finish within the timeout and was stopped."""
@@ -355,8 +368,9 @@ def main():
     parser = argparse.ArgumentParser(description='Convert HTML to DOCX/EPUB/PDF using Calibre')
     parser.add_argument('input_html', help='Input HTML file')
     parser.add_argument('-o', '--output', required=True, help='Output file (.docx, .epub, or .pdf)')
-    parser.add_argument('-t', '--timeout', type=int, default=600,
-                       help='Conversion timeout in seconds (default: 600)')
+    parser.add_argument('-t', '--timeout', type=int, default=None,
+                       help=f'Conversion timeout in seconds (default: {TIMEOUT_PER_MB} per MB of input HTML, '
+                            f'at least {MIN_TIMEOUT})')
     parser.add_argument('--lang', default='zh-CN',
                        help='Language code for output metadata (default: zh-CN)')
     parser.add_argument('--cover', default=None,
@@ -375,6 +389,8 @@ def main():
         print(f"Error: Input file not found: {input_html}")
         sys.exit(1)
     
+    timeout = args.timeout if args.timeout is not None else calibre_timeout(input_html)
+
     # Determine output format
     format_type = get_output_format(output_file)
     if not format_type:
@@ -400,7 +416,7 @@ def main():
     print(f"Input: {input_html}")
     print(f"Output: {final_output}")
     print(f"Format: {format_type.upper()}")
-    print(f"Timeout: {args.timeout} seconds")
+    print(f"Timeout: {timeout} seconds")
     print()
 
     try:
@@ -433,7 +449,7 @@ def main():
             # conversion, so nothing from the working copy needs to be copied back.
             name = os.path.basename(final_output)
             converted = convert_html_with_calibre(work_html, os.path.join(work_dir.path, name), format_type,
-                                                  args.timeout, args.lang, cover=args.cover,
+                                                  timeout, args.lang, cover=args.cover,
                                                   calibre_path=calibre_path)
             if converted:
                 _move_into_place(work_dir, name, final_output)

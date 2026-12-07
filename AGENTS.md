@@ -18,7 +18,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper
-- `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group however the call ends
+- `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group when the call ends, except when a signal lands in the few instructions right after an unexpected error
 - `scripts/template.html`, `scripts/template_ebook.html` — HTML templates
 
 ## Prerequisites
@@ -104,5 +104,5 @@ python3 ../../scripts/merge_and_build.py --temp-dir standard-alice_temp --title 
 ### Known issues
 
 - Ubuntu's Calibre 7.6.0 package has an EPUB generation bug (bytes/str mismatch in `container.py`). DOCX and PDF generation work fine for small books. This is a distro packaging issue, not a codebase bug.
-- The same package cannot make the PDF of a book of about a thousand chunks or more: its renderer (Qt WebEngine 6.4) runs out of memory and Calibre stalls until the 600-second timeout, so `.pdf` is FAILED (timed out) and `merge_and_build.py` exits 3. The calibre-ebook.com build makes it, using about 9 GB for 1216 chunks. To test large books, install that build in its own directory and put its `ebook-convert` first on PATH.
+- The same package cannot make the PDF of a book of about a thousand chunks or more: its renderer (Qt WebEngine 6.4) runs out of memory and Calibre stalls until the time limit (240 seconds per MB of `book_doc.html`, at least 600; about 24 minutes for 1216 chunks), so `.pdf` is FAILED (timed out) and `merge_and_build.py` exits 3. The calibre-ebook.com build makes it, using about 9 GB for 1216 chunks. To test large books, install that build in its own directory and put its `ebook-convert` first on PATH.
 - `pypandoc` installs its CLI script to `~/.local/bin` which may not be on PATH, but the Python library import works regardless.
