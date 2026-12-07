@@ -82,7 +82,7 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 
 - Python 3.12 or later is pre-installed; no version manager needed. The project supports Python 3.9+ (see Conventions); `uv python install 3.9` gives a 3.9 to check a change on.
 - System dependencies (Calibre, Pandoc) and pip packages (pypandoc, beautifulsoup4) are installed by the update script.
-- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as every CI job does, to make them fail instead. CI runs four jobs (Linux with Python 3.12; Linux with Python 3.15 and python-markdown; macOS with Python 3.15; macOS with its system Python, 3.9); the python-markdown job adds `python-markdown` to that list.
+- Unit tests depend only on the Python stdlib (no pip packages or external binaries needed; `python3 -m unittest discover` runs as-is). Tests that need Pandoc or zsh skip without them; set `TRANSLATE_BOOK_REQUIRED_TOOLS="pandoc zsh"`, as every CI job does, to make them fail instead. CI runs four jobs (Linux with Python 3.12; Linux with Python 3.15, python-markdown and beautifulsoup4; macOS with Python 3.15; macOS with its system Python, 3.9); that Linux job adds `python-markdown beautifulsoup4` to that list.
 
 ### Running tests
 

@@ -56,7 +56,8 @@ working directory of every process it lets through.
 
 Tests that run pandoc or zsh use needs() or installed(): without the program
 they skip, unless TRANSLATE_BOOK_REQUIRED_TOOLS names it, as CI does; then
-they fail. The python-markdown test reads the same list for the package.
+they fail. The python-markdown and beautifulsoup4 tests read the same list
+for those packages.
 
 translate-book runs on macOS and Linux only: on native Windows importing
 this module says so, points to WSL and exits, as the scripts do.
@@ -337,7 +338,8 @@ def installed(program):
     """Whether program is on the PATH the test process started with.
 
     When TRANSLATE_BOOK_REQUIRED_TOOLS (a space-separated list; CI sets
-    "pandoc zsh", and python-markdown in the job that installs it) names a
+    "pandoc zsh", and python-markdown and beautifulsoup4 in the job that
+    installs them) names a
     program that is not, raises AssertionError instead,
     so the test that asked fails rather than skips.
     """

@@ -34,7 +34,8 @@ jobs:
             python-markdown: false
           # Python 3.15 reaches the guard's checks that 3.12 does not (the built-in _interpreters module
           # since 3.13, concurrent.interpreters since 3.14) and multiprocessing's forkserver default.
-          # python-markdown is installed here so that its fallback renderer is tested.
+          # python-markdown is installed here so that its fallback renderer is tested, and
+          # beautifulsoup4 so that the TOC builder users with it get is tested too.
           - name: Linux, Python 3.15, python-markdown
             os: ubuntu-24.04
             python: "3.15"
@@ -54,7 +55,7 @@ jobs:
     env:
       PYTHONPYCACHEPREFIX: .pycache
       # Tests that need one of these fail, instead of skipping, when it is missing.
-      TRANSLATE_BOOK_REQUIRED_TOOLS: ${{ matrix.python-markdown && 'pandoc zsh python-markdown' || 'pandoc zsh' }}
+      TRANSLATE_BOOK_REQUIRED_TOOLS: ${{ matrix.python-markdown && 'pandoc zsh python-markdown beautifulsoup4' || 'pandoc zsh' }}
 
     steps:
       - name: Checkout
@@ -111,11 +112,12 @@ jobs:
           pandoc --version
           zsh --version
 
-      - name: Install python-markdown
+      - name: Install python-markdown and beautifulsoup4
         if: matrix.python-markdown
         run: |
-          python -m pip install --disable-pip-version-check markdown==3.11.4
+          python -m pip install --disable-pip-version-check markdown==3.11.4 beautifulsoup4==4.15.0
           python -c 'import markdown; print("python-markdown", markdown.__version__)'
+          python -c 'import bs4; print("beautifulsoup4", bs4.__version__)'
 
       - name: Verify Python sources compile
         run: python -m compileall scripts tests
