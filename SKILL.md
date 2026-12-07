@@ -48,6 +48,7 @@ Determine the following from the user's message:
 - **temp_root**: Optional directory in which to create the temp directory
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
 - **export_name**: Optional filename stem for user-facing output aliases
+- **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
 - **custom_instructions**: Any additional translation instructions from the user (optional)
 
 If the file path is not provided, ask the user.
@@ -66,7 +67,8 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   "target_lang": "zh",
   "temp_root": null,
   "cover": null,
-  "parser": null
+  "parser": null,
+  "bilingual": false
 }
 ```
 
@@ -75,6 +77,17 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
 - `temp_root` — the user's `temp_root`, or `null` for the current directory
 - `cover` — the user's `epub_cover`, or `null`
 - `parser` — a layout-aware PDF parser, described below, or `null`
+- `bilingual` — the user's `bilingual`. When it is `true`, `convert.py` puts a
+  paragraph marker line such as `<!-- tb:0001.002 -->` above each paragraph of
+  the chunks it splits, which the bilingual page of Step 7 pairs by, and
+  records that in `<temp_dir>/bilingual.json`. It decides this only when it
+  splits the book: a temp dir whose chunks were split without markers keeps
+  them, and `convert.py` says so. Tell the user that the bilingual page will
+  then pair whole chunks, and that a paragraph by paragraph page needs a new
+  temp dir (`temp_root` set to another directory) and a new translation.
+  A temp dir split with markers keeps them too. Once a request has asked
+  for the page, the temp dir has `<temp_dir>/bilingual.json`, and its builds
+  make the bilingual page whatever a later request says
 
 Then run:
 
@@ -84,7 +97,8 @@ python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json
 
 Write the request file again before every run of this command, including the
 runs that later steps ask for. A successful run keeps a copy of the request
-as `<temp_dir>/request.json` and deletes the request file, unless the file
+as `<temp_dir>/request.json`, with `bilingual` only when it is `true` (a copy
+without it means `false`), and deletes the request file, unless the file
 changed during the run. Write a later request from the settings in that copy
 and change only what the step asks for, since a field left out takes its
 default (a `cover` left out means a build without a cover). A failed run
@@ -184,7 +198,7 @@ The temp directory contains:
 - `manifest.json` — chunk manifest for tracking and validation
 - `source_fingerprint.json` — the source file's path, size and SHA-256, with the parser and target language the temp dir was made with
 - `config.txt` — pipeline configuration with metadata
-- `request.json` — the request of the last successful run, whose `cover` the build uses
+- `request.json` — the request of the last successful run, whose `cover` the build uses; it has `bilingual` only when that is `true`
 
 If `convert.py` stops because the temp dir was made from a different file,
 parser or target language, or because it cannot tell what the temp dir holds
@@ -397,6 +411,7 @@ IMPORTANT REQUIREMENTS:
    - 表格（Markdown `| ... |` 表格或 HTML `<table>`）保持行列结构不变，只翻译单元格中的文字
    - 脚注：正文中的引用标记 `[^12]` 与行首的定义标记 `[^12]:` 原样保留，不要改编号、不要删除、不要移动位置，只翻译定义后面的注释文字；定义的续段保持行首四个空格的缩进
    - 图内文字块：开头行 `::: {.figure-text image="..."}` 和单独成行的结尾 `:::` 原样保留（半角冒号，花括号里的内容一个字符都不要改），只逐条翻译两行之间 `- ` 条目的文字，不要合并、拆分或删除条目；条目里的反斜杠转义（如 `\*`、`\[`）保留
+   - 段落标记：如果原文里有 `<!-- tb:0001.002 -->` 这样单独成行的段落标记，每个标记原样保留，一个字符都不要改，仍单独占一行，放在它所标记那一段译文的正上方，标记与译文之间不要空行；不要删除、新增、调换标记，也不要把标记挪进段落、列表、表格或引用的中间。如果按其他规则必须把几段合成一段（如第 9 条把单独一行的章号和下一行的章名合成一个标题），把这几段的标记按原顺序连续写在合成后的译文上方。原文里没有这样的标记，就不要加
 3. 删除空链接和不必要的字符。行末的 `\` 是强制换行，给诗、歌词、地址这类文字分行，必须保留：原文哪一行以 `\` 结尾，译文对应的那一行也以 `\` 结尾，只有一个 `\` 的行也照样保留，不要把这些行并成一行。页码已由 convert.py 上游处理，不要再删除独立的数字行（可能是年份 1984、章节编号、引用编号等正文内容）。
 4. 保证格式和语义准确翻译内容自然流畅
 5. 只输出翻译后的正文内容，不要有任何说明、提示、注释或对话内容。
@@ -596,7 +611,7 @@ python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --delete-
 ```
 
 It deletes the outputs (`book.html`, `book_doc.html`, `output.html`,
-`book.docx`, `book.epub`, `book.pdf`) and export copies that earlier builds
+`book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`) and export copies that earlier builds
 recorded in `<temp_dir>/build_outputs.json`, if they are unchanged since. It
 builds nothing, and keeps the chunks, translations and other intermediate
 files. Any other file under those names, such as an output of a version that
@@ -623,6 +638,23 @@ Then run the build script:
 python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>"
 ```
 
+When `<temp_dir>/bilingual.json` exists, which Step 2 writes when a
+request's `bilingual` is `true`, the build also makes
+`book_bilingual.html`, a web page with each paragraph of the source next to
+its translation (one above the other on a narrow screen) and a table of
+contents of the chapters. It is made again on every build, from the chunks
+and their translations, so it needs the intermediate files that `--cleanup`
+deletes. A chunk whose translation lost, added or moved a paragraph marker is
+paired as a whole, and so is a chunk where a code block, fenced div, table or
+HTML element runs across the pairs (with the next chunk when it runs into it); the
+build lists each with the reason, and that does not fail the page. The build
+also lists chunks whose translation has a line number in front of a marker
+line: it removes those lines, but the same tool may have put line numbers
+elsewhere in the chunk, so check them. The page is OK only when it holds the
+whole source and the whole of `output.md` with every tag closed; otherwise it
+is FAILED with the reason, and an earlier `book_bilingual.html` is left as it
+was. There is no bilingual DOCX, EPUB or PDF.
+
 The EPUB cover is the request's `cover` (Step 2): the build reads the image's
 path from `<temp_dir>/request.json` and the image from there, so it has to
 stay where it was. To add or change the cover later, or if the build reports
@@ -646,15 +678,18 @@ This produces in the temp directory:
 - `book.html` — web version with floating TOC
 - `book_doc.html` — ebook version
 - `book.docx`, `book.epub`, `book.pdf` — format conversions (requires Calibre)
+- `book_bilingual.html` — only when `<temp_dir>/bilingual.json` exists: source and translation side by side (requires Pandoc)
 
 The build ends with a list of format results. OK means this build made the
 format, or its file was already there and is not older than what it is made
-from. SKIPPED means the format had to be made and Calibre is not installed;
-when every format is OK or SKIPPED the build exits 0. FAILED means Calibre is
-installed but the format could not be made: the reason is printed for it
-under "Cannot make" or "Failed to generate", ending with the end of Calibre's
-output, and the build exits with status 3; the outputs that were made are
-complete. Do not run the whole build again for that: report the failure with
+from. SKIPPED means the format had to be made and the program it needs is not
+installed (Calibre for DOCX, EPUB and PDF, Pandoc for the bilingual page), or
+the bilingual page has no chunks to be made from; the reason is printed next
+to it, and when every format is OK or SKIPPED the build exits 0. FAILED means
+the format could not be made: the reason is printed for it under "Cannot
+make" or "Failed to generate" (for a Calibre format, ending with the end of
+Calibre's output), and the build exits with status 3; the outputs that were
+made are complete. Do not run the whole build again for that: report the failure with
 the lines the build printed (Step 8). A PDF that failed because it timed out
 on a large book usually means the installed Calibre cannot lay out the whole
 book at once; the build from calibre-ebook.com handles larger books than some
@@ -676,6 +711,8 @@ Tell the user:
 - List generated output files with sizes
 - Any format listed as SKIPPED or FAILED, with the reason the build printed
   for it
+- For a bilingual build, the chunks the bilingual page paired as a whole,
+  with the reasons the build printed, and the chunks it lists for line numbers
 - Any `pandoc left N formula(s) as raw TeX` warning with the formulas it lists;
   those show as LaTeX source in the book and can be fixed as in Step 9
 - That the intermediate files are kept so passages can still be fixed
@@ -699,7 +736,8 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    `grep -F -f "<temp_dir>/search.txt" "<temp_dir>"/output_chunk*.md` (see
    "External Text and the Shell").
 2. Either edit `output_chunk<NNNN>.md` directly with your file-editing tool,
-   or have it re-translated.
+   or have it re-translated. Keep its paragraph marker lines, if it has any,
+   where they are: the bilingual page pairs by them.
 
    **Edit.** `record` stamps the chunk as matching the current source and
    glossary, so first check what the planner still expects from it:

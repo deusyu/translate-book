@@ -200,12 +200,13 @@ PROSE_SPANS = frozenset({
     "malformed_meta_files > 0",
     "meta_files_found < translated_chunks",
     "pandoc left N formula(s) as raw TeX",
+    "<!-- tb:0001.002 -->",
 })
 # The json blocks of SKILL.md are examples of files the agent writes. A
 # renderer shows them as code, so each is one object whose fields are listed
 # here and whose strings pass the rules for inline code or are listed here.
 JSON_FIELDS = frozenset({
-    "input", "target_lang", "temp_root", "cover", "parser",
+    "input", "target_lang", "temp_root", "cover", "parser", "bilingual",
     "version", "terms", "id", "source", "target", "category", "aliases", "gender",
     "confidence", "frequency", "evidence_refs", "notes", "high_frequency_top_n",
     "applied_meta_hashes",

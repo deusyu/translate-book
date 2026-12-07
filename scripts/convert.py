@@ -31,6 +31,7 @@ from collections import namedtuple
 from html.parser import HTMLParser
 
 from manifest import chunk_file_name, create_manifest, file_hash, list_chunk_files, nth_chunk_id
+from bilingual import load_record, number_chunks, save_record
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -2457,18 +2458,31 @@ def _force_split_block(text, target_size):
     return chunks
 
 
-def split_markdown_structured(md_file, target_size=6000):
-    """Split markdown into structural chunks, in memory.
-
-    Returns {chunk file name: UTF-8 bytes} in chunk order (e.g. {'chunk0001.md': b'...', ...}).
-    The same input and target_size always give the same chunks.
-    """
+def _split_chunks(md_file, target_size, numbered):
+    """({chunk file name: UTF-8 bytes} in chunk order, [names of the chunks with markers])."""
     with open(md_file, 'r', encoding='utf-8') as f:
         content = f.read()
     blocks = parse_structural_blocks(content)
     chunk_texts = merge_blocks_to_chunks(blocks, target_size)
-    return {chunk_file_name(nth_chunk_id(i)): chunk_text.encode('utf-8')
-            for i, chunk_text in enumerate(chunk_texts, 1)}
+    names = [chunk_file_name(nth_chunk_id(i)) for i in range(1, len(chunk_texts) + 1)]
+    marked = []
+    if numbered:
+        numbered_chunks = number_chunks(chunk_texts)
+        chunk_texts = [text for text, _ in numbered_chunks]
+        marked = [name for name, (_, is_marked) in zip(names, numbered_chunks) if is_marked]
+    return {name: text.encode('utf-8') for name, text in zip(names, chunk_texts)}, marked
+
+
+def split_markdown_structured(md_file, target_size=6000, numbered=False):
+    """Split markdown into structural chunks, in memory.
+
+    Returns {chunk file name: UTF-8 bytes} in chunk order (e.g. {'chunk0001.md': b'...', ...}).
+    The same input, target_size and numbered always give the same chunks.
+    numbered puts a paragraph marker line above each top-level block, for the
+    bilingual page (bilingual.number_chunks); the chunks are cut in the same
+    places either way, and removing the marker lines gives the plain chunks.
+    """
+    return _split_chunks(md_file, target_size, numbered)[0]
 
 
 def _write_chunk(path, data, replace=False):
@@ -2568,8 +2582,15 @@ def _chunk_state(path, exists):
     return None if data.strip(b'\0') else 'all NUL bytes'
 
 
-def _do_split_and_manifest(temp_dir, input_md, chunk_size):
+def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
     """Write the chunks of input_md that temp_dir lacks, then manifest.json. Returns chunk count or 0 on failure.
+
+    bilingual asks for the bilingual page. A new split then puts paragraph
+    markers in the chunks, and bilingual.json, written before the first chunk,
+    lists the chunks that have them. A temp dir keeps what it has: with
+    bilingual.json its chunks are written with markers, also without
+    bilingual; without it they are written plain, and bilingual only adds an
+    empty bilingual.json, so the page pairs each chunk as a whole.
 
     A chunk file name only ever holds a whole chunk, and manifest.json is
     written last, so a manifest.json that exists lists a split that finished,
@@ -2605,7 +2626,35 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size):
     if manifest is not None and not manifest["chunks"]:
         raise ValueError(f"{manifest_path} lists no chunks, and no split writes such a manifest. "
                          f"Nothing was changed. Move it out of {temp_dir}/ and run again.")
-    split = None if manifest is not None else split_markdown_structured(input_md, chunk_size)
+    try:
+        record = load_record(temp_dir)
+    except ValueError as e:
+        raise ValueError(f"{e}. Nothing was changed. Move it out of {temp_dir}/ and run again.") from None
+    new_record = None
+    if record is not None:
+        # An empty record: bilingual was asked for after a plain split.
+        numbered = bool(record)
+        if numbered and not bilingual:
+            print(f"Note: the chunks in {temp_dir}/ were split with paragraph markers for the bilingual "
+                  f"page, so they keep them and the build still makes it. For a book without it, "
+                  f"convert the book into a new temp directory.")
+        elif not numbered:
+            print(f"Note: the chunks in {temp_dir}/ were split without paragraph markers, and an earlier "
+                  f"run asked for the bilingual page, so the build makes it and pairs each chunk as a "
+                  f"whole. For a book without it, or paired paragraph by paragraph, convert the book "
+                  f"into a new temp directory.")
+    elif existing or manifest is not None:
+        numbered = False
+        if bilingual:
+            print(f"Note: the chunks in {temp_dir}/ were split without paragraph markers, so the "
+                  f"bilingual page will pair each chunk as a whole. To pair it paragraph by paragraph, "
+                  f"convert the book into a new temp directory with bilingual set.")
+            new_record = []
+    else:
+        numbered = bilingual
+    split, marked = (None, None) if manifest is not None else _split_chunks(input_md, chunk_size, numbered)
+    if numbered and record is None and new_record is None:
+        new_record = marked
     if manifest is None:
         reference = {name: hashlib.sha256(data).hexdigest() for name, data in split.items()}
     else:
@@ -2646,7 +2695,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size):
                         )
             continue
         if split is None:
-            split = split_markdown_structured(input_md, chunk_size)
+            split = split_markdown_structured(input_md, chunk_size, numbered)
         data = split.get(name)
         if data is None or hashlib.sha256(data).hexdigest() != recorded_hash:
             given = (f"this run splits {input_md} into {len(split)} chunks, none named {name}"
@@ -2660,6 +2709,8 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size):
             )
         to_write.append((name, data, name in existing))
 
+    if new_record is not None:
+        save_record(temp_dir, new_record)
     for name, data, replace in to_write:
         _write_chunk(os.path.join(temp_dir, name), data, replace)
     chunk_files = _find_existing_chunk_files(temp_dir)
@@ -2724,7 +2775,9 @@ def _abort_on_strip_cache_conflict(blockers, temp_dir):
 # script inside a JSON file the agent writes with its file-writing tool.
 REQUEST_FILE_NAME = "translate-book-request.json"
 STORED_REQUEST_FILE = "request.json"
-_REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser")
+_REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser", "bilingual")
+# Requests stored before "bilingual" existed lack it; it was false for them.
+_OLDER_REQUEST_KEYS = frozenset(_REQUEST_KEYS) - {"bilingual"}
 _REQUEST_MAX_BYTES = 64 * 1024
 INPUT_EXTENSIONS = ('.pdf', '.docx', '.epub') + MARKDOWN_EXTENSIONS
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
@@ -2863,12 +2916,18 @@ def _check_request(data):
         raise ValueError(f"parser {parser!r} is not one of {', '.join(PARSERS)} (or null)")
     if parser and os.path.splitext(input_file)[1].lower() != '.pdf':
         raise ValueError(f"parser {parser!r} only reads PDF input")
+    bilingual = data.get('bilingual')
+    if bilingual is None:
+        bilingual = False
+    if not isinstance(bilingual, bool):
+        raise ValueError(f"bilingual {bilingual!r} is not true, false or null")
     return {
         "input": input_file,
         "target_lang": target_lang,
         "temp_root": temp_root,
         "cover": cover,
         "parser": parser,
+        "bilingual": bilingual,
     }
 
 
@@ -2876,10 +2935,13 @@ def check_stored_request(data):
     """Return data if it is a request as store_request() writes it; raise ValueError otherwise.
 
     Every key of _REQUEST_KEYS must be there, and nothing else, with the form
-    _check_request() gives it. The files it names need not exist any more.
+    _check_request() gives it; a request stored before "bilingual" existed
+    may lack that key alone. The files it names need not exist any more.
     """
-    if not isinstance(data, dict) or set(data) != set(_REQUEST_KEYS):
+    if not isinstance(data, dict) or set(data) not in (set(_REQUEST_KEYS), _OLDER_REQUEST_KEYS):
         raise ValueError(f"it does not hold exactly the keys {', '.join(_REQUEST_KEYS)}")
+    if not isinstance(data.get('bilingual', False), bool):
+        raise ValueError(f"its bilingual {data['bilingual']!r} is not true or false")
     for key, extensions in (('input', INPUT_EXTENSIONS), ('cover', COVER_EXTENSIONS)):
         value = data[key]
         if value is None and key == 'cover':
@@ -2948,6 +3010,8 @@ def store_request(temp_dir, request_path, request, read_from):
     stays where it is.
     """
     stored = os.path.join(temp_dir, STORED_REQUEST_FILE)
+    # bilingual is kept only when true, so a request without it is stored as it always was.
+    request = {key: value for key, value in request.items() if key != 'bilingual' or value}
     _write_atomically(stored, (json.dumps(request, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
     try:
         if os.path.samefile(request_path, stored):
@@ -3072,9 +3136,18 @@ def main():
              "PDF input is cleaned this way; EPUB/DOCX keep every standalone number.",
     )
 
+    parser.add_argument(
+        "--bilingual",
+        action="store_true",
+        help="Also make the bilingual page: new chunks get a paragraph marker above each "
+             "block, and merge_and_build.py pairs source and translation by them.",
+    )
+
     args = parser.parse_args()
-    if args.request and (args.input_file or args.olang is not None or args.temp_root is not None):
-        parser.error("with --request, give the input file, the language and temp_root in the request file")
+    if args.request and (args.input_file or args.olang is not None or args.temp_root is not None
+                         or args.bilingual):
+        parser.error("with --request, give the input file, the language, temp_root and bilingual "
+                     "in the request file")
     if not args.request and not args.input_file:
         parser.error("give an input file, or --request with a request file")
 
@@ -3088,6 +3161,7 @@ def main():
                 "temp_root": validate_temp_root(args.temp_root) if args.temp_root else None,
                 "cover": None,
                 "parser": None,
+                "bilingual": args.bilingual,
             }
     except ValueError as e:
         print(f"Error: {e}")
@@ -3238,7 +3312,7 @@ def main():
                                               detect_page_numbers=detect_page_numbers):
                 sys.exit(1)
 
-        chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size)
+        chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"])
         if chunk_count == 0:
             sys.exit(1)
 
