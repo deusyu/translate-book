@@ -109,6 +109,15 @@ class SkillDefinitionTest(unittest.TestCase):
             self.text,
         )
 
+    def test_translation_prompt_keeps_hard_line_breaks(self):
+        # convert.py writes every <br> of the book as a line ending in a
+        # backslash: the lines of poems, lyrics and addresses.
+        prompt = self.text.split("#### Translation Prompt for Sub-Agents", 1)[1]
+        rule = re.search(r"^3\. (.*)$", prompt, re.MULTILINE).group(1)
+        self.assertIn("行末的 `\\` 是强制换行", rule)
+        self.assertIn("必须保留", rule)
+        self.assertNotRegex(rule.split("。", 1)[0], r"\\")
+
 
 # The line forms of SKILL.md; markdown_parts says what each may be.
 FRONTMATTER_LINE = re.compile(r"[a-z][a-z-]*: [^`<]*\S")
