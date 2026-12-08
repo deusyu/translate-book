@@ -1251,12 +1251,123 @@ _BILINGUAL_CSS = """
                 margin-bottom: 0.75rem;
             }
         }
+
+        /* 中日韩那一栏（看栏上的 lang）：没有真斜体，浏览器只能硬拉斜，改用正体；
+           诗和引文不缩进；强调用着重号 */
+        .pair blockquote:lang(zh), .pair blockquote:lang(ja), .pair blockquote:lang(ko),
+        .pair em:lang(zh), .pair em:lang(ja), .pair em:lang(ko),
+        .pair i:lang(zh), .pair i:lang(ja), .pair i:lang(ko) {
+            font-style: normal;
+        }
+
+        .pair blockquote:lang(zh) p, .pair blockquote:lang(ja) p, .pair blockquote:lang(ko) p {
+            text-indent: 0;
+        }
+
+        .pair em:lang(zh), .pair em:lang(ja), .pair em:lang(ko),
+        .pair i:lang(zh), .pair i:lang(ja), .pair i:lang(ko) {
+            -webkit-text-emphasis: filled dot;
+            text-emphasis: filled dot;
+            -webkit-text-emphasis-position: under right;
+            text-emphasis-position: under right;
+        }
+
+        /* 中文栏的字体 */
+
+        .book-title h1:empty {
+            display: none;
+        }
+
+        /* 目录打开时锁住页面，宽屏侧栏时除外 */
+        body.toc-open {
+            overflow: hidden;
+        }
+
+        /* 以下只管屏幕，打印照旧 */
+        /* 左边留出目录按钮的位置，按钮不压正文 */
+        @media screen {
+            body {
+                padding-left: 5rem;
+                padding-right: 5rem;
+            }
+        }
+
+        @media screen and (max-width: 768px) {
+            body {
+                padding-left: 3.25rem;
+                padding-right: 1.2rem;
+            }
+
+            .toc-toggle {
+                left: 6px;
+                width: 36px;
+                height: 36px;
+            }
+        }
+
+        /* 宽屏打开目录：正文平移到目录右边，不加遮罩，页面照常滚动 */
+        @media screen and SIDE_TOC_MEDIA {
+            .toc-overlay {
+                display: none;
+            }
+
+            body.toc-open {
+                margin-left: max(320px, (100% - 1280px) / 2);
+                overflow: visible;
+            }
+        }
 """
+# Wide enough to show the open TOC beside the two columns instead of over them.
+_SIDE_TOC_MEDIA = '(min-width: 1100px)'
+# Where build_bilingual_page puts the font rules of the page's Chinese columns.
+_COLUMN_FONTS = '        /* 中文栏的字体 */\n'
+_BILINGUAL_CSS = _BILINGUAL_CSS.replace('SIDE_TOC_MEDIA', _SIDE_TOC_MEDIA)
 _TEMPLATE_EDITS = (
     ('max-width: 700px;', 'max-width: 1280px;'),
     ('</style>', _BILINGUAL_CSS + '    </style>'),
     ('<!-- 目录内容将插入到这里 -->', '$toc$'),
+    ('$body$', '<header class="book-title"><h1>$title$</h1></header>\n    $body$'),
+    # The lock is toc-open in the CSS, so it follows the media queries when the window is resized.
+    ("document.body.style.overflow = 'hidden';", "document.body.classList.add('toc-open');"),
+    ("document.body.style.overflow = 'auto';", "document.body.classList.remove('toc-open');"),
+    # With the TOC beside the text there is no overlay to click; a click on the
+    # page closes it as the overlay did. Links in the TOC keep the rule below.
+    ('        // 点击目录链接后自动关闭目录（移动端）',
+     "        document.addEventListener('click', function(e) {\n"
+     "            if (document.body.classList.contains('toc-open')\n"
+     f"                    && window.matchMedia('screen and {_SIDE_TOC_MEDIA}').matches\n"
+     "                    && !e.target.closest('#tocSidebar, #tocToggle')) {\n"
+     "                closeToc();\n"
+     "            }\n"
+     "        });\n\n"
+     '        // 点击目录链接后自动关闭目录（移动端）'),
 )
+
+
+# Tried before the generic serif, which on a system without FangSong can be
+# a blurry bitmap face.
+_CHINESE_SERIF_FALLBACKS = {
+    'Hans': "'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Noto Serif SC', 'SimSun'",
+    'Hant': "'Songti TC', 'Noto Serif CJK TC', 'Source Han Serif TC', 'Noto Serif TC', 'PMingLiU'",
+}
+# template.html gives these the page's font by name, so a column's font has to name them too.
+_FONT_ELEMENTS = ('', ' h1', ' h2', ' h3', ' h4', ' h5', ' h6', ' p', ' blockquote')
+
+
+def _column_fonts(columns):
+    """CSS giving each Chinese column of the page, (side, language tag), the
+    Chinese font list with serif Chinese faces before the generic serif."""
+    family = LANG_CONFIG['zh']['font_family']
+    rules = []
+    for side, tag in columns:
+        if not tag or tag.split('-')[0].lower() != 'zh':
+            continue
+        script = 'Hant' if _is_traditional_chinese(tag) else 'Hans'
+        selectors = ', '.join(f'.pair > .{side}{element}' for element in _FONT_ELEMENTS)
+        rules.append(f"        {selectors} {{\n"
+                     f"            font-family: {family[:-len('serif')]}{_CHINESE_SERIF_FALLBACKS[script]}, serif;\n"
+                     f"        }}\n")
+    return ''.join(rules)
 
 
 def bilingual_template():
@@ -1423,9 +1534,14 @@ def _render_pairs(paired):
     raise ValueError("the pairs do not render on their own")
 
 
-def _lang_attribute(tag):
+def _lang_tag(tag):
     tag = (tag or '').replace('_', '-')
-    return f' lang="{tag}"' if tag and _LANG_TAG_RE.fullmatch(tag) else ''
+    return tag if tag and _LANG_TAG_RE.fullmatch(tag) else ''
+
+
+def _lang_attribute(tag):
+    tag = _lang_tag(tag)
+    return f' lang="{tag}"' if tag else ''
 
 
 def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=None):
@@ -1455,8 +1571,11 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
         _check_complete(temp_dir, chunks, paired)
         units, rendered, source_notes, target_notes, whole = _render_pairs(paired)
 
-        src_lang = _lang_attribute(source_lang)
-        tgt_lang = _lang_attribute(lang_cfg['lang_attr'])
+        # Empty when the source language is unknown, so the source column does
+        # not take the translation's language from <html>.
+        src_tag, tgt_tag = _lang_tag(source_lang), _lang_tag(lang_cfg['lang_attr'])
+        src_lang = f' lang="{src_tag}"'
+        tgt_lang = _lang_attribute(tgt_tag)
         rows, toc_data, number = [], [], 0
         for u, src_html, tgt_html in rendered:
             if not src_html and not tgt_html:
@@ -1481,9 +1600,10 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
             rows.append(f'<div class="pair notes">\n<div class="src"{src_lang}>\n{source_notes}\n</div>\n'
                         f'<div class="tgt"{tgt_lang}>\n{target_notes}\n</div>\n</div>')
 
+        fonts = _COLUMN_FONTS + _column_fonts((('src', src_tag), ('tgt', tgt_tag)))
         if not apply_template_to_html('\n'.join(rows), None, partial, title, lang_cfg, author,
                                       toc_html=generate_simple_toc_html(toc_data),
-                                      template_text=bilingual_template()):
+                                      template_text=bilingual_template().replace(_COLUMN_FONTS, fonts)):
             raise ValueError("the template could not be applied")
         if not _check_generated_html_sanity(partial):
             raise ValueError("it failed the image check above")

@@ -1,5 +1,6 @@
 import process_guard  # noqa: F401  first, so it guards every process the tests below start
 import contextlib
+import difflib
 import io
 import json
 import re
@@ -499,6 +500,55 @@ class ImageTests(unittest.TestCase):
         self.assertTrue(merge_and_build._html_shape("<!-- a --><p>b</p><!--\nc\n-->")[0])
 
 
+def css_rules(css):
+    """[(media condition or None, selectors, {property: value})] of plain CSS
+    with at most one level of @media; other at-rules (@keyframes) are left out."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    rules = []
+
+    def read(text, media):
+        pos = 0
+        while True:
+            head = re.compile(r"\s*([^{}]+?)\s*\{").match(text, pos)
+            if not head:
+                return
+            if head.group(1).startswith("@"):
+                depth, end = 1, head.end()
+                while depth:
+                    depth += {"{": 1, "}": -1}.get(text[end], 0)
+                    end += 1
+                if head.group(1).startswith("@media"):
+                    read(text[head.end():end - 1], head.group(1)[len("@media"):].strip())
+                pos = end
+            else:
+                end = text.index("}", head.end())
+                declarations = (d.split(":", 1) for d in text[head.end():end].split(";") if d.strip())
+                rules.append((media, [s.strip() for s in head.group(1).split(",")],
+                              {k.strip(): v.strip() for k, v in declarations}))
+                pos = end + 1
+
+    read(css, None)
+    return rules
+
+
+PAGE_RULES = css_rules(merge_and_build._BILINGUAL_CSS)
+TEMPLATE_HTML = (SCRIPT_DIR / "template.html").read_text(encoding="utf-8")
+TEMPLATE_RULES = css_rules(TEMPLATE_HTML[TEMPLATE_HTML.index("<style>") + 7:TEMPLATE_HTML.index("</style>")])
+SIDE_MODE = f"screen and {merge_and_build._SIDE_TOC_MEDIA}"
+CJK = ("zh", "ja", "ko")
+
+
+def visible_words(html):
+    """The words of the page a reader sees: everything but scripts and styles."""
+    words, skip = [], []
+    reader = HTMLParser()
+    reader.handle_starttag = lambda tag, attrs: skip.append(tag) if tag in ("script", "style") else None
+    reader.handle_endtag = lambda tag: skip.pop() if skip and skip[-1] == tag else None
+    reader.handle_data = lambda data: None if skip else words.extend(data.split())
+    reader.feed(html)
+    return words
+
+
 class TemplateTests(unittest.TestCase):
     def test_the_page_template_is_template_html_with_columns(self):
         page = merge_and_build.bilingual_template()
@@ -508,10 +558,28 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("@media (max-width: 768px)", page)
         self.assertIn("$toc$", page)
         self.assertEqual(page.count("</style>"), 1)
-        undone = page.replace(merge_and_build._BILINGUAL_CSS + "    </style>", "</style>").replace(
-            "max-width: 1280px;", "max-width: 700px;").replace("$toc$", "<!-- 目录内容将插入到这里 -->")
+        undone = page
+        for old, new in reversed(merge_and_build._TEMPLATE_EDITS):
+            self.assertEqual(undone.count(new), 1, new)
+            undone = undone.replace(new, old)
         self.assertEqual(undone, base)
         self.assertFalse((SCRIPT_DIR / "template_bilingual.html").exists())
+
+    def fill(self, title):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out = Path(temp_dir) / "book_bilingual.html"
+            self.assertTrue(merge_and_build.apply_template_to_html(
+                '<div class="pair"></div>', None, str(out), title, merge_and_build.get_lang_config("zh"),
+                template_text=merge_and_build.bilingual_template()))
+            return out.read_text(encoding="utf-8")
+
+    def test_the_page_opens_with_the_book_title(self):
+        page = self.fill("A & <B>")
+        heading = '<header class="book-title"><h1>A &amp; &lt;B&gt;</h1></header>'
+        self.assertEqual(page.count(heading), 1)
+        self.assertLess(page.index(heading), page.index('<div class="pair">'))
+        self.assertIn("<h1></h1>", self.fill(""))
+        self.assertIn((None, [".book-title h1:empty"], {"display": "none"}), PAGE_RULES)
 
     def test_a_template_without_the_places_it_edits_is_an_error(self):
         with mock.patch("builtins.open", mock.mock_open(read_data="<style></style>")):
@@ -521,6 +589,140 @@ class TemplateTests(unittest.TestCase):
     def test_language_tags_take_a_hyphen(self):
         self.assertEqual(merge_and_build._lang_attribute("en_GB"), ' lang="en-GB"')
         self.assertEqual(merge_and_build._lang_attribute("not a tag"), "")
+
+
+class LayoutInvariantTests(unittest.TestCase):
+    """What the page's template adds to template.html keeps these:
+
+    1. No text lost: the page's text is what template.html would show, plus the title.
+    2. Language scope: CJK typography and the Chinese fonts reach only a column
+       whose lang is CJK; the source column has lang="" when its language is unknown.
+    3. Screen only: the button gutter and the side TOC are screen rules; print is
+       template.html's print layout.
+    4. TOC mode: from _SIDE_TOC_MEDIA up, a side panel with no overlay and no lock;
+       below, overlay and lock. The lock is a class the CSS reads, so it follows a
+       resize; closing on a TOC link or a click on the page is as before.
+    5. Opening the TOC moves the text and leaves its maximum width alone.
+
+    1, and 2 on a built page, are in BilingualPageTests.
+    """
+
+    def test_language_scope_cjk_rules_only_under_a_cjk_lang(self):
+        # Upright blockquote, em and i, unindented verse, emphasis dots: each
+        # only under :lang() of a CJK language, the same for zh, ja and ko.
+        scoped = {}
+        for media, selectors, declarations in PAGE_RULES:
+            for selector in selectors:
+                if ":lang(" not in selector:
+                    self.assertFalse({"font-style", "text-emphasis"} & set(declarations), selector)
+                    continue
+                self.assertIsNone(media, selector)
+                match = re.fullmatch(r"\.pair (blockquote|em|i):lang\((\w+)\)( p)?", selector)
+                self.assertTrue(match, selector)
+                self.assertIn(match.group(2), CJK)
+                element = match.group(1) + (match.group(3) or "")
+                scoped.setdefault(match.group(2), set()).update((element, p, v) for p, v in declarations.items())
+        expected = {("blockquote", "font-style", "normal"), ("em", "font-style", "normal"),
+                    ("i", "font-style", "normal"), ("blockquote p", "text-indent", "0")}
+        expected |= {(e, p, v) for e in ("em", "i")
+                     for p, v in (("text-emphasis", "filled dot"), ("-webkit-text-emphasis", "filled dot"),
+                                  ("text-emphasis-position", "under right"),
+                                  ("-webkit-text-emphasis-position", "under right"))}
+        self.assertEqual(scoped, {lang: expected for lang in CJK})
+        # template.html slants em and i alike; both are set upright.
+        self.assertIn((None, ["em", "i"], "italic"), [(m, s, d.get("font-style")) for m, s, d in TEMPLATE_RULES])
+
+    def test_language_scope_only_chinese_columns_get_the_chinese_fonts(self):
+        fonts = merge_and_build._column_fonts
+        self.assertEqual(fonts([("src", ""), ("tgt", "en")]), "")
+        self.assertEqual(fonts([("src", "en-GB"), ("tgt", "ja")]), "")
+        self.assertEqual(fonts([("src", "ko"), ("tgt", "fr")]), "")
+        # The elements template.html gives the page's font by name.
+        named = {s for _, selectors, d in TEMPLATE_RULES if d.get("font-family") == "$body_font$" for s in selectors}
+        self.assertEqual(named, {"body", "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote"})
+        chinese = merge_and_build.LANG_CONFIG["zh"]["font_family"]
+        for tag, last, other in (("zh-CN", "'SimSun'", "'PMingLiU'"), ("zh-Hans-TW", "'SimSun'", "'PMingLiU'"),
+                                 ("zh-TW", "'PMingLiU'", "'SimSun'"), ("zh-HK", "'PMingLiU'", "'SimSun'"),
+                                 ("zh-Hant", "'PMingLiU'", "'SimSun'")):
+            for side, other_side in (("tgt", "src"), ("src", "tgt")):
+                with self.subTest(tag=tag, side=side):
+                    (rule,) = css_rules(fonts([(side, tag), (other_side, "en")]))
+                    self.assertIsNone(rule[0])
+                    self.assertEqual(set(rule[1]), {f".pair > .{side}" + ("" if e == "body" else f" {e}")
+                                                    for e in named})
+                    family = rule[2]["font-family"]
+                    self.assertTrue(family.startswith(chinese[:-len("serif")]), family)
+                    self.assertTrue(family.endswith(f"{last}, serif"), family)
+                    self.assertNotIn(other, family)
+        self.assertEqual(merge_and_build.bilingual_template().count(merge_and_build._COLUMN_FONTS), 1)
+
+    def test_screen_only_print_keeps_the_template_layout(self):
+        # Printed, the page is template.html's print layout: outside @media
+        # screen the page's rules style only the pairs and the title, and
+        # lock the page while the TOC is open, as template.html's script did.
+        self.assertIn("document.body.style.overflow = 'hidden';", TEMPLATE_HTML)
+        for media, selectors, declarations in PAGE_RULES:
+            if media and media.split(" and ")[0] == "screen":
+                continue
+            if selectors == ["body.toc-open"]:
+                self.assertEqual((media, declarations), (None, {"overflow": "hidden"}))
+                continue
+            for selector in selectors:
+                self.assertTrue(selector.startswith((".pair", ".book-title")), (media, selector))
+        self.assertIn((None, ["body"], {"max-width": "none", "padding": "0", "font-size": "12pt",
+                                        "line-height": "1.5", "color": "#000"}),
+                      [(None, s, d) for m, s, d in TEMPLATE_RULES if m == "print"])
+
+    def test_screen_only_the_toc_button_has_a_gutter(self):
+        def rule(rules, media, selector):
+            return [d for m, s, d in rules if m == media and s == [selector]][-1]
+
+        def px(value):
+            return float(value[:-3]) * 16 if value.endswith("rem") else float(value[:-2])
+        button = rule(TEMPLATE_RULES, None, ".toc-toggle")
+        for media, toggle in (("screen", button), ("screen and (max-width: 768px)",
+                                                   {**button, **rule(PAGE_RULES, "screen and (max-width: 768px)",
+                                                                     ".toc-toggle")})):
+            with self.subTest(media=media):
+                gutter = px(rule(PAGE_RULES, media, "body")["padding-left"])
+                self.assertLess(px(toggle["left"]) + px(toggle["width"]), gutter)
+        # The page's rules come after all of template.html's, so they win at every width.
+        page = merge_and_build.bilingual_template()
+        self.assertLess(page.index("@media print"), page.index(merge_and_build._BILINGUAL_CSS))
+
+    def test_toc_mode_decides_lock_overlay_and_closing(self):
+        page = merge_and_build.bilingual_template()
+        # The lock is a class the CSS reads, never set inline, so it always
+        # matches the media query in force, also after a resize.
+        self.assertNotIn("style.overflow", page)
+        self.assertEqual(page.count("document.body.classList.add('toc-open');"), 1)
+        self.assertEqual(page.count("document.body.classList.remove('toc-open');"), 1)
+        self.assertEqual([(m, d) for m, s, d in PAGE_RULES if s == ["body.toc-open"]],
+                         [(None, {"overflow": "hidden"}),
+                          (SIDE_MODE, {"margin-left": "max(320px, (100% - 1280px) / 2)", "overflow": "visible"})])
+        self.assertEqual([(m, d) for m, s, d in PAGE_RULES if ".toc-overlay" in s], [(SIDE_MODE, {"display": "none"})])
+        # Closing: template.html's rule for TOC links stays as it was, and with
+        # no overlay to click in the side mode, a click outside the panel and
+        # the button closes the TOC, as a click on the overlay does.
+        link_rule = "if (e.target.matches('.simple-toc a') && window.innerWidth <= 768) {"
+        self.assertEqual((TEMPLATE_HTML.count(link_rule), page.count(link_rule)), (1, 1))
+        self.assertIn('<div class="toc-overlay" id="tocOverlay" onclick="closeToc()"></div>', page)
+        self.assertEqual(re.findall(r"window\.matchMedia\('([^']*)'\)", page), [SIDE_MODE])
+        handlers = re.findall(r"document\.addEventListener\('click', function\(e\) \{(.*?)\n        \}\);", page, re.S)
+        side = [h for h in handlers if "matchMedia" in h]
+        self.assertEqual(len(side), 1)
+        condition, action = re.fullmatch(r"\s*if \((.*)\) \{\s*(.*?)\s*\}\s*", side[0], re.S).groups()
+        self.assertEqual(" ".join(condition.split()),
+                         "document.body.classList.contains('toc-open') && "
+                         f"window.matchMedia('{SIDE_MODE}').matches && "
+                         "!e.target.closest('#tocSidebar, #tocToggle')")
+        self.assertEqual(action, "closeToc();")
+
+    def test_side_toc_moves_the_text_without_widening_it(self):
+        for media, selectors, declarations in PAGE_RULES:
+            if "body.toc-open" in selectors:
+                self.assertFalse({"max-width", "width", "margin-right"} & set(declarations), declarations)
+        self.assertFalse([s for m, s, d in PAGE_RULES if "max-width" in d and "body" in " ".join(s)])
 
 
 _VOID = merge_and_build._VOID_TAGS
@@ -580,11 +782,11 @@ class PageCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.temp = Path(tmp.name) / "book_temp"
 
-    def build(self):
+    def build(self, source_lang="en_GB"):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), process_guard.library_processes("pandoc"):
             status, why = merge_and_build.build_bilingual_page(
-                str(self.temp), "书", merge_and_build.get_lang_config("zh"), source_lang="en_GB")
+                str(self.temp), "书", merge_and_build.get_lang_config("zh"), source_lang=source_lang)
         reader = _PageReader()
         page = self.temp / "book_bilingual.html"
         if page.exists():
@@ -647,6 +849,41 @@ class BilingualPageTests(PageCase):
                 self.assertNotIn("tb-pair", html)
                 self.assertGreater(len(page.rows), 10 if size == 100000 else 3)
                 self.assertFalse(list(self.temp.glob("*.partial")))
+
+    def test_layout_adds_no_text_but_the_title(self):
+        """Layout invariant 1: the page reads as one built on template.html with only the TOC in place."""
+        self.ready(TRICKY)
+        status, _, out, page = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        built = (self.temp / "book_bilingual.html").read_text(encoding="utf-8")
+        plain = TEMPLATE_HTML.replace("<!-- 目录内容将插入到这里 -->", "$toc$")
+        with mock.patch.object(merge_and_build, "bilingual_template", return_value=plain):
+            status, _, out, bare = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        self.assertEqual(page.rows, bare.rows)
+        before = visible_words((self.temp / "book_bilingual.html").read_text(encoding="utf-8"))
+        after = visible_words(built)
+        changes = [(op, after[j1:j2]) for op, i1, i2, j1, j2 in
+                   difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if op != "equal"]
+        self.assertEqual(changes, [("insert", ["书"])])
+
+    def test_layout_language_scope_on_the_built_page(self):
+        """Layout invariant 2: CJK rules follow each column's lang, also without a source language."""
+        self.ready(TRICKY)
+        for source_lang, src in (("en_GB", "en-GB"), (None, ""), ("not a tag", "")):
+            with self.subTest(source_lang=source_lang):
+                status, _, out, page = self.build(source_lang)
+                self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+                langs = {(side, lang) for row in page.rows for side, lang in row["lang"].items()}
+                self.assertEqual(langs, {("src", src), ("tgt", "zh-CN")})
+                html = (self.temp / "book_bilingual.html").read_text(encoding="utf-8")
+                rules = css_rules(html[html.index("<style>") + 7:html.index("</style>")])
+                fonts = [s for m, s, d in rules if "Songti SC" in d.get("font-family", "")]
+                self.assertEqual(fonts, [[".pair > .tgt" + ("" if e == "body" else f" {e}")
+                                          for e in ("body", "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote")]])
+                # Everything else keeps the page's own font, as in book.html.
+                self.assertIn((None, ["body"]), [(m, s) for m, s, d in rules
+                                                 if d.get("font-family") == "'FangSong', '仿宋', 'STFangSong', '华文仿宋', serif"])
 
     def test_rows_footnotes_languages_and_contents(self):
         self.ready(TRICKY)
