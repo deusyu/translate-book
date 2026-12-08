@@ -118,6 +118,92 @@ class SkillDefinitionTest(unittest.TestCase):
         self.assertIn("必须保留", rule)
         self.assertNotRegex(rule.split("。", 1)[0], r"\\")
 
+    def test_translation_prompt_asks_for_target_punctuation(self):
+        # Grok 4.7 put 「」 around every line of dialogue in Simplified Chinese.
+        prompt = self.text.split("#### Translation Prompt for Sub-Agents", 1)[1]
+        rule = re.search(r"^4\. .*?(?=^5\. )", prompt, re.MULTILINE | re.DOTALL).group(0)
+        self.assertIn("按目标语言（及地区）的书写习惯", rule)
+        default, verbatim = re.findall(r"^   - (.*)$", rule, re.MULTILINE)
+        simplified, traditional = default.split("繁体中文", 1)
+        for mark in "“”‘’":
+            self.assertIn("`%s`" % mark, simplified)
+        self.assertRegex(simplified, r"不用 `「` `」` `『` `』`")
+        self.assertIn("日文", traditional)
+        self.assertIn("照常使用", traditional)
+        self.assertTrue(default.startswith("用户在第 12 条另有要求时以第 12 条为准；"))
+        # Rule 12 may override the default, never code, formulas or URLs.
+        self.assertNotRegex(default, r"代码|公式|URL")
+        self.assertEqual(verbatim, "代码块、行内代码、数学公式和 URL 里的标点一律原样保留，第 12 条写了什么都不例外")
+
+    def sub_agent_texts(self):
+        """The introduction, the Step 4 task sentence and the translation prompt."""
+        section = self.text.split("#### Translation Prompt for Sub-Agents", 1)[1]
+        intro, prompt = section.split("\n---\n", 2)[:2]
+        task = re.search(r"^> (Translate the file .*)$", self.text, re.MULTILINE).group(1)
+        return " ".join(intro.split()), task, prompt.strip()
+
+    def test_task_and_prompt_reach_sub_agents_as_written(self):
+        # In bilingual mode a main agent reworded the task sentence and lost
+        # its shell clause.
+        intro, task, prompt = self.sub_agent_texts()
+        self.assertIn(
+            "Give each sub-agent the task sentence above (the quoted \"Translate the file …\" paragraph)"
+            " and this translation prompt, both exactly as written in this file.",
+            intro,
+        )
+        self.assertEqual(
+            task,
+            "Translate the file `<temp_dir>/chunk<NNNN>.md` to {TARGET_LANGUAGE} and write the result"
+            " to `<temp_dir>/output_chunk<NNNN>.md`. Follow the translation rules below. Output only"
+            " the translated content — no commentary. Write files with your file-writing tool, never"
+            " through a shell command, and never put text from the chunk into a shell command.",
+        )
+        # Every placeholder of the two texts, and nothing else, is listed as
+        # one to replace.
+        placeholders = set(re.findall(r"<[A-Za-z_]+>", task))
+        placeholders |= set(re.findall(r"\{[A-Z_]+(?: if provided)?\}", task + prompt))
+        self.assertEqual(placeholders, {
+            "<temp_dir>", "<NNNN>", "{TARGET_LANGUAGE}", "{CUSTOM_INSTRUCTIONS if provided}",
+            "{TERM_TABLE}", "{NEIGHBOR_CONTEXT}",
+        })
+        replace = re.search(r"Replace only these placeholders: (.*?) When the user", intro).group(1)
+        self.assertEqual(set(re.findall(r"`([^`]+)`", replace)), placeholders)
+        self.assertRegex(prompt, r"(?m)^12\. \{CUSTOM_INSTRUCTIONS if provided\}$")
+        for sentence in (
+            "When the user gave no custom instructions, leave out the whole of rule 12.",
+            "Do not rewrite, shorten, reorder or add to anything else in the two texts.",
+            "holds both texts in that same form; the meta-file instructions of Step 4 go in the same"
+            " file, outside the two texts.",
+            "Do not paste the chunk into the instructions: the sub-agent reads it from the file the"
+            " task sentence names.",
+        ):
+            self.assertIn(sentence, intro)
+        self.assertTrue(prompt.startswith("请翻译markdown文件为 {TARGET_LANGUAGE}."))
+        self.assertTrue(prompt.endswith("{NEIGHBOR_CONTEXT}"))
+
+    def test_main_agent_adds_no_requirements_of_its_own(self):
+        # A main agent once wrote its own rules for the sub-agents, adding
+        # "对话用「」" and a children's-book style that no user asked for.
+        intro, _, prompt = self.sub_agent_texts()
+        self.assertIn(
+            "The prompt's own rules, such as the punctuation default in rule 4 and the plain style of"
+            " rule 6, are part of it and go to every sub-agent.",
+            intro,
+        )
+        self.assertRegex(prompt, r"(?m)^4\. [^\n]*\n +- [^\n]*标点符号按目标语言")
+        self.assertRegex(prompt, r"(?m)^6\. 表达清晰简洁")
+        for sentence in (
+            "Beyond the two texts, add no requirements of your own on style, register, intended"
+            " readers, punctuation, quotation marks or anything else about the translation.",
+            "What the user asked for goes into rule 12, and rule 12 carries nothing else.",
+        ):
+            self.assertIn(sentence, intro)
+        self.assertIn(
+            "- **custom_instructions**: Any additional translation instructions from the user"
+            " (optional). Only what the user asked for; leave it empty otherwise",
+            self.text,
+        )
+
 
 # The line forms of SKILL.md; markdown_parts says what each may be.
 FRONTMATTER_LINE = re.compile(r"[a-z][a-z-]*: [^`<]*\S")
@@ -201,6 +287,7 @@ PROSE_SPANS = frozenset({
     "meta_files_found < translated_chunks",
     "pandoc left N formula(s) as raw TeX",
     "<!-- tb:0001.002 -->",
+    "{CUSTOM_INSTRUCTIONS if provided}",
 })
 # The json blocks of SKILL.md are examples of files the agent writes. A
 # renderer shows them as code, so each is one object whose fields are listed
