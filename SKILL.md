@@ -49,7 +49,7 @@ Determine the following from the user's message:
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
 - **export_name**: Optional filename stem for user-facing output aliases
 - **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
-- **custom_instructions**: Any additional translation instructions from the user (optional)
+- **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
 
 If the file path is not provided, ask the user.
 
@@ -398,7 +398,9 @@ The meta file is read by the main agent later and merged into `glossary.json` (s
 
 #### Translation Prompt for Sub-Agents
 
-Include this translation prompt in each sub-agent's instructions (replace `{TARGET_LANGUAGE}` with the actual language name, e.g. "Chinese"):
+Give each sub-agent the task sentence above (the quoted "Translate the file …" paragraph) and this translation prompt, both exactly as written in this file. Replace only these placeholders: `<temp_dir>` and `<NNNN>` with the temp directory and the chunk's number, `{TARGET_LANGUAGE}` with the actual language name (e.g. "Chinese"), `{CUSTOM_INSTRUCTIONS if provided}` with the user's custom instructions, and `{TERM_TABLE}` and `{NEIGHBOR_CONTEXT}` as described above. When the user gave no custom instructions, leave out the whole of rule 12. Do not rewrite, shorten, reorder or add to anything else in the two texts. A task saved to a file, such as `<temp_dir>/task_chunk<NNNN>.md`, holds both texts in that same form; the meta-file instructions of Step 4 go in the same file, outside the two texts. Do not paste the chunk into the instructions: the sub-agent reads it from the file the task sentence names.
+
+The prompt's own rules, such as the punctuation default in rule 4 and the plain style of rule 6, are part of it and go to every sub-agent. Beyond the two texts, add no requirements of your own on style, register, intended readers, punctuation, quotation marks or anything else about the translation. What the user asked for goes into rule 12, and rule 12 carries nothing else.
 
 ---
 
@@ -414,6 +416,8 @@ IMPORTANT REQUIREMENTS:
    - 段落标记：如果原文里有 `<!-- tb:0001.002 -->` 这样单独成行的段落标记，每个标记原样保留，一个字符都不要改，仍单独占一行，放在它所标记那一段译文的正上方，标记与译文之间不要空行；不要删除、新增、调换标记，也不要把标记挪进段落、列表、表格或引用的中间。如果按其他规则必须把几段合成一段（如第 9 条把单独一行的章号和下一行的章名合成一个标题），把这几段的标记按原顺序连续写在合成后的译文上方。原文里没有这样的标记，就不要加
 3. 删除空链接和不必要的字符。行末的 `\` 是强制换行，给诗、歌词、地址这类文字分行，必须保留：原文哪一行以 `\` 结尾，译文对应的那一行也以 `\` 结尾，只有一个 `\` 的行也照样保留，不要把这些行并成一行。页码已由 convert.py 上游处理，不要再删除独立的数字行（可能是年份 1984、章节编号、引用编号等正文内容）。
 4. 保证格式和语义准确翻译内容自然流畅
+   - 用户在第 12 条另有要求时以第 12 条为准；没有要求时，标点符号按目标语言（及地区）的书写习惯来用，不要照搬原文的标点，也不要套用别的语言或地区的习惯。例如简体中文横排用全角标点，引号用 `“` `”`，引号里再套引号用 `‘` `’`，不用 `「` `」` `『` `』`；繁体中文、日文的书写习惯本来就用 `「` `」` 和 `『` `』`，照常使用
+   - 代码块、行内代码、数学公式和 URL 里的标点一律原样保留，第 12 条写了什么都不例外
 5. 只输出翻译后的正文内容，不要有任何说明、提示、注释或对话内容。
 6. 表达清晰简洁，不要使用复杂的句式。请严格按顺序翻译，不要跳过任何内容。
 7. 必须保留所有图片引用，包括：
@@ -466,8 +470,6 @@ IMPORTANT REQUIREMENTS:
 邻居上下文（只读，不要翻译，不要写入输出，只用于判断代词、性别、别名和跨 chunk 指代；为空则省略）:
 
 {NEIGHBOR_CONTEXT}
-
-markdown文件正文:
 
 ---
 
