@@ -204,6 +204,210 @@ class SkillDefinitionTest(unittest.TestCase):
             self.text,
         )
 
+    def _step(self, number, item=None):
+        """The text of `### <number>.` up to the next step, or of one of its
+        numbered items, on one line."""
+        step = self.text.split("\n### %s. " % number, 1)[1].split("\n### ", 1)[0]
+        if item is not None:
+            pattern = r"^%d\. (.*?)(?=^%d\. |\Z)" % (item, item + 1)
+            step = re.search(pattern, step, re.MULTILINE | re.DOTALL).group(1)
+        return " ".join(step.split())
+
+    def _translation_prompt(self):
+        return self.text.split("#### Translation Prompt for Sub-Agents", 1)[1].split("\n### ", 1)[0]
+
+    def test_the_main_agent_records_what_the_sub_agents_wrote(self):
+        # A main agent once changed sub-agent translations before recording
+        # them, among them a title it misread as using a glossary alias.
+        self.assertIn(
+            "Until a chunk is recorded, writing its two files empty before a relaunch is the only change you"
+            " make to them; never write a translation or a meta file yourself.",
+            self._step("4"),
+        )
+        record = self._step("4.5", 1)
+        self.assertIn(
+            'Record the chunks of this batch that are complete (Step 4, "When a sub-agent ends") before'
+            " mutating the glossary, each output exactly as its sub-agent wrote it.",
+            record,
+        )
+        self.assertNotIn("Do not edit an output", record)
+        self.assertNotIn("write neither", self._step("8"))
+
+    def test_a_sub_agent_is_judged_once_it_has_ended(self):
+        # Waiting for both files to fill never ends when the last sub-agent
+        # wrote nothing; a cut-off output and its meta from an earlier
+        # attempt would pass at once; a lone newline is no translation.
+        start = self._step("4")
+        for sentence in (
+            "Wait for the current batch to complete before launching the next: every chunk in it is either"
+            " complete or out of attempts (below)",
+            "so a sub-agent has ended when your runtime says so (its result came back, or it is no longer"
+            " running), not when the spawn call returned. Once it has ended, check its chunk's two files, for"
+            " a first launch and a relaunch alike:",
+            "**Complete**: `output_chunk<NNNN>.md` and `output_chunk<NNNN>.meta.json` both hold more than"
+            " whitespace, and the output is a complete translation of its own chunk. Step 4.5 records it.",
+            "**Failed attempt**: anything else, such as a file that is missing, empty or blank, an output"
+            " that is cut off or not a translation of its own chunk, or a translation written to some other"
+            " file. Write both files empty with your file-writing tool (not through the shell), so that only"
+            " the new sub-agent's files count, and launch a new sub-agent for the chunk. A chunk gets at"
+            " most 2 attempts: the first launch and one relaunch.",
+            "**Out of attempts**: the chunk's last attempt failed. Leave its files as the last sub-agent left"
+            " them and do not record it. Finish the other batches and Step 5, then stop before Step 6 (see"
+            " the end of Step 5).",
+        ):
+            self.assertIn(sentence, start)
+        self.assertNotIn("Poll for them", start)
+        self.assertNotIn("non-empty `output_chunk<NNNN>.meta.json`", start)
+        # A meta file that exists says nothing until the sub-agent has ended.
+        self.assertNotIn("written last", start)
+
+    def test_every_relaunch_goes_through_step_4(self):
+        # One place says how a chunk is judged and relaunched; Steps 4.5,
+        # 5 and 7 refer to it instead of each saying it again.
+        step = self._step("4.5")
+        record = self._step("4.5", 1)
+        self.assertIn("Leave out the chunks that are out of attempts.", record)
+        # record refuses an empty list of chunk ids.
+        self.assertIn(
+            "If no chunk of this batch is left to record, skip `record` and the merge of this batch"
+            " (items 2–6).",
+            record,
+        )
+        self.assertIn(
+            "If this fails because an output is missing, empty, blank or unreadable, that chunk is not"
+            " complete: handle it as a failed attempt (Step 4), then record it once it is complete.",
+            step,
+        )
+        self.assertNotIn("fix the missing", step)
+        verify = self._step("5")
+        retry = (
+            'If any are missing, empty or blank, handle each such chunk as a failed attempt (Step 4, "When a'
+            ' sub-agent ends"): write its two files empty, then launch it as its own sub-agent. A chunk has'
+            " at most 2 attempts in all, counting those of Step 4."
+        )
+        self.assertIn(retry, verify)
+        self.assertLess(verify.index("No output file is empty (0 bytes) or blank"), verify.index(retry))
+        # The build only warns about a short output and merges it, so the
+        # warning is where the main agent finds a cut-off chunk.
+        self.assertIn("Suspiciously short", (SCRIPT_DIR / "manifest.py").read_text(encoding="utf-8"))
+        build = self._step("7")
+        for sentence in (
+            '("Suspiciously short"), then merges it anyway.',
+            'Handle it as a failed attempt (Step 4, "When a sub-agent ends"), without waiting for the user'
+            " to ask: write its two files empty and launch a new sub-agent for that chunk.",
+            "Once the chunk is complete, run Step 4.5 for it as a batch of one, then run the build command"
+            " again.",
+            "Make at most 2 attempts per chunk here; attempts in Steps 4 and 5 do not count.",
+        ):
+            self.assertIn(sentence, build)
+        # Step 9's Re-translate takes only the chunks the user names.
+        self.assertNotIn("Re-translate", build)
+        repair = self._step("9")
+        self.assertIn(
+            "A chunk whose output is cut off or is not a translation of its chunk is always"
+            " re-translated, never filled in.",
+            repair,
+        )
+        self.assertIn(
+            "**Re-translate.** Write `output_chunk<NNNN>.md` and its `.meta.json` empty with your"
+            " file-writing tool, so the plan queues it with `empty_output` and Step 4 judges only the new"
+            ' sub-agent\'s files once it has ended ("When a sub-agent ends"),',
+            repair,
+        )
+        self.assertNotIn("waits for the new sub-agent's files", repair)
+
+    def test_a_chunk_out_of_attempts_is_left_as_it_is_and_reported(self):
+        # The main agent neither fills in nor records a chunk whose
+        # sub-agents all failed, and the book waits for the user.
+        verify = self._step("5")
+        self.assertIn(
+            "Make this fix, and the changes below, only in chunks that are complete; leave a chunk that is"
+            " not translated as it is.",
+            verify,
+        )
+        self.assertIn(
+            'If any chunk is out of attempts (Step 4, "When a sub-agent ends"), its files stay as its last'
+            " sub-agent left them and it is not recorded. Stop here: do not go on to Step 6. Tell the user"
+            " which chunks are not translated and why, as in Step 8, and wait for them to decide.",
+            verify,
+        )
+        self.assertIn(
+            "An empty one belongs to a chunk whose last sub-agent did not write it (a failed attempt writes"
+            " it empty before the relaunch, Step 4): that chunk is not translated. Leave its files as they"
+            " are and report it below.",
+            verify,
+        )
+        self.assertNotIn("fix the file by hand", verify)
+        build = self._step("7")
+        self.assertIn(
+            "If the chunk is still not translated after them, leave its files as the last sub-agent left"
+            " them, do not record it and do not run the build again. Tell the user that the book already"
+            " built has this chunk incomplete, and that it can be re-translated as in Step 9 (Step 8).",
+            build,
+        )
+        self.assertNotIn("still cut off", build)
+        self.assertIn(
+            "Chunks still not translated after their attempts in Steps 4, 5 or 7 (missing, empty, blank,"
+            " cut off or not a translation of their chunk), with the reason for each. Their files stay as"
+            " the last sub-agent left them, and they are not recorded. From Steps 4 and 5, say that the"
+            " book was not built and wait for the user to decide; from Step 7, say that the book already"
+            " built has these chunks incomplete and that they can be re-translated as in Step 9",
+            self._step("8"),
+        )
+        # Building with an emptied output deletes the output.md built before.
+        self.assertIn(
+            "Run the Step 7 build command again, unless a re-translated chunk is out of attempts (Step 4,"
+            ' "When a sub-agent ends"): then do not build, so the book already built keeps that chunk\'s'
+            " previous translation, and tell the user as in Step 8.",
+            self._step("9", 3),
+        )
+
+    def test_merge_decisions_answer_only_what_prepare_merge_listed(self):
+        # apply-merge takes a decision prepare-merge never listed: one
+        # accept_proposed of the main agent's own turned 白兔 into 白兔洞.
+        self.assertIn(
+            "Answer only the decisions `prepare-merge` listed in `decisions_needed`, each with one of its"
+            " own `options`. Do not write decisions of your own:",
+            self._step("4.5", 5),
+        )
+        # A problem the main agent sees in a translation waits for the build.
+        record = self._step("4.5", 1)
+        self.assertIn(
+            "A term or wording problem in a complete translation is no reason to edit it or to leave it out:"
+            " record it as written, and list the problem in your report (Step 8); once the book is built,"
+            " it can be fixed as in Step 9.",
+            record,
+        )
+        self.assertIn("Term or wording problems you noticed in the translations you recorded", self._step("8"))
+        self.assertNotIn("item 5", record)
+
+    def test_chapter_number_examples_use_chinese_numerals(self):
+        # Sub-agents copied whichever form the example showed, so one batch
+        # mixed 第一章 and 第2章.
+        prompt = self._translation_prompt()
+        rule = re.search(r"^9\. .*?(?=^10\. )", prompt, re.MULTILINE | re.DOTALL).group(0)
+        self.assertIn("`第十一章 为什么……`", rule)
+        self.assertIn("`第一部分 政治领袖`", rule)
+        self.assertNotRegex(prompt, r"第\s*[0-9０-９]+\s*[章部节卷篇回]")
+
+    def test_term_rule_applies_only_where_the_term_is_meant(self):
+        # The alias Rabbit of White Rabbit was applied to the title
+        # "Down the Rabbit-Hole".
+        rule = re.search(r"^13\. (.*)$", self._translation_prompt(), re.MULTILINE).group(1)
+        self.assertIn(
+            "只在原文此处指这个术语时适用；作为别的词的一部分（如连字符复合词 Rabbit-Hole 里的 Rabbit），"
+            "或指别的事物时，不适用。",
+            rule,
+        )
+        self.assertNotIn("不算", rule)
+        # Step 9's Edit brings terms in line with the glossary after the build.
+        self.assertIn(
+            "As rule 13 of the translation prompt says, change a term only where the source means it: not"
+            " where it is part of another word (such as Rabbit in the hyphenated compound Rabbit-Hole) or"
+            " names something else.",
+            self._step("9"),
+        )
+
 
 # The line forms of SKILL.md; markdown_parts says what each may be.
 FRONTMATTER_LINE = re.compile(r"[a-z][a-z-]*: [^`<]*\S")
@@ -267,7 +471,7 @@ PROSE_SPANS = frozenset({
     "![Figure 1: Data Flow](media/image-001.png)",
     '<img alt="..." />',
     '<a title="...">',
-    "第11章 为什么……",
+    "第十一章 为什么……",
     "第一部分 政治领袖",
     "{variant, candidate_source, evidence}",
     "{entity_source, field, current, proposed, evidence}",
