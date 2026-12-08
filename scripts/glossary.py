@@ -83,11 +83,10 @@ def term_hash(term):
     """SHA-256 of a single term's prompt-affecting fields.
 
     Aliases participate because they are injected into the per-chunk term
-    table (别名 column): adding or editing an alias changes the prompt
-    contract for chunks that already selected this term, so run_state must
-    see a different hash and plan a re-translation. The alias segment is
-    appended only when aliases exist, so alias-less terms keep their
-    historical hash and existing run_state.json records stay valid.
+    table (别名 column). The alias segment is appended only when aliases
+    exist, so alias-less terms keep their historical hash; for run_state.json
+    records without local_entity_targets, run_state recomputes this hash over
+    categories and alias subsets to tell whether the target changed.
     """
     payload = f"{term.get('source', '')}→{term.get('target', '')}|{term.get('category', '')}"
     aliases = sorted(term.get('aliases', []) or [])
