@@ -264,10 +264,49 @@ Otherwise:
 
    This scans every `chunk*.md` (excluding `output_chunk*.md`), updates each term's `frequency` field, and writes back atomically.
 
-The glossary is hand-editable. If the user edits a `target`, `aliases`, or
-`category` field after a partial run, the run-state planner in the next step
-will re-translate only chunks whose recorded term set or term hashes are
-affected.
+The glossary is hand-editable. After a partial run, the run-state planner in
+the next step decides per recorded chunk which glossary edits need it
+translated again:
+
+- Only a term that occurs in the chunk (by source or alias) and is new to it
+  or has a different `target` since the chunk was recorded counts. Terms the
+  chunk does not contain never count, whatever their frequency or edits, and
+  neither do alias or `category` edits of a term the chunk already contains;
+  an alias that makes a term occur in a chunk for the first time makes the
+  term new to it.
+- A term the chunk proposed itself in its meta file and that was adopted as
+  is only needs recording.
+- For any other such term, if the target language is Chinese, Japanese or
+  Korean, the planner reads the output. It records the chunk if the output
+  shows the current `target` and none of the earlier renderings it knows of
+  (the recorded `target` and what the chunk's meta file named), and
+  re-translates it otherwise. Renderings are looked for as whole words, but
+  only at an end that is not a Chinese, Japanese or Korean character: there,
+  a neighbouring letter, digit or combining mark of another script breaks
+  the match. So `C++` is not found in `C++17` but is in `用C++写`, and 鹦鹉
+  is found in `鹦鹉A`, as the current `target` and as an earlier rendering
+  alike. Longer known renderings (earlier renderings and other terms'
+  targets) are masked before looking, so 鹦鹉 inside 吸蜜鹦鹉 does not count
+  as 鹦鹉. The current `target` must match in the same case; earlier
+  renderings are found in any case (casefolded, so `Straße` matches
+  `STRASSE`). A `target` that is blank (an empty recorded `target`
+  included) or a single Chinese character, kana or Hangul syllable cannot
+  be looked up: as the current `target` it never counts as shown, and as an
+  earlier rendering it always counts as still there, so such a term
+  re-translates the chunk.
+- The target language is the primary subtag of `output_lang` in
+  `config.txt`, in any case: `zh`, `zho`, `chi`, `cmn`, `yue`, `wuu`, `nan`,
+  `hak`, `gan`, `hsn`, `cdo` and `lzh` count as Chinese, `ja` and `jpn` as
+  Japanese, `ko` and `kor` as Korean (so `zh-CN`, `zh-Hant-TW` and `ja-JP`
+  count too). For every other language, and when `output_lang` is missing
+  or unreadable, the planner re-translates the chunk without reading the
+  output, since inflected forms make a lookup unreliable.
+- Records written before the planner stored targets are planned the same
+  way where their stored hashes show the earlier `target`; where they cannot,
+  the chunk is re-translated even if its output already uses the current
+  `target`.
+- A chunk that is re-translated lists only the terms that queue it; terms
+  that matched or were the chunk's own proposals are not listed then.
 
 ### 3.7. Plan Selective Re-translation
 
@@ -792,13 +831,21 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    If `chunk<NNNN>` appears in `chunks[]` with action `translate`, recording
    would hide that. Handle it by reason:
 
-   - `glossary_term_hash_changed` (its `detail` lists the term ids) or
-     `glossary_term_selection_changed`: bring those terms in line with the
-     term table that Step 4's `print-terms-for-chunk` command prints for the
-     chunk, in the same edit. As rule 13 of the translation prompt says,
-     change a term only where the source means it: not where it is part of
-     another word (such as Rabbit in the hyphenated compound Rabbit-Hole) or
-     names something else.
+   - `glossary_term_changed` or `glossary_term_mismatch` (each `detail`
+     lists the term ids), by the rules before Step 3.7. With
+     `glossary_term_mismatch` those terms are new to the chunk or changed
+     their `target`, and the output does not show their current `target`
+     (or the `target` is too short to look up) or still shows an earlier
+     rendering. With `glossary_term_changed` the planner did not read the
+     output: either the target language is not Chinese, Japanese or Korean
+     and those terms are new to the chunk or changed their `target`, or the
+     chunk's record predates stored targets and cannot show that their
+     `target` stayed the same, in which case the output may already be
+     right. Bring them in line with the term table that Step 4's
+     `print-terms-for-chunk` command prints for the chunk, in the same edit.
+     As rule 13 of the translation prompt says, change a term only where the
+     source means it: not where it is part of another word (such as Rabbit in
+     the hyphenated compound Rabbit-Hole) or names something else.
    - `manifest_source_hash_changed`: the source chunk was edited after
      splitting. Run Step 2 again first (write the request from
      `<temp_dir>/request.json`, then run Step 2's first command), without
@@ -822,9 +869,9 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    Step 4 judges only the new sub-agent's files once it has ended ("When a
    sub-agent ends"), and run Steps 3.7–4.5 again. The planner re-checks the
    whole book, so `translation_chunk_ids` can also list chunks the user did
-   not mention, typically ones whose glossary
-   terms changed after they were translated (`glossary_term_selection_changed`
-   or `glossary_term_hash_changed` in the plan's `chunks[].reasons`). Translate
+   not mention, typically ones with a glossary term that changed after they
+   were translated (`glossary_term_changed` or `glossary_term_mismatch` in
+   the plan's `chunks[].reasons`). Translate
    only the chunks the user asked for; if the plan lists others, show the user
    those chunk ids with their reasons and ask before re-translating them.
 3. Run the Step 7 build command again, unless a re-translated chunk is out of

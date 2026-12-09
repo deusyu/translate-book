@@ -627,8 +627,8 @@ class HashTests(unittest.TestCase):
         self.assertNotEqual(glossary.term_hash(t1), glossary.term_hash(t2))
 
     def test_term_hash_changes_when_alias_added(self):
-        # Aliases are part of the injected term table; adding one must change
-        # the hash so run_state plans a re-translation for affected chunks.
+        # Aliases are part of the injected term table, so adding one changes
+        # the hash.
         t1 = {'source': 'Tai', 'target': '太一', 'category': 'person', 'aliases': []}
         t2 = {'source': 'Tai', 'target': '太一', 'category': 'person', 'aliases': ['Taig']}
         self.assertNotEqual(glossary.term_hash(t1), glossary.term_hash(t2))

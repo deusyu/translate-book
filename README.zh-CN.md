@@ -309,7 +309,7 @@ YAML front matter（`title`、`author`、`lang`）会写入 `config.txt`，不�
 
 已有的 v1 `glossary.json` 会在首次加载时自动升级为 v2。v2 禁止同一个表面词（原文或别名）同时归属于两个不同术语；如果 v1 文件存在同名（polysemous）的重复 source，升级会终止并给出消歧提示 — 手工修复后重新加载即可。
 
-可在两次运行之间编辑 `glossary.json` 修正译法。已存在的 `glossary.json` 不会被覆盖 — 删除它才会重建。`scripts/run_state.py` 会记录每个 chunk 用到的术语表状态，因此后续术语表变化（包括 `target`、`category`、`aliases` 的编辑）只会重译受影响的 chunk（前提是该 chunk 已写入 run_state）。
+可在两次运行之间编辑 `glossary.json` 修正译法。已存在的 `glossary.json` 不会被覆盖 — 删除它才会重建。`scripts/run_state.py` 会记录每个 chunk 用到的术语及其 `target`，所以之后修改术语表，重译的主要是出现了改动术语的 chunk。译成中文、日文、韩文时（按 `output_lang` 的主子标签判断），会拿这些 chunk 的译文和改动的术语对照；`target` 是空白或单个汉字、假名、韩文音节的没法对照，直接重译。译成其他语言，或读不到 `output_lang` 时，不对照，直接重译这些 chunk。新增别名、大小写、旧版本写入的记录等细则见 SKILL.md 的 Step 3.7 之前。
 
 ### 第二步：翻译（并行 subagent）
 
@@ -433,7 +433,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 ### Phase 3 — 精确重译（已发布）
 
-Phase 1 的批次反馈只能向前优化。精确重译通过 `scripts/run_state.py` 和 `run_state.json` 闭合向后的回路：按 chunk 跟踪 `glossary_version_used`、`entity_ids_used`、`output_hash`、源 hash、以及选中实体的 hash；五条规划规则覆盖缺失/空输出、manifest 源文件漂移、未记录输出、记录后的源文件漂移、以及术语选择/术语 hash 变化。
+Phase 1 的批次反馈只能向前优化。精确重译通过 `scripts/run_state.py` 和 `run_state.json` 闭合向后的回路：按 chunk 跟踪 `glossary_version_used`、`entity_ids_used`、`output_hash`、源 hash、选中实体的 hash，以及本 chunk 出现的每个术语的 `target`；五条规划规则覆盖缺失/空输出、manifest 源文件漂移、未记录输出、记录后的源文件漂移，以及本 chunk 出现、且新加入或改了 `target` 的术语（中文、日文、韩文对照译文，其他语言不对照直接重译；细则见 SKILL.md）。没在本 chunk 出现的术语，改了也不会让它重译。
 
 ### Phase 4 — 冷启动预热（实验性,依赖 Phase 1 的实际数据）
 
