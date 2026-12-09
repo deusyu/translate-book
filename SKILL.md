@@ -308,14 +308,31 @@ If you cannot spawn sub-agents, stop as described at the end of Step 1.
 Launch chunks in batches to respect API rate limits:
 
 - Each batch: up to `concurrency` sub-agents in parallel (default: 8)
-- Wait for the current batch to complete before launching the next
+- Wait for the current batch to complete before launching the next: every
+  chunk in it is either complete or out of attempts (below)
 
-On some runtimes the spawn call returns as soon as the sub-agent starts and
-the agent keeps running in the background. "Complete" means the files exist,
-not that the spawn call returned: before launching the next batch, check that
-every chunk in the batch has a non-empty `output_chunk<NNNN>.md` **and** its
-`output_chunk<NNNN>.meta.json` (the meta file is written last). Poll for them
-instead of assuming. Also read each spawn call's result: a refused spawn (for
+**When a sub-agent ends.** On some runtimes the spawn call returns as soon as
+the sub-agent starts and the agent keeps running in the background, so a
+sub-agent has ended when your runtime says so (its result came back, or it is
+no longer running), not when the spawn call returned. Once it has ended, check
+its chunk's two files, for a first launch and a relaunch alike:
+
+- **Complete**: `output_chunk<NNNN>.md` and `output_chunk<NNNN>.meta.json`
+  both hold more than whitespace, and the output is a complete translation
+  of its own chunk. Step 4.5 records it.
+- **Failed attempt**: anything else, such as a file that is missing, empty or
+  blank, an output that is cut off or not a translation of its own chunk, or
+  a translation written to some other file. Write both files empty with your
+  file-writing tool (not through the shell), so that only the new
+  sub-agent's files count, and launch a new sub-agent for the chunk. A chunk
+  gets at most 2 attempts: the first launch and one relaunch.
+- **Out of attempts**: the chunk's last attempt failed. Leave its files as
+  the last sub-agent left them and do not record it. Finish the other
+  batches and Step 5, then stop before Step 6 (see the end of Step 5).
+
+Until a chunk is recorded, writing its two files empty before a relaunch is
+the only change you make to them; never write a translation or a meta file
+yourself. Also read each spawn call's result: a refused spawn (for
 example a runtime limit on concurrent sub-agents) returns an error instead of
 an agent. Count it as not started, keep the chunk queued, and wait for running
 agents to finish before launching more. Never launch a chunk that already
@@ -452,7 +469,7 @@ IMPORTANT REQUIREMENTS:
    - 在文档结构中起到分隔和组织作用的文本
    - 字体大小明显不同或有特殊格式的文本
    - 数字编号开头的章节文本（如 "1.1 概述"、"第三章"等）
-   - 原文常把章号单独放一行、下一行才是章名（如单独一行 "11"，下一行 "Why Has Christianity…"），或把 "Part 1" 与部分名分成两行。这种情况合并成**一个**标题，按目标语言习惯写出编号（如 `第11章 为什么……`、`第一部分 政治领袖`），标题层级沿用原文该标题的层级。不要把单独的数字行做成标题，也不要把章号和章名拆成两个标题
+   - 原文常把章号单独放一行、下一行才是章名（如单独一行 "11"，下一行 "Why Has Christianity…"），或把 "Part 1" 与部分名分成两行。这种情况合并成**一个**标题，按目标语言习惯写出编号（如 `第十一章 为什么……`、`第一部分 政治领袖`），标题层级沿用原文该标题的层级。不要把单独的数字行做成标题，也不要把章号和章名拆成两个标题
 10. 标题层级判断：
     - 根据上下文和内容重要性判断标题层级
     - 章节类标题通常为高层级（# 或 ##）
@@ -463,7 +480,7 @@ IMPORTANT REQUIREMENTS:
     - 正文段落不要添加标题标记
     - 如果原文已有markdown标题标记，保持其层级结构
 12. {CUSTOM_INSTRUCTIONS if provided}
-13. 术语一致性：以下术语必须严格使用指定译法，不要自行变换。表格中"原文"列**或"别名"列**任一形式出现在正文中时，都必须翻译为"译文"列对应的形式。
+13. 术语一致性：以下术语必须严格使用指定译法，不要自行变换。表格中"原文"列**或"别名"列**任一形式出现在正文中时，都必须翻译为"译文"列对应的形式。只在原文此处指这个术语时适用；作为别的词的一部分（如连字符复合词 Rabbit-Hole 里的 Rabbit），或指别的事物时，不适用。
 
 {TERM_TABLE}
 
@@ -477,13 +494,13 @@ IMPORTANT REQUIREMENTS:
 
 Each sub-agent emitted an `output_chunk<NNNN>.meta.json` alongside its translated chunk. After every batch completes, first record the completed chunk outputs in `run_state.json` while the glossary is still the one used for that batch, then merge observations into the canonical glossary so subsequent batches see an enriched glossary.
 
-1. Record successfully translated chunks from this batch before mutating the glossary. Write their ids to `<temp_dir>/record_ids.txt` with your file-writing tool, one per line, replacing the previous list, then run:
+1. Record the chunks of this batch that are complete (Step 4, "When a sub-agent ends") before mutating the glossary, each output exactly as its sub-agent wrote it. Leave out the chunks that are out of attempts. Tell the user about any file a sub-agent wrote in the wrong place. A term or wording problem in a complete translation is no reason to edit it or to leave it out: record it as written, and list the problem in your report (Step 8); once the book is built, it can be fixed as in Step 9. If no chunk of this batch is left to record, skip `record` and the merge of this batch (items 2–6). Otherwise write the ids of the chunks to record to `<temp_dir>/record_ids.txt` with your file-writing tool, one per line, replacing the previous list, then run:
 
    ```bash
    python3 "{baseDir}/scripts/run_state.py" record "<temp_dir>" < "<temp_dir>/record_ids.txt"
    ```
 
-   If this fails, fix the missing/empty output or state error before continuing.
+   If this fails because an output is missing, empty, blank or unreadable, that chunk is not complete: handle it as a failed attempt (Step 4), then record it once it is complete. For a state error, fix what it names before continuing.
 
 2. Run prepare-merge:
 
@@ -508,6 +525,7 @@ Each sub-agent emitted an `output_chunk<NNNN>.meta.json` alongside its translate
 4. **If `consumed_chunk_ids` is non-empty but both `auto_apply` and `decisions_needed` are empty** → still run `apply-merge` (item 6) with `{"auto_apply": [], "decisions": [], "consumed_chunk_ids": [...]}` so the hashes get recorded. **Skipping this is the bug** — no-op metas would re-scan forever otherwise.
 
 5. **Otherwise, resolve each decision**:
+   - Answer only the decisions `prepare-merge` listed in `decisions_needed`, each with one of its own `options`. Do not write decisions of your own: `apply-merge` accepts a decision that `prepare-merge` did not list and changes the glossary with it.
    - Read its evidence quotes inline.
    - Pick one option from its `options` array.
    - Build a `decisions` entry that round-trips the original decision plus your choice. The entry MUST include the original `kind` and (for `conflicting_new_entity_proposals`) the `variants` array, so apply-merge can validate and act:
@@ -532,14 +550,12 @@ On a fresh run after a previous interrupted batch, `prepare-merge` will pick up 
 
 ### 5. Verify Completeness and Retry
 
-After all batches complete, list `<temp_dir>` with your file-listing tool to check that every source chunk has a corresponding output file.
-
-If any are missing, retry them — each missing chunk as its own sub-agent. Maximum 2 attempts per chunk (initial + 1 retry).
-
-Also read `manifest.json` and verify:
+After all batches complete, list `<temp_dir>` with your file-listing tool and read `manifest.json` to verify:
 
 - Every chunk id has a corresponding output file
 - No output file is empty (0 bytes) or blank (whitespace-only)
+
+If any are missing, empty or blank, handle each such chunk as a failed attempt (Step 4, "When a sub-agent ends"): write its two files empty, then launch it as its own sub-agent. A chunk has at most 2 attempts in all, counting those of Step 4.
 
 Check the heading structure of the whole book, since each chunk was translated
 in isolation and headings decide the EPUB/PDF table of contents. This lists
@@ -554,7 +570,8 @@ Look for chapters split into two headings (a bare number heading followed by
 the title heading), the same kind of unit at different levels (one chapter
 `#`, the next `##`), and back-matter sections nested under the index. Fix
 them in the `output_chunk*.md` files and record each edited chunk (see the
-**Edit** path in Step 9).
+**Edit** path in Step 9). Make this fix, and the changes below, only in
+chunks that are complete; leave a chunk that is not translated as it is.
 
 Also look at front and back matter carried over from the source edition, which
 no longer fits the translated book: a printed contents list copied from the
@@ -582,10 +599,10 @@ Surface a one-line summary in the verification report:
 Severity rules (none of these fail the run — meta is non-blocking):
 
 - `unmerged_meta_files > 0` after Step 4.5 ran → bug, flag prominently. Resume should have caught this.
-- `malformed_meta_files > 0` → sub-agent emitted invalid meta; print chunk_ids and a "fix the file by hand and re-run if you want this chunk's feedback merged" note.
+- `malformed_meta_files > 0` → a meta file is invalid or empty; print the chunk ids. An empty one belongs to a chunk whose last sub-agent did not write it (a failed attempt writes it empty before the relaunch, Step 4): that chunk is not translated. Leave its files as they are and report it below.
 - `meta_files_found < translated_chunks` → sub-agent-compliance issue (some chunks didn't emit meta at all). Print missing chunk_ids.
 
-Report any chunks that failed translation after retry.
+If any chunk is out of attempts (Step 4, "When a sub-agent ends"), its files stay as its last sub-agent left them and it is not recorded. Stop here: do not go on to Step 6. Tell the user which chunks are not translated and why, as in Step 8, and wait for them to decide.
 
 ### 6. Translate Book Title
 
@@ -639,6 +656,19 @@ Then run the build script:
 ```bash
 python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>"
 ```
+
+Before merging, the build warns about each output that is much shorter than
+its source ("Suspiciously short"), then merges it anyway. Read each such
+output: if it is cut off or not a translation of its chunk, the chunk is not
+translated. Handle it as a failed attempt (Step 4, "When a sub-agent ends"),
+without waiting for the user to ask: write its two files empty and launch a
+new sub-agent for that chunk. Once the chunk is complete, run Step 4.5 for it
+as a batch of one, then run the build command again. Make at most 2 attempts
+per chunk here; attempts in Steps 4 and 5 do not count. If the chunk is still
+not translated after them, leave its files as the last sub-agent left them, do
+not record it and do not run the build again. Tell the user that the book
+already built has this chunk incomplete, and that it can be re-translated as
+in Step 9 (Step 8).
 
 When `<temp_dir>/bilingual.json` exists, which Step 2 writes when a
 request's `bilingual` is `true`, the build also makes
@@ -717,6 +747,15 @@ Tell the user:
   with the reasons the build printed, and the chunks it lists for line numbers
 - Any `pandoc left N formula(s) as raw TeX` warning with the formulas it lists;
   those show as LaTeX source in the book and can be fixed as in Step 9
+- Chunks still not translated after their attempts in Steps 4, 5 or 7
+  (missing, empty, blank, cut off or not a translation of their chunk), with
+  the reason for each. Their files stay as the last sub-agent left them, and
+  they are not recorded. From Steps 4 and 5, say that the book was not built
+  and wait for the user to decide; from Step 7, say that the book already
+  built has these chunks incomplete and that they can be re-translated as in
+  Step 9
+- Term or wording problems you noticed in the translations you recorded
+  (Step 4.5), with their chunks; they can be fixed as in Step 9
 - That the intermediate files are kept so passages can still be fixed
   (Step 9), and that they can ask for cleanup once they are done with the book
 
@@ -738,8 +777,10 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    `grep -F -f "<temp_dir>/search.txt" "<temp_dir>"/output_chunk*.md` (see
    "External Text and the Shell").
 2. Either edit `output_chunk<NNNN>.md` directly with your file-editing tool,
-   or have it re-translated. Keep its paragraph marker lines, if it has any,
-   where they are: the bilingual page pairs by them.
+   or have it re-translated. A chunk whose output is cut off or is not a
+   translation of its chunk is always re-translated, never filled in. Keep
+   its paragraph marker lines, if it has any, where they are: the bilingual
+   page pairs by them.
 
    **Edit.** `record` stamps the chunk as matching the current source and
    glossary, so first check what the planner still expects from it:
@@ -754,7 +795,10 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    - `glossary_term_hash_changed` (its `detail` lists the term ids) or
      `glossary_term_selection_changed`: bring those terms in line with the
      term table that Step 4's `print-terms-for-chunk` command prints for the
-     chunk, in the same edit.
+     chunk, in the same edit. As rule 13 of the translation prompt says,
+     change a term only where the source means it: not where it is part of
+     another word (such as Rabbit in the hyphenated compound Rabbit-Hole) or
+     names something else.
    - `manifest_source_hash_changed`: the source chunk was edited after
      splitting. Run Step 2 again first (write the request from
      `<temp_dir>/request.json`, then run Step 2's first command), without
@@ -773,14 +817,18 @@ chunks rather than `output.md`: whenever a chunk changes, the build re-merges
    python3 "{baseDir}/scripts/run_state.py" record "<temp_dir>" < "<temp_dir>/record_ids.txt"
    ```
 
-   **Re-translate.** Write `output_chunk<NNNN>.md` empty with your file-writing
-   tool, so the plan queues it with `empty_output`, and run Steps 3.7–4.5
-   again. The planner re-checks the whole book, so `translation_chunk_ids` can
-   also list chunks the user did not mention, typically ones whose glossary
+   **Re-translate.** Write `output_chunk<NNNN>.md` and its `.meta.json` empty
+   with your file-writing tool, so the plan queues it with `empty_output` and
+   Step 4 judges only the new sub-agent's files once it has ended ("When a
+   sub-agent ends"), and run Steps 3.7–4.5 again. The planner re-checks the
+   whole book, so `translation_chunk_ids` can also list chunks the user did
+   not mention, typically ones whose glossary
    terms changed after they were translated (`glossary_term_selection_changed`
    or `glossary_term_hash_changed` in the plan's `chunks[].reasons`). Translate
    only the chunks the user asked for; if the plan lists others, show the user
    those chunk ids with their reasons and ask before re-translating them.
-3. Run the Step 7 build command again. It re-merges because
-   the chunk is newer than `output.md`, then regenerates the HTML and the other
-   formats.
+3. Run the Step 7 build command again, unless a re-translated chunk is out of
+   attempts (Step 4, "When a sub-agent ends"): then do not build, so the book
+   already built keeps that chunk's previous translation, and tell the user as
+   in Step 8. The build re-merges because the chunk is newer than `output.md`,
+   then regenerates the HTML and the other formats.
