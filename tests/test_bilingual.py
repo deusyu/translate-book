@@ -633,10 +633,14 @@ class LayoutInvariantTests(unittest.TestCase):
         self.assertIn((None, ["em", "i"], "italic"), [(m, s, d.get("font-style")) for m, s, d in TEMPLATE_RULES])
 
     def test_language_scope_only_chinese_columns_get_the_chinese_fonts(self):
-        fonts = merge_and_build._column_fonts
-        self.assertEqual(fonts([("src", ""), ("tgt", "en")]), "")
-        self.assertEqual(fonts([("src", "en-GB"), ("tgt", "ja")]), "")
-        self.assertEqual(fonts([("src", "ko"), ("tgt", "fr")]), "")
+        western = merge_and_build.LANG_CONFIG["en"]["font_family"]
+
+        def font_rules(columns, page_family=western):
+            return [r for r in css_rules(merge_and_build._column_fonts(columns, page_family)) if "font-family" in r[2]]
+
+        self.assertEqual(font_rules([("src", ""), ("tgt", "en")]), [])
+        self.assertEqual(font_rules([("src", "ja"), ("tgt", "en")]), [])
+        self.assertEqual(font_rules([("src", "ko"), ("tgt", "fr")]), [])
         # The elements template.html gives the page's font by name.
         named = {s for _, selectors, d in TEMPLATE_RULES if d.get("font-family") == "$body_font$" for s in selectors}
         self.assertEqual(named, {"body", "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote"})
@@ -646,7 +650,7 @@ class LayoutInvariantTests(unittest.TestCase):
                                  ("zh-Hant", "'PMingLiU'", "'SimSun'")):
             for side, other_side in (("tgt", "src"), ("src", "tgt")):
                 with self.subTest(tag=tag, side=side):
-                    (rule,) = css_rules(fonts([(side, tag), (other_side, "en")]))
+                    (rule,) = font_rules([(side, tag), (other_side, "en")])
                     self.assertIsNone(rule[0])
                     self.assertEqual(set(rule[1]), {f".pair > .{side}" + ("" if e == "body" else f" {e}")
                                                     for e in named})
@@ -655,6 +659,52 @@ class LayoutInvariantTests(unittest.TestCase):
                     self.assertTrue(family.endswith(f"{last}, serif"), family)
                     self.assertNotIn(other, family)
         self.assertEqual(merge_and_build.bilingual_template().count(merge_and_build._COLUMN_FONTS), 1)
+
+    def test_language_scope_columns_of_words_are_ragged_with_western_letters(self):
+        # A column not known to be CJK (its tag may be empty) is set ragged
+        # right, as justified narrow columns of words open wide gaps; on a
+        # page whose font is a CJK one its letters come from Western serif
+        # faces, and anything else in it still falls through to the page's font.
+        western = merge_and_build.LANG_CONFIG["en"]["font_family"]
+        named = [""] + [f" {e}" for e in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote")]
+        for target in ("zh", "ja", "ko"):
+            page = merge_and_build.LANG_CONFIG[target]["font_family"]
+            for src in ("", "en-GB", "fr"):
+                with self.subTest(target=target, src=src):
+                    rules = css_rules(merge_and_build._column_fonts([("src", src), ("tgt", target)], page))
+                    src_rules = [(s, d) for _, s, d in rules if s[0].startswith(".pair > .src")]
+                    self.assertIn(([f".pair > .src{e}" for e in named],
+                                   {"font-family": western[:-len("serif")] + page}), src_rules)
+                    self.assertIn(([".pair > .src p", ".pair > .src li", ".pair > .src blockquote"],
+                                   {"text-align": "left", "-webkit-hyphens": "auto", "hyphens": "auto"}), src_rules)
+                    # The CJK column stays justified.
+                    self.assertFalse([d for _, s, d in rules
+                                      if s[0].startswith(".pair > .tgt") and "text-align" in d])
+        # A page in a language of words already has Western faces: only the alignment.
+        rules = css_rules(merge_and_build._column_fonts([("src", ""), ("tgt", "fr")], western))
+        self.assertEqual([d for _, _, d in rules], [{"text-align": "left", "-webkit-hyphens": "auto",
+                                                     "hyphens": "auto"}] * 2)
+        # template.html justifies the elements the alignment names.
+        justified = {s for _, selectors, d in TEMPLATE_RULES if d.get("text-align") == "justify" for s in selectors}
+        self.assertEqual(justified, {"body", "p"})
+
+    def test_verse_list_and_note_paragraphs_are_not_indented(self):
+        # Verse with hard line breaks renders as a paragraph with <br>; it,
+        # like paragraphs in list items and footnotes, takes no first-line indent.
+        self.assertIn((None, [".pair p:has(> br)", ".pair li p"], {"text-indent": "0"}), PAGE_RULES)
+        self.assertIn((None, ["p"]), [(m, s) for m, s, d in TEMPLATE_RULES if d.get("text-indent") == "2em"])
+
+    def test_pairs_are_spaced_by_their_padding(self):
+        self.assertIn((None, [".pair > div > :last-child"], {"margin-bottom": "0"}), PAGE_RULES)
+        self.assertIn((None, [".pair > div > :first-child"], {"margin-top": "0"}), PAGE_RULES)
+        self.assertIn((None, [".pair p"], {"margin-bottom": "1rem"}), PAGE_RULES)
+
+    def test_narrow_screens_shrink_the_source_headings(self):
+        narrow = "(max-width: 768px)"
+        headings = [f".pair .src h{n}" for n in range(1, 7)]
+        (declarations,) = [d for m, s, d in PAGE_RULES if m == narrow and s == headings]
+        self.assertEqual(declarations["border-bottom"], "none")
+        self.assertEqual(declarations["font-size"], "1rem")
 
     def test_screen_only_print_keeps_the_template_layout(self):
         # Printed, the page is template.html's print layout: outside @media
@@ -680,12 +730,18 @@ class LayoutInvariantTests(unittest.TestCase):
         def px(value):
             return float(value[:-3]) * 16 if value.endswith("rem") else float(value[:-2])
         button = rule(TEMPLATE_RULES, None, ".toc-toggle")
-        for media, toggle in (("screen", button), ("screen and (max-width: 768px)",
-                                                   {**button, **rule(PAGE_RULES, "screen and (max-width: 768px)",
-                                                                     ".toc-toggle")})):
-            with self.subTest(media=media):
-                gutter = px(rule(PAGE_RULES, media, "body")["padding-left"])
-                self.assertLess(px(toggle["left"]) + px(toggle["width"]), gutter)
+        gutter = px(rule(PAGE_RULES, "screen", "body")["padding-left"])
+        self.assertLess(px(button["left"]) + px(button["width"]), gutter)
+        # Narrow screens have no room for a gutter: the margins are even and
+        # the button sits in the bottom right corner, open, closed or hovered.
+        narrow = "screen and (max-width: 768px)"
+        body = rule(PAGE_RULES, narrow, "body")
+        self.assertEqual(body["padding-left"], body["padding-right"])
+        (corner,) = [(s, d) for m, s, d in PAGE_RULES if m == narrow and ".toc-toggle" in s]
+        self.assertEqual(corner[0], [".toc-toggle", ".toc-toggle.active", ".toc-toggle:hover"])
+        self.assertEqual({k: corner[1][k] for k in ("left", "top", "transform")},
+                         {"left": "auto", "top": "auto", "transform": "none"})
+        self.assertGreaterEqual(px(corner[1]["width"]), 44)
         # The page's rules come after all of template.html's, so they win at every width.
         page = merge_and_build.bilingual_template()
         self.assertLess(page.index("@media print"), page.index(merge_and_build._BILINGUAL_CSS))
@@ -881,6 +937,9 @@ class BilingualPageTests(PageCase):
                 fonts = [s for m, s, d in rules if "Songti SC" in d.get("font-family", "")]
                 self.assertEqual(fonts, [[".pair > .tgt" + ("" if e == "body" else f" {e}")
                                           for e in ("body", "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote")]])
+                # The source column, English or unknown, has Western letters before the page's font.
+                western = [s[0] for m, s, d in rules if d.get("font-family", "").startswith("Georgia")]
+                self.assertEqual(western, [".pair > .src"])
                 # Everything else keeps the page's own font, as in book.html.
                 self.assertIn((None, ["body"]), [(m, s) for m, s, d in rules
                                                  if d.get("font-family") == "'FangSong', '仿宋', 'STFangSong', '华文仿宋', serif"])
