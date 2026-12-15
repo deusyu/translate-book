@@ -22,7 +22,9 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
+from figure_text import figure_text_error
 from bilingual import load_record, pair_book, strip_book
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest,
                       read_output_text, validate_for_merge)
@@ -211,26 +213,6 @@ def _validate_chunk_footnotes(temp_dir):
 
 # Figure text from figure_text.py is a pandoc fenced div. A dropped closing `:::`
 # pulls the rest of the book into the div; an altered opening line prints as text.
-_FIGURE_TEXT_OPEN_RE = re.compile(r'^:{3,}\s*\{\.figure-text\b')
-_FENCE_CLOSE_RE = re.compile(r'^:{3,}$')
-
-
-def _scan_figure_text(text):
-    """Return (Counter of figure-text opening lines, number of them left unclosed)."""
-    openers = Counter()
-    unclosed = 0
-    inside = False
-    for line in text.split('\n'):
-        stripped = line.strip()
-        if _FIGURE_TEXT_OPEN_RE.match(stripped):
-            openers[stripped] += 1
-            unclosed += inside
-            inside = True
-        elif inside and _FENCE_CLOSE_RE.match(stripped):
-            inside = False
-    return openers, unclosed + inside
-
-
 def _validate_chunk_figure_text(temp_dir):
     """Verify each output_chunk*.md keeps the figure-text blocks of its chunk*.md.
 
@@ -246,16 +228,13 @@ def _validate_chunk_figure_text(temp_dir):
         out_text = read_output_text(out_chunk)
         if src_text is None or out_text is None:
             continue  # unreadable files are the manifest validator's job
-        src_open, _ = _scan_figure_text(src_text)
-        out_open, out_unclosed = _scan_figure_text(out_text)
-        if src_open != out_open or out_unclosed:
+        problem = figure_text_error(src_text, out_text)
+        if problem:
             errors.append(
                 f"ERROR: {out_chunk.name} figure-text blocks diverge from {src_chunk.name}\n"
-                f"  missing opening lines (count): {sorted((src_open - out_open).items()) or 'none'}\n"
-                f"  extra   opening lines (count): {sorted((out_open - src_open).items()) or 'none'}\n"
-                f"  blocks without a closing ::: line: {out_unclosed}\n"
+                f"  {problem}\n"
                 f"  fix: in {out_chunk.name}, copy each `::: {{.figure-text ...}}` line and the `:::` line "
-                f"closing it unchanged from {src_chunk.name}; translate only the list items between them. "
+                f"closing it unchanged from {src_chunk.name}; translate each list item once, in order. "
                 f"If the chunk was translated before figure text was injected, translate it again"
             )
 
@@ -2197,6 +2176,63 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     return copied
 
 
+def _page_images(root, page):
+    """Collect local image paths while rejecting links outside the book assets."""
+    parser = _HtmlShape()
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    for src in parser.images:
+        url = urlsplit(src)
+        if url.scheme in ("data", "http", "https") or url.netloc:
+            continue
+        path = Path(unquote(url.path))
+        if (url.scheme or path.parts[:1] != ("images",) or ".." in path.parts
+                or (root / path).resolve() != root / path):
+            raise ValueError(f"cannot export local image {src!r} from {page.name}")
+        yield path
+
+
+def export_folder(temp_dir, export_name, results):
+    """Make a standalone edition beside the cache. Never reuse a previous edition."""
+    root = Path(temp_dir).resolve()
+    if export_name:
+        export_name = _validate_export_name(export_name, bilingual=results.get(BILINGUAL_PAGE) == FORMAT_OK)
+    names = _export_copy_names(export_name or "book")
+    files = ["book.html"]
+    if results.get(BILINGUAL_PAGE) == FORMAT_OK:
+        files.append(BILINGUAL_PAGE)
+    files.extend("book" + ext for ext in FORMAT_EXTS if results.get(ext) == FORMAT_OK)
+    for path in files:
+        source = root / path
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"missing or unsafe export source: {source}")
+
+    images = {path for name in files if name.endswith(".html")
+              for path in _page_images(root, root / name)}
+    for path in images:
+        if not (root / path).is_file():
+            raise ValueError(f"missing export image: {root / path}")
+
+    base = root.name.removesuffix("_temp") + "_translated"
+    folder = root.parent / base
+    number = 1
+    while True:
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            number += 1
+            folder = root.parent / f"{base}-{number}"
+
+    for path in sorted(images):
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / path, folder / path)
+    for name in files:
+        shutil.copy2(root / name, folder / names[name])
+        _record_outputs(folder, names[name])
+    return folder
+
+
 def _delete_recorded(path, entry):
     """Delete path if it still holds what a build recorded as entry.
 
@@ -2336,6 +2372,8 @@ def main():
     parser.add_argument('--author', default=None, help='Author name (override config)')
     parser.add_argument('--lang', default=None, help='Output language code (override config)')
     parser.add_argument('--cover', default=None, help='Cover image path for EPUB output')
+    parser.add_argument('--export-folder', action='store_true',
+                        help='Copy current reading formats and their images to a new sibling directory')
     parser.add_argument('--export-name', default=None, help='Optional filename stem for exported alias copies')
     parser.add_argument('--cleanup', action='store_true', help='Remove intermediate artifacts after successful build')
     mode = parser.add_mutually_exclusive_group()
@@ -2442,7 +2480,14 @@ def main():
     all_formats_ok = all(status == FORMAT_OK for status in format_results.values())
     failed = [ext for ext, status in format_results.items() if status not in (FORMAT_OK, FORMAT_SKIPPED)]
 
-    if export_name:
+    if args.export_folder:
+        try:
+            folder = export_folder(temp_dir, export_name, format_results)
+        except (OSError, ValueError) as e:
+            print(f"Could not export the reading folder: {e}", file=sys.stderr)
+            sys.exit(EXIT_FORMATS_FAILED)
+        print(f"Reading folder: {folder}")
+    elif export_name:
         if all_formats_ok:
             aliases = export_named_aliases(temp_dir, export_name, bilingual=bilingual_status == FORMAT_OK)
             if aliases:

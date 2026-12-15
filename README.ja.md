@@ -145,7 +145,9 @@ OpenCode では、依頼文に `@translate-book` を含めます。
 
 ### 3. 出力を確認する
 
-すべてのファイルは一時ディレクトリ `{book_name}_temp/` にあります。`{book_name}` は書籍のファイル名から英字、数字、`.`、`_`、`-` だけを残したものです（`《三体》（刘慈欣）.epub` なら `三体_刘慈欣_temp/`）:
+スキルは作業ディレクトリと並ぶ `{book_name}_translated/` に閲覧用のファイルを保存します。出力のたびに新しいディレクトリを作り、同名の場合は `-2`、`-3` と連番を付けます。Web 版、ページが参照するローカル画像、生成に成功した対訳ページと DOCX、EPUB、PDF が入ります。ページを移動するときは画像も一緒に移動してください。CLI では `--export-folder` で有効になり、省略するとコピーは作業ディレクトリに残ります。キャッシュを削除しても書き出した版は残ります。
+
+以下のファイルは作業ディレクトリ `{book_name}_temp/` にあります。`{book_name}` は書籍のファイル名から英字、数字、`.`、`_`、`-` だけを残したものです（`《三体》（刘慈欣）.epub` なら `三体_刘慈欣_temp/`）:
 
 | ファイル | 説明 |
 |------|-------------|
@@ -283,6 +285,10 @@ YAML フロントマター（`title`、`author`、`lang`）は `config.txt` に�
 
 ビルド時、Pandoc は `$...$` / `$$...$$` を MathML としてレンダリングします。そのため数式は `book.html` と `book.pdf` で組版され、`book.epub` でも MathML に対応したリーダーなら組版されます。Calibre の DOCX 出力は MathML を組版できないため、DOCX では数式が平坦なテキストとして表示され、その後に TeX のソースが続きます。
 
+### 画像内のテキストの翻訳（任意）
+
+画像内の文字も翻訳するように依頼してください。Pandoc と画像を読めるサブエージェントが必要です。スキルは用語集の作成前に `figure_text.py` を実行し、画像のハッシュごとに認識結果を再利用します。ラベルは本文と一緒に翻訳し、元の画像の下に表示します。読み取れない画像やスキップした画像は報告します。既定では視覚モデルを呼び出しません。再開時は挿入済みの文字を保持します。項目が不足、過剰、空の場合は再翻訳の対象になり、マージは停止します。[#66](https://github.com/deusyu/translate-book/issues/66) を参照してください。
+
 ### ステップ 1.5：用語集（チャンク間の用語の一貫性）
 
 各チャンクは新しいコンテキストのサブエージェントが翻訳するため、100 チャンクの書籍では同じ固有名詞の訳が複数に揺れることがあります。これを防ぐため、スキルは翻訳の前に用語集を作ります:
@@ -337,7 +343,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 
 `--title` はリーダーのページヘッダーに表示されるメタデータのタイトルになるため、書名号（`《》`）や引用符を付けずに渡してください（外側の `《》` は取り除かれます）。`--cover` は、指定した画像を EPUB を生成する Calibre のステップに渡します。`--export-name` は、パイプラインの正規の成果物 `book.*` を残したまま、`translated-title.epub` のような別名のコピーを作ります。`book_doc`、`book_bilingual`、`input`、`output` という名前（大文字小文字を区別しない）は予約されており、HTML の別名が一時ディレクトリ内の `book_doc.html`、`book_bilingual.html`、`input.html`、`output.html` を上書きしてしまうため、ビルド前に拒否されます。
 
-スキルはこれらをコマンドラインで渡しません。タイトルや名前は本文と同じ扱いだからです。エージェントは翻訳後のタイトル、エクスポート名、上書きする著者を一時ディレクトリの `title.txt`、`export_name.txt`、`author.txt` に書き、`merge_and_build.py --temp-dir <temp_dir>` を実行します。フラグがなければスクリプトがこれらのファイルを読みます。`--cover` がなければ、`<temp_dir>/request.json` に書かれた表紙画像を使います。
+スキルはこれらをコマンドラインで渡しません。タイトルや名前は本文と同じ扱いだからです。エージェントは翻訳後のタイトル、エクスポート名、上書きする著者を一時ディレクトリの `title.txt`、`export_name.txt`、`author.txt` に書き、`merge_and_build.py --temp-dir <temp_dir> --export-folder` を実行します。フラグがなければスクリプトがこれらのファイルを読みます。`--cover` がなければ、`<temp_dir>/request.json` に書かれた表紙画像を使います。
 
 マージの前に、スクリプトは次の点を検証します:
 - すべてのソースチャンクに対応する出力ファイルがあること（1:1 の対応）
@@ -449,10 +455,6 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 - **一時作業ディレクトリの場所の設定（リリース済み）。** `convert.py --temp-root <dir>` を明示しない限り、カレントディレクトリに `{book_name}_temp/` を作るデフォルトの挙動は変わりません。（context: closed #4）
 - **Calibre/Pandoc の生成物の、より安全なクリーンアップ（一部リリース済み）。** ページ番号と Calibre マーカーの除去は回帰テストで守られており、年、章番号、単調でない単独の数字は残ります。テストを伴いながら、クリーンアップを段階的に改善していきます。（context: closed #5）
 - **ユーザー向けエクスポート名のオプション（リリース済み）。** `merge_and_build.py --export-name <stem>` は、パイプラインの正規の成果物 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf` を残したまま、別名のコピーを作ります。（context: closed #6）
-
-### 次のステップ — 画像内のテキスト（issue #66）
-
-[issue #66](https://github.com/deusyu/translate-book/issues/66) の最初の部分として、[PR #68](https://github.com/deusyu/translate-book/pull/68) で `scripts/figure_text.py` が追加されました。このスクリプトは、認識待ちの画像を一覧にし、認識結果の sidecar ファイルを検証し、そのテキストをチャンクに挿入して、本文と一緒に翻訳されるようにします。SKILL.md からはまだ呼び出されていません。
 
 ## Star History
 

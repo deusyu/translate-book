@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import glossary as glossary_mod
+from figure_text import figure_text_error
 from manifest import (check_chunk_id, chunk_file_name, chunk_id_from_file_name, file_hash,
                       list_chunk_files, load_manifest, read_output_text)
 
@@ -425,6 +426,7 @@ def plan(temp_dir, retranslate_untracked=False):
             "missing_output_or_empty_output",
             "blank_or_unreadable_output",
             "manifest_source_hash_changed",
+            "figure_text_mismatch",
             "untracked_existing_output",
             "source_hash_changed_since_record",
             "glossary_term_changed_or_mismatch",
@@ -479,6 +481,13 @@ def plan(temp_dir, retranslate_untracked=False):
                 item["action"] = "translate"
                 _reason(item, "manifest_source_hash_changed")
 
+        if item["action"] == "unchanged":
+            text = _chunk_text(source_path)
+            problem = figure_text_error(text or "", output_text)
+            if problem:
+                item["action"] = "translate"
+                _reason(item, "figure_text_mismatch", problem)
+
         record = records.get(chunk_id)
         if item["action"] == "unchanged" and record is None:
             if retranslate_untracked:
@@ -494,7 +503,6 @@ def plan(temp_dir, retranslate_untracked=False):
                 _reason(item, "source_hash_changed_since_record")
 
         if item["action"] == "unchanged" and record is not None:
-            text = _chunk_text(source_path)
             candidates = _candidate_terms(record, _local_terms(glossary, text), text,
                                           categories, proof_cache)
             if candidates:

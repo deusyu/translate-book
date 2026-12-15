@@ -293,6 +293,16 @@ class InjectTests(WorkspaceMixin, unittest.TestCase):
         )
         self.assertIn('::: {.figure-text image="images/copy%20of%20flow.png"}', chunk2)
 
+    def test_literal_example_is_neither_removed_nor_validated(self):
+        example = '```markdown\n::: {.figure-text image="images/a.png"}\n- Example\n:::\n```'
+        self.assertEqual(figure_text.inject_text(example, lambda ref: None), (example, 0))
+        self.assertIsNone(figure_text.figure_text_error(example, example.replace("- Example", "")))
+
+    def test_invalid_block_is_not_partially_removed(self):
+        text = '::: {.figure-text image="images/a.png"}\n- Original\nMore text'
+        with self.assertRaisesRegex(ValueError, "Malformed figure-text"):
+            figure_text.inject_text(text, lambda ref: None)
+
     def test_is_idempotent_and_leaves_images_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)

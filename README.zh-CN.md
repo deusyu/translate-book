@@ -145,7 +145,9 @@ Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合
 
 ### 3. 查看输出
 
-所有文件在 temp 目录 `{book_name}_temp/` 下，其中 `{book_name}` 是书的文件名只保留字母、数字、`.`、`_` 和 `-` 后的结果：`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/`。
+Skill 默认把成品放在工作目录旁的 `{book_name}_translated/`。每次导出都创建新目录，重名时依次加上 `-2`、`-3` 等后缀。目录里有网页版、页面引用的本地图片、成功生成的双语页和 DOCX、EPUB、PDF。移动网页时请带上图片。命令行加 `--export-folder` 可启用相同布局，省略时副本仍保存在工作目录。清理缓存产物不会删除已导出的版本。
+
+构建后下列文件仍保留在工作目录 `{book_name}_temp/` 下，其中 `{book_name}` 是书的文件名只保留字母、数字、`.`、`_` 和 `-` 后的结果：`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/`。
 
 | 文件 | 说明 |
 |------|------|
@@ -283,6 +285,10 @@ YAML front matter（`title`、`author`、`lang`）会写入 `config.txt`，不�
 
 生成成品时，Pandoc 会把 `$...$` / `$$...$$` 渲染为 MathML，因此 `book.html`、`book.pdf` 中的公式会被正确排版，`book.epub` 在支持 MathML 的阅读器中同样如此。Calibre 生成的 DOCX 无法排版 MathML，其中的公式会显示为压平的文本加上对应的 TeX 源码。
 
+### 可选的图内文字翻译
+
+明确告诉 agent「翻译图内文字」即可开启。需要 Pandoc 和能读取图片的子 agent。Skill 在抽取术语前运行 `figure_text.py`，按图片哈希复用识别结果，把标签和正文一起翻译，译文显示在原图下方。无法识别或跳过的图片会列入报告。默认不调用视觉模型，续译时保留已注入的文字。条目缺失、多出或为空时会触发重译并阻止合并。见 [#66](https://github.com/deusyu/translate-book/issues/66)。
+
 ### 第一步半：术语表（保证全书译名一致）
 
 每个 chunk 由独立的 fresh-context subagent 翻译 — 这意味着同一个专有名词在 100 个 chunk 之间可能出现多种译法。为此，skill 在翻译前会先构建术语表：
@@ -337,7 +343,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名" -
 
 `--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`book_bilingual`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`input.html` 或 `output.html`。
 
-Skill 不在命令行上传这些值，因为书名和文件名都属于书中文字。agent 把译后书名、导出名和要覆盖的作者分别写进 temp 目录里的 `title.txt`、`export_name.txt` 和 `author.txt`，再运行 `merge_and_build.py --temp-dir <temp_dir>`；没有对应参数时，脚本会读取这些文件。没有 `--cover` 时，它使用 `<temp_dir>/request.json` 里写的封面图片。
+Skill 不在命令行上传这些值，因为书名和文件名都属于书中文字。agent 把译后书名、导出名和要覆盖的作者分别写进 temp 目录里的 `title.txt`、`export_name.txt` 和 `author.txt`，再运行 `merge_and_build.py --temp-dir <temp_dir> --export-folder`；没有对应参数时，脚本会读取这些文件。没有 `--cover` 时，它使用 `<temp_dir>/request.json` 里写的封面图片。
 
 合并前校验：
 - 每个源 chunk 都有对应的输出文件（1:1 匹配）
@@ -449,10 +455,6 @@ Phase 1 让术语表按批次增长,因此第一批看到的术语表最小,drif
 - **可配置的 temp 工作目录位置（已发布）**。`convert.py --temp-root <dir>` 保留默认 cwd-local `{book_name}_temp/` 行为，只有显式传参时才改变父目录。(context: closed #4)
 - **更安全的 Calibre/Pandoc 噪声清理（部分已发布）**。页码和 Calibre marker 清理已有回归测试保护，保留年份、章节编号和非单调独立数字。后续清理规则继续在测试下增量增加。(context: closed #5)
 - **可选的面向用户导出文件名（已发布）**。`merge_and_build.py --export-name <stem>` 生成 alias/copy，同时流水线内部 canonical 产物仍保持 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf`。(context: closed #6)
-
-### 下一步 — 图内文字（issue #66）
-
-[PR #68](https://github.com/deusyu/translate-book/pull/68) 是 [issue #66](https://github.com/deusyu/translate-book/issues/66) 的第一部分，新增了 `scripts/figure_text.py`：列出待识别的图片、校验识别结果的 sidecar 文件、把识别出的文字注入 chunk，让它和正文一起翻译。SKILL.md 目前还没有调用它。
 
 ## Star History
 

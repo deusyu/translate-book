@@ -31,6 +31,46 @@ import calibre_html_publish  # noqa: E402
 import merge_and_build  # noqa: E402
 
 
+class ExportFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory())) / "Alice_temp"
+        self.root.mkdir()
+        (self.root / "images").mkdir()
+        (self.root / "images/a b.png").write_bytes(b"image")
+        (self.root / "book.html").write_text(
+            '<img src="images/a%20b.png"><img src="https://example.org/a.jpg">', encoding="utf-8")
+
+    def test_only_current_formats_and_referenced_assets_in_new_folder(self):
+        for name in ("book.epub", "book.pdf", "images/unused.png", "chunk0001.md"):
+            (self.root / name).write_bytes(b"content")
+        (self.root / "book_bilingual.html").write_text('<img src="images/other.png">', encoding="utf-8")
+        (self.root / "images/other.png").write_bytes(b"source")
+        results = {".epub": merge_and_build.FORMAT_OK, ".pdf": merge_and_build.FORMAT_FAILED,
+                   "book_bilingual.html": merge_and_build.FORMAT_OK}
+        folder = merge_and_build.export_folder(self.root, "爱丽丝", results)
+        self.assertEqual(folder, self.root.parent / "Alice_translated")
+        self.assertEqual({p.name for p in folder.iterdir()},
+                         {"爱丽丝.html", "爱丽丝_bilingual.html", "爱丽丝.epub", "images", "build_outputs.json"})
+        self.assertEqual((folder / "images/a b.png").read_bytes(), b"image")
+        self.assertEqual((folder / "images/other.png").read_bytes(), b"source")
+        self.assertFalse((folder / "images/unused.png").exists())
+        (folder / "爱丽丝.html").write_bytes(b"edited")
+        next_folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual(next_folder.name, "Alice_translated-2")
+        self.assertEqual((folder / "爱丽丝.html").read_bytes(), b"edited")
+        self.assertFalse((next_folder / "book_bilingual.html").exists())
+        self.assertTrue((next_folder / "book.html").is_file())
+
+    def test_missing_escaping_or_linked_image_does_not_publish(self):
+        (self.root / "images/link").symlink_to(self.root / "book.html")
+        for ref in ("images/link", "images/%2e%2e/book.html", "images/missing.png"):
+            with self.subTest(ref=ref):
+                (self.root / "book.html").write_text(f'<img src="{ref}">', encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    merge_and_build.export_folder(self.root, None, {})
+                self.assertFalse((self.root.parent / "Alice_translated").exists())
+
+
 class ConvertWithPandocTests(unittest.TestCase):
     def test_renders_tex_math_as_mathml(self):
         with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
@@ -1663,6 +1703,26 @@ class FigureTextValidationTests(unittest.TestCase):
     def test_passes_when_only_the_items_are_translated(self):
         ok, out = self._validate(self.SOURCE, self.TRANSLATED)
         self.assertTrue(ok, msg=out)
+
+    def test_each_figure_keeps_its_nonempty_items(self):
+        for replacement in ("", "- ", "- 一\n- 二", "正文"):
+            with self.subTest(replacement=replacement):
+                bad = self.TRANSLATED.replace("- 客户端", replacement)
+                self.assertFalse(self._validate(self.SOURCE, bad)[0])
+        empty = self.TRANSLATED.replace("- 客户端\n- 负载均衡器\n", "")
+        self.assertFalse(self._validate(self.SOURCE, empty)[0])
+        extra = self.TRANSLATED.replace("- 客户端", "- 一\n- 二\n- 三")
+        self.assertFalse(self._validate(self.SOURCE * 2, empty + extra)[0])
+
+    def test_planner_rejects_untracked_output_missing_figure_items(self):
+        import run_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(root / "chunk0001.md", self.SOURCE)
+            self._write(root / "output_chunk0001.md", self.TRANSLATED.replace("- 客户端", ""))
+            self.assertEqual(run_state.plan(tmp)["translation_chunk_ids"], ["chunk0001"])
+            self._write(root / "output_chunk0001.md", self.TRANSLATED)
+            self.assertEqual(run_state.plan(tmp)["record_only_chunk_ids"], ["chunk0001"])
 
     def test_passes_without_figure_text(self):
         ok, out = self._validate("Text.\n", "正文。\n")

@@ -1425,8 +1425,16 @@ class SkillShellCommandTest(unittest.TestCase):
                 state = json.loads((temp_dir / "run_state.json").read_text(encoding="utf-8"))
                 self.assertEqual(sorted(state["chunks"]), ["chunk0001", "chunk0002"])
 
+    def test_figure_text_precedes_the_glossary_and_translation_plan(self):
+        commands = [self.command(f'figure_text.py" {action}') for action in ("plan", "validate", "inject")]
+        positions = [self.text.index(cmd) for cmd in commands]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(positions[-1], self.text.index("### 3.5."))
+        self.assertLess(positions[-1], self.text.index(self.command('run_state.py" plan')))
+
     def test_build_takes_no_book_text(self):
         self.assertIn(self.BUILD, self.commands)
+        self.assertIn(self.BUILD + " --export-folder", self.commands)
         step = self.text[self.text.index("### 7."):self.text.index("### 8.")]
         for name in ("title.txt", "export_name.txt", "author.txt"):
             self.assertIn(f"`<temp_dir>/{name}`", step)
