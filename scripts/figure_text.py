@@ -24,6 +24,7 @@ formats whenever a file there is newer than they are.
 """
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -224,8 +225,8 @@ def _line_image_refs(line):
     return [ref for _, ref in sorted(found)]
 
 
-def _image_lines(lines):
-    """Yield (index, refs) for each line outside fenced code that references images."""
+def _outside_code(lines):
+    """Yield lines eligible for both injection and figure-text validation."""
     fence = None
     for i, line in enumerate(lines):
         if fence:
@@ -237,6 +238,11 @@ def _image_lines(lines):
         if m:
             fence = m.group(1)
             continue
+        yield i, line
+
+
+def _image_lines(lines):
+    for i, line in _outside_code(lines):
         refs = _line_image_refs(line)
         if refs:
             yield i, refs
@@ -383,6 +389,56 @@ def escape_markdown(text):
     )
 
 
+_FIGURE_TEXT_OPEN_RE = re.compile(r'^:{3,}\s*\{\.figure-text\b')
+_FENCE_CLOSE_RE = re.compile(r'^:{3,}$')
+
+
+def _scan_figure_text(text):
+    """Ordered (opening line, item count) pairs, including repeated images."""
+    blocks = []
+    unclosed = 0
+    malformed = False
+    inside = False
+    for _, line in _outside_code(text.split('\n')):
+        stripped = line.strip()
+        if _FIGURE_TEXT_OPEN_RE.match(stripped):
+            unclosed += inside
+            inside = True
+            blocks.append([stripped, 0])
+        elif inside and _FENCE_CLOSE_RE.match(stripped):
+            inside = False
+        elif inside and stripped:
+            if re.fullmatch(r'-[ \t]+\S.*', stripped):
+                blocks[-1][1] += 1
+            else:
+                malformed = True
+    return blocks, unclosed + inside, malformed
+
+
+def figure_text_error(source, output):
+    """Return a structural error shared by selective translation and merge."""
+    if '.figure-text' not in source and '.figure-text' not in output:
+        return None
+    expected, _, _ = _scan_figure_text(source)
+    actual, unclosed, malformed = _scan_figure_text(output)
+    if unclosed:
+        return f"blocks without a closing ::: line: {unclosed}"
+    if malformed:
+        return "expected one nonempty '- ' item per line of figure text"
+    if expected == actual:
+        return None
+    before = Counter(line for line, _ in expected)
+    after = Counter(line for line, _ in actual)
+    if before != after:
+        return (f"missing opening lines (count): {sorted((before - after).items())}\n"
+                f"  extra   opening lines (count): {sorted((after - before).items())}")
+    for (line, count), (translated, found) in zip(expected, actual):
+        if line != translated:
+            return f"figure-text blocks out of order, expected {line}"
+        if count != found:
+            return f"{line} expected {count} items, found {found}"
+
+
 def render_block(path, blocks):
     """Return the fenced-div lines for one image, or None when nothing is worth showing."""
     items = _renderable(blocks)
@@ -393,20 +449,22 @@ def render_block(path, blocks):
 
 def remove_blocks(lines):
     """Drop injected figure-text blocks and the blank line inserted before each."""
+    openings = {i for i, line in _outside_code(lines) if _BLOCK_OPEN_RE.match(line)}
     out = []
     i = 0
     while i < len(lines):
-        if not _BLOCK_OPEN_RE.match(lines[i]):
+        if i not in openings:
             out.append(lines[i])
             i += 1
             continue
+        end = i + 1
+        while end < len(lines) and lines[end].startswith('- '):
+            end += 1
+        if end == i + 1 or end == len(lines) or lines[end] != ':::':
+            raise ValueError(f"Malformed figure-text block at line {i + 1}")
         if out and out[-1] == '':
             out.pop()
-        i += 1
-        while i < len(lines) and lines[i].startswith('- '):
-            i += 1
-        if i < len(lines) and lines[i] == ':::':
-            i += 1
+        i = end + 1
     return out
 
 

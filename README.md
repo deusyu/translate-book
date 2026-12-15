@@ -145,7 +145,9 @@ The skill handles the full pipeline automatically — convert, chunk, translate 
 
 ### 3. Find your outputs
 
-All files are in the temp directory `{book_name}_temp/`, where `{book_name}` is the book's file name with only letters, digits, `.`, `_` and `-` kept: `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/`.
+The skill puts reading copies in `{book_name}_translated/` beside the working directory. Each export uses a new folder (then `-2`, `-3`, …) with the web page, its local images, the bilingual page if built, and successful DOCX, EPUB and PDF files. Keep the images with the pages. On the command line add `--export-folder` to get this layout. Without it, copies stay in the working directory. Cleaning cached outputs leaves exported editions intact.
+
+The build keeps the following files in the working directory `{book_name}_temp/`, where `{book_name}` is the book's file name with only letters, digits, `.`, `_` and `-` kept: `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/`.
 
 | File | Description |
 |------|-------------|
@@ -283,6 +285,10 @@ YAML front matter (`title`, `author`, `lang`) fills `config.txt` and is not sent
 
 At build time Pandoc renders `$...$` / `$$...$$` as MathML, so formulas are typeset in `book.html` and `book.pdf`, and in `book.epub` on readers that support MathML. Calibre's DOCX output cannot typeset MathML: formulas appear there as flattened text followed by their TeX source.
 
+### Optional figure text
+
+Ask the agent to translate text inside figures. With Pandoc and image-capable sub-agents, the skill runs `figure_text.py` before glossary sampling. It reuses transcriptions by image hash and translates labels below the original image with the surrounding text. The agent reports unreadable or skipped images. No vision calls run by default. Existing injected text remains on resume. Missing, extra or blank list items trigger retranslation and block merging. See [#66](https://github.com/deusyu/translate-book/issues/66).
+
 ### Step 1.5: Glossary (term consistency across chunks)
 
 Each chunk is translated by a fresh-context sub-agent, which means the same proper noun can drift across multiple translations on a 100-chunk book. To fix this, the skill builds a glossary before translation:
@@ -337,7 +343,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 
 `--title` becomes the metadata title that readers show in page headers, so pass it without 书名号 or quotes (a wrapping `《》` is stripped). `--cover` passes an explicit image to the EPUB Calibre step. `--export-name` creates alias copies such as `translated-title.epub` while preserving the canonical `book.*` pipeline artifacts. The names `book_doc`, `book_bilingual`, `input` and `output` (case-insensitive) are reserved and rejected before building, because their HTML alias would overwrite `book_doc.html`, `book_bilingual.html`, `input.html` or `output.html` in the temp dir.
 
-The skill passes none of these on the command line, because titles and names are book text. Its agent writes the translated title, the export name and an author override to `title.txt`, `export_name.txt` and `author.txt` in the temp dir and runs `merge_and_build.py --temp-dir <temp_dir>`, which reads those files when the flags are absent. Without `--cover`, it uses the cover image that `<temp_dir>/request.json` names.
+The skill passes none of these on the command line, because titles and names are book text. Its agent writes the translated title, the export name and an author override to `title.txt`, `export_name.txt` and `author.txt` in the temp dir and runs `merge_and_build.py --temp-dir <temp_dir> --export-folder`, which reads those files when the flags are absent. Without `--cover`, it uses the cover image that `<temp_dir>/request.json` names.
 
 Before merging, the script validates:
 - Every source chunk has a corresponding output file (1:1 match)
@@ -449,10 +455,6 @@ Recent PR discussions also surfaced several useful workflow improvements, but th
 - **Configurable temp workspace location (shipped).** `convert.py --temp-root <dir>` keeps the default cwd-local `{book_name}_temp/` behavior unless explicitly overridden. (context: closed #4)
 - **Safer Calibre/Pandoc artifact cleanup (partly shipped).** Page-number and Calibre-marker cleanup is regression-tested, preserving years, chapter numbers, and non-monotonic standalone numbers. Continue improving cleanup incrementally under tests. (context: closed #5)
 - **Optional user-facing export names (shipped).** `merge_and_build.py --export-name <stem>` creates alias copies while preserving canonical pipeline artifacts as `book.html`, `book_doc.html`, `book.docx`, `book.epub`, and `book.pdf`. (context: closed #6)
-
-### Next — Text inside figures (issue #66)
-
-[PR #68](https://github.com/deusyu/translate-book/pull/68), the first part of [issue #66](https://github.com/deusyu/translate-book/issues/66), added `scripts/figure_text.py`: it lists the images awaiting recognition, validates the recognition sidecars, and injects their text into the chunks so it is translated with the body. SKILL.md does not call it yet.
 
 ## Star History
 
