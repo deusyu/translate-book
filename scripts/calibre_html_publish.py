@@ -22,6 +22,7 @@ if os.name == "nt":
 
 from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
 from convert import OwnDir
+from pdf_fonts import repair_pdf_fonts
 
 # Exit statuses: Calibre is not installed, so the format can only be
 # skipped, the conversion timed out, or WebEngine aborted in the macOS
@@ -544,6 +545,8 @@ def main():
                                                   timeout, args.lang, cover=args.cover,
                                                   calibre_path=calibre_path)
             if converted:
+                if format_type == 'pdf':
+                    repair_pdf_fonts(work_dir, name)
                 _move_into_place(work_dir, name, final_output)
         finally:
             work_dir.remove()
