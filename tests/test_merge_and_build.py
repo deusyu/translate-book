@@ -2275,6 +2275,48 @@ class FormatResultTests(unittest.TestCase):
         Path(self.temp_dir, name).write_bytes(b"made earlier")
         os.utime(Path(self.temp_dir, name), (200, 200))
 
+    def test_a_blocked_pdf_fails_once_and_keeps_the_other_formats(self):
+        def publish(cmd):
+            if cmd[4].endswith(".pdf"):
+                return SimpleNamespace(returncode=calibre_html_publish.EXIT_PDF_BLOCKED,
+                                       stdout="PDF renderer blocked", stderr="")
+            Path(cmd[4]).write_bytes(b"made")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        results, commands, out = self.generate_with_publisher(publish)
+        self.assertEqual([Path(cmd[4]).suffix for cmd, _ in commands], [".docx", ".epub", ".pdf"])
+        self.assertEqual(results, {".docx": merge_and_build.FORMAT_OK, ".epub": merge_and_build.FORMAT_OK,
+                                   ".pdf": merge_and_build.FORMAT_PDF_BLOCKED})
+        self.assertIn("PDF renderer blocked", out)
+        Path(self.temp_dir, "export_name.txt").write_text("Translated", encoding="utf-8")
+        with mock.patch.object(merge_and_build, "export_named_aliases") as aliases:
+            code, out, cleaned = self.build(results)
+        self.assertEqual(code, 3)
+        self.assertFalse(cleaned)
+        aliases.assert_not_called()
+        self.assertIn("Skipping export aliases", out)
+        for name in ("book.docx", "book.epub"):
+            self.assertEqual(Path(self.temp_dir, name).read_bytes(), b"made")
+
+    def test_only_the_offscreen_notice_is_shown_on_pdf_success(self):
+        notice = calibre_html_publish.OFFSCREEN_NOTICE
+
+        def publish(cmd):
+            Path(cmd[4]).write_bytes(b"made")
+            stdout = f"Title: {notice}\nconversion log\n"
+            if cmd[4].endswith(".pdf") and used:
+                stdout += notice + "\n"
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+        for used in (False, True):
+            with self.subTest(used=used):
+                results, _, out = self.generate_with_publisher(publish)
+                self.assertEqual(results[".pdf"], merge_and_build.FORMAT_OK)
+                self.assertEqual(out.splitlines().count(notice), int(used))
+                self.assertNotIn("conversion log", out)
+                self.assertNotIn("Title:", out)
+                Path(self.temp_dir, "book.pdf").unlink()
+
     def test_calibre_is_looked_for_once_and_handed_to_each_publisher_run(self):
         def publish(cmd):
             if cmd[4].endswith(".pdf") and not Path(cmd[4] + ".tried").exists():

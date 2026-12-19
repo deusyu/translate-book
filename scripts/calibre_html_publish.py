@@ -7,10 +7,12 @@ Usage: calibre_html_publish.py input.html -o output.docx/epub/pdf
 
 import os
 import sys
+import signal
 import argparse
 import tempfile
 import shutil
 from pathlib import Path
+from html.parser import HTMLParser
 import re
 import html as html_lib
 
@@ -22,12 +24,16 @@ from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_t
 from convert import OwnDir
 
 # Exit statuses: Calibre is not installed, so the format can only be
-# skipped; or the conversion ran out of time, so merge_and_build.py does not
-# try it again. Every other failure, Ctrl+C included, exits 1; argparse's
+# skipped, the conversion timed out, or WebEngine aborted in the macOS
+# sandbox. None benefits from retrying the same command immediately.
+# Every other failure, Ctrl+C included, exits 1; argparse's
 # usage errors exit 2; SIGTERM or SIGHUP during the conversion exits 128 + the
 # signal number.
 EXIT_NO_CALIBRE = 3
 EXIT_TIMED_OUT = 4
+EXIT_PDF_BLOCKED = 5
+OFFSCREEN_NOTICE = ("PDF rendered with Calibre's offscreen Qt text renderer in the macOS sandbox. "
+                    "Pagination may differ and this PDF has no chapter bookmarks.")
 
 # How much of Calibre's output a failure shows.
 CALIBRE_OUTPUT_LINES = 25
@@ -268,11 +274,75 @@ def _toc_xpaths(html_file):
         return "//h:h1", "//h:h2"
     return f"//h:h1 | //h:h{top}", f"//h:h{top + 1}"
 
+
+class PdfSandboxError(Exception):
+    """Running the same PDF command again in this sandbox would fail."""
+
+
+def _sandbox_environment(work_dir):
+    """Keep Calibre's writes in the private conversion directory unless explicitly configured."""
+    if sys.platform != "darwin" or os.environ.get("CODEX_SANDBOX") != "seatbelt":
+        return None
+    env = os.environ.copy()
+    env.setdefault("CALIBRE_CONFIG_DIRECTORY", os.path.join(work_dir, ".calibre-config"))
+    env.setdefault("CALIBRE_CACHE_DIRECTORY", os.path.join(work_dir, ".calibre-cache"))
+    env.setdefault("CALIBRE_TEMP_DIR", work_dir)
+    return env
+
+
+class _TextBookCheck(HTMLParser):
+    """Only send ordinary prose to QTextDocument, which handles a subset of HTML."""
+
+    tags = frozenset("""
+        html head meta title style body header main section article footer aside nav div span
+        h1 h2 h3 h4 h5 h6 p br hr blockquote a strong b em i u s del sub sup code pre
+        ul ol li dl dt dd
+    """.split())
+
+    def __init__(self):
+        super().__init__()
+        self.supported = True
+        self.in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        self.in_style = tag == "style"
+        if tag not in self.tags:
+            self.supported = False
+        self.check_css(dict(attrs).get("style") or "")
+
+    def handle_endtag(self, tag):
+        if tag == "style":
+            self.in_style = False
+
+    def handle_data(self, data):
+        if self.in_style:
+            self.check_css(data)
+
+    def check_css(self, css):
+        if re.search(r"@import\b|url\s*\(", css, re.IGNORECASE):
+            self.supported = False
+
+
+def _text_renderer(calibre_path, html_file):
+    """Only run a helper next to the selected Calibre, never one in the book directory."""
+    converter = Path(calibre_path)
+    if not converter.is_absolute() or converter.name != "ebook-convert" or not converter.is_file():
+        return None
+    helper = converter.resolve().with_name("calibre-debug")
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        return None
+    check = _TextBookCheck()
+    check.feed(Path(html_file).read_text(encoding="utf-8"))
+    check.close()
+    return str(helper) if check.supported else None
+
+
 def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, lang="zh-CN", cover=None,
                               calibre_path=None):
     """Convert HTML to the format with Calibre; return whether output_file was made.
 
-    Raises ConversionTimedOut if Calibre is still running after timeout seconds.
+    Raises ConversionTimedOut if Calibre is still running after timeout seconds,
+    or PdfSandboxError if WebEngine aborts under the macOS sandbox.
     Whatever the outcome, every process Calibre started is gone on return.
     """
     calibre_path = calibre_path or find_calibre_convert()
@@ -328,9 +398,18 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
             "--pdf-mono-font-size", "12"
         ])
     
+    env = _sandbox_environment(os.path.dirname(os.path.abspath(html_file)))
+    # WebEngine aborts registering with macOS AppKit in a seatbelt sandbox,
+    # even with writable preferences and QT_QPA_PLATFORM=offscreen.
+    renderer = _text_renderer(calibre_path, html_file) if env and format_type == "pdf" else None
+    if renderer:
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        cmd = [renderer, "-e", str(Path(__file__).with_name("offscreen_pdf.py")), "--",
+               html_file, output_file, title, author, pdf_font]
+
     print(f"Starting conversion (timeout: {timeout}s)...")
     try:
-        result = run_tree(cmd, timeout)
+        result = run_tree(cmd, timeout, env=env)
     except TimedOut as e:
         _print_calibre_output(e.stdout, e.stderr)
         print(f"ERROR: Calibre was still converting after {timeout} seconds and was stopped")
@@ -342,6 +421,10 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
     if result.returncode != 0:
         _print_calibre_output(result.stdout, result.stderr)
         print(f"ERROR: Calibre conversion failed with exit status {result.returncode}")
+        if renderer:
+            print("ERROR: Calibre's offscreen text renderer failed. See its output above.")
+        elif env and format_type == "pdf" and result.returncode in (-signal.SIGABRT, 128 + signal.SIGABRT):
+            raise PdfSandboxError
         return False
     if not os.path.isfile(output_file):
         _print_calibre_output(result.stdout, result.stderr)
@@ -351,6 +434,15 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
         _print_calibre_output(result.stdout, result.stderr)
         print(f"ERROR: Calibre exited 0 but the {format_type.upper()} file it wrote is empty")
         return False
+    if renderer:
+        # Qt can report a device write failure without raising an exception.
+        with open(output_file, "rb") as pdf:
+            header = pdf.read(5)
+            pdf.seek(-min(1024, os.fstat(pdf.fileno()).st_size), os.SEEK_END)
+            if header != b"%PDF-" or not pdf.read().rstrip().endswith(b"%%EOF"):
+                print("ERROR: The offscreen renderer did not finish the PDF")
+                return False
+        print(OFFSCREEN_NOTICE)
     print(f"{format_type.upper()} conversion successful ({os.path.getsize(output_file)} bytes)")
     return True
 
@@ -464,6 +556,11 @@ def main():
             print(f"\nERROR: Conversion to {format_type.upper()} failed!")
             sys.exit(1)
 
+    except PdfSandboxError:
+        print("ERROR: PDF rendering failed in the macOS sandbox. WebEngine may require access to "
+              "macOS graphics services. Retry the build in a permitted desktop session with the same "
+              "temp directory. Your translations are preserved.")
+        sys.exit(EXIT_PDF_BLOCKED)
     except ConversionTimedOut:
         print(f"\nERROR: Conversion to {format_type.upper()} failed: it timed out")
         sys.exit(EXIT_TIMED_OUT)
