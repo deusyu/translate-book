@@ -125,6 +125,11 @@ $translate-book Translate /path/to/book.pdf into Chinese.
 
 依頼内容がスキルの説明に合致すれば、Codex が自動的にスキルを選ぶこともあります。
 
+**コミュニティの活用例**
+
+- [Álex Ochoa さんの解説（スペイン語）](https://artificialmente.substack.com/p/leccion-26-traducir-libros-completos)では、Codex にスキルをインストールし、書籍を翻訳して出力ファイルを確認するまでの手順を紹介しています。
+- [Shitao Wu さんの事例（中国語）](https://shitao5.org/posts/ai-book-translation-workflow/)では、Codex で翻訳専用モデルを使って 207 個のチャンクを翻訳し、結果を検証して EPUB を再構築した過程を紹介しています。
+
 #### その他のエージェント
 
 エージェントにこう依頼します:
