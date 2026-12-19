@@ -125,6 +125,11 @@ $translate-book Translate /path/to/book.pdf into Chinese.
 
 Codex can also select the skill automatically when your request matches its description.
 
+**Community examples**
+
+- [Álex Ochoa’s walkthrough in Spanish](https://artificialmente.substack.com/p/leccion-26-traducir-libros-completos) shows how to install the skill in Codex, translate a book and check the exported files.
+- [Shitao Wu’s write-up in Chinese](https://shitao5.org/posts/ai-book-translation-workflow/) describes how Codex coordinated a 207-chunk translation with a separate translation model, checked the results and rebuilt the EPUB.
+
 #### Other agents
 
 Ask the agent:
