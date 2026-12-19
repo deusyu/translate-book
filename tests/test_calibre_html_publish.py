@@ -2,6 +2,8 @@ import process_guard  # noqa: F401  first, so it guards every process the tests 
 import contextlib
 import inspect
 import io
+import os
+import signal
 import sys
 import tempfile
 import unittest
@@ -93,7 +95,7 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             output_file = Path(temp_dir) / "output.epub"
             input_html.write_text("<html><head><title>Book</title></head></html>", encoding="utf-8")
 
-            def fake_run(cmd, timeout):
+            def fake_run(cmd, timeout, env=None):
                 output_file.write_text("epub", encoding="utf-8")
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -136,7 +138,7 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            def fake_run(cmd, timeout):
+            def fake_run(cmd, timeout, env=None):
                 output_file.write_text("epub", encoding="utf-8")
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -168,7 +170,7 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             input_html.write_text("<html><head><title>Book</title></head></html>", encoding="utf-8")
             cover_file.write_text("img", encoding="utf-8")
 
-            def fake_run(cmd, timeout):
+            def fake_run(cmd, timeout, env=None):
                 output_file.write_text("epub", encoding="utf-8")
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -194,7 +196,7 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
             self.assertIn(str(cover_file), cmd)
 
     def test_passes_the_whole_title_and_author_for_every_format(self):
-        def fake_run(cmd, timeout):
+        def fake_run(cmd, timeout, env=None):
             Path(cmd[2]).write_text("x", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
@@ -214,6 +216,128 @@ class ConvertHtmlWithCalibreTests(unittest.TestCase):
                     cmd = run_mock.call_args.args[0]
                     self.assertEqual(cmd[cmd.index("--authors") + 1], AUTHOR)
                     self.assertEqual(cmd[cmd.index("--title") + 1], TITLE)
+
+
+class MacSandboxTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.book = self.root / "book.html"
+        _write_book_doc(self.book)
+        self.converter = self.root / "ebook-convert"
+        self.converter.touch(mode=0o700)
+        self.debug = self.root / "calibre-debug"
+        self.debug.touch(mode=0o700)
+
+    def publish(self, run, ext="pdf", sandbox=True):
+        args = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / ("book." + ext)),
+                "--calibre", str(self.converter)]
+        env = {"CODEX_SANDBOX": "seatbelt", "CALIBRE_CACHE_DIRECTORY": "custom"} if sandbox else {}
+        out = io.StringIO()
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(out), \
+                mock.patch.object(calibre_html_publish, "run_tree", side_effect=run) as renderer:
+            try:
+                calibre_html_publish.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            self.assertEqual(dict(os.environ), env)
+        return code, out.getvalue(), renderer
+
+    def test_text_pdf_uses_the_bundled_offscreen_renderer_in_the_sandbox(self):
+        def render(cmd, timeout, env):
+            self.assertEqual(cmd[0:2], [str(self.debug), "-e"])
+            self.assertTrue(Path(cmd[2]).is_file())
+            self.assertEqual(cmd[3], "--")
+            self.assertEqual(cmd[6:8], [TITLE, AUTHOR])
+            self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
+            self.assertEqual(env["CALIBRE_CACHE_DIRECTORY"], "custom")
+            self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[4]).parent)
+            Path(cmd[5]).write_bytes(b"%PDF-1.4\nexample\n%%EOF\n")
+            return calibre_runner.Result(0, "", "")
+
+        code, out, runner = self.publish(render)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(runner.call_count, 1)
+        self.assertIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+        self.assertTrue((self.root / "book.pdf").read_bytes().startswith(b"%PDF-"))
+        self.assertFalse(list(self.root.glob("*_conversion_*")))
+
+    def test_ordinary_exports_and_other_formats_keep_ebook_convert(self):
+        for ext, sandbox in [("pdf", False), ("docx", True), ("epub", True)]:
+            def render(cmd, timeout, env=None):
+                self.assertEqual(cmd[0], str(self.converter))
+                if sandbox:
+                    self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[1]).parent)
+                    self.assertNotIn("QT_QPA_PLATFORM", env)
+                else:
+                    self.assertIsNone(env)
+                Path(cmd[2]).write_bytes(b"made")
+                return calibre_runner.Result(0, "", "")
+
+            code, out, _ = self.publish(render, ext, sandbox)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+
+    def test_rich_content_is_never_silently_dropped_when_webengine_aborts(self):
+        for body in ('<math><mi>x</mi></math>', '<img src="images/figure.png">', '<svg></svg>'):
+            self.book.write_text("<html><body>" + body + "</body></html>", encoding="utf-8")
+            (self.root / "book.pdf").write_bytes(b"previous")
+
+            def abort(cmd, timeout, env=None):
+                self.assertEqual(cmd[0], str(self.converter))
+                Path(cmd[2]).write_bytes(b"partial")
+                return calibre_runner.Result(-signal.SIGABRT, "", "ThermalStateObserverMac")
+
+            code, out, runner = self.publish(abort)
+            self.assertEqual(code, calibre_html_publish.EXIT_PDF_BLOCKED, out)
+            self.assertIn("sandbox", out)
+            self.assertIn("ThermalStateObserverMac", out)
+            self.assertEqual(runner.call_count, 1)
+            self.assertEqual((self.root / "book.pdf").read_bytes(), b"previous")
+
+    def test_an_unfinished_offscreen_pdf_cannot_replace_the_previous_one(self):
+        def partial(cmd, timeout, env):
+            Path(cmd[5]).write_bytes(b"%PDF-1.4\npartial")
+            return calibre_runner.Result(0, "", "")
+
+        (self.root / "book.pdf").write_bytes(b"previous")
+        code, out, _ = self.publish(partial)
+        self.assertEqual(code, 1, out)
+        self.assertIn("did not finish the PDF", out)
+        self.assertEqual((self.root / "book.pdf").read_bytes(), b"previous")
+
+    def test_offscreen_failure_is_not_reported_as_a_webengine_abort(self):
+        def error(cmd, timeout, env):
+            self.assertEqual(cmd[0], str(self.debug))
+            return calibre_runner.Result(1, "", "could not print page")
+
+        code, out, _ = self.publish(error)
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not print page", out)
+        self.assertNotIn("graphics services", out)
+
+    def test_an_unqualified_command_does_not_pick_up_a_local_debug_helper(self):
+        self.assertIsNone(calibre_html_publish._text_renderer("ebook-convert", self.book))
+
+    def test_css_examples_in_prose_are_text_but_external_styles_need_webengine(self):
+        self.book.write_text("<p>curl(...) and @import</p>", encoding="utf-8")
+        self.assertEqual(calibre_html_publish._text_renderer(self.converter, self.book), str(self.debug))
+        self.book.write_text("<style>@import 'page.css'</style><p>x</p>", encoding="utf-8")
+        self.assertIsNone(calibre_html_publish._text_renderer(self.converter, self.book))
+
+    def test_missing_helper_keeps_the_normal_renderer_and_non_sandbox_errors(self):
+        self.debug.unlink()
+
+        def error(cmd, timeout, env=None):
+            self.assertEqual(cmd[0], str(self.converter))
+            return calibre_runner.Result(1, "", "bad HTML")
+
+        code, out, _ = self.publish(error)
+        self.assertEqual(code, 1, out)
+        self.assertIn("bad HTML", out)
 
 
 class TimeLimitTests(unittest.TestCase):
@@ -240,7 +364,7 @@ class TimeLimitTests(unittest.TestCase):
     def run_main(self, *args):
         limits = []
 
-        def calibre(cmd, timeout):
+        def calibre(cmd, timeout, env=None):
             limits.append(timeout)
             Path(cmd[2]).write_text("x", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")
@@ -277,7 +401,7 @@ class WorkingDirectoryTests(unittest.TestCase):
         self.seen = []
 
     def convert(self, calibre=None):
-        def run(cmd, timeout):
+        def run(cmd, timeout, env=None):
             work = Path(cmd[1]).parent
             self.seen.append((Path(cmd[1]), sorted(p.relative_to(work).as_posix() for p in work.rglob("*"))))
             if calibre:
@@ -443,7 +567,7 @@ class WorkingDirectoryTests(unittest.TestCase):
                 "--calibre", "/given/ebook-convert"]
         commands = []
 
-        def calibre(cmd, timeout):
+        def calibre(cmd, timeout, env=None):
             commands.append(cmd)
             Path(cmd[2]).write_text("x", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")

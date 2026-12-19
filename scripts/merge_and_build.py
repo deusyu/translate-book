@@ -26,7 +26,7 @@ from pathlib import Path
 from bilingual import load_record, pair_book, strip_book
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest,
                       read_output_text, validate_for_merge)
-from calibre_html_publish import EXIT_TIMED_OUT, calibre_timeout
+from calibre_html_publish import EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE, calibre_timeout
 from calibre_runner import TERMINATING_SIGNALS, CalibreProblem, find_calibre_convert, run_tree
 from convert import (Own, _fenced_code_line_indices, _remove_own_file, _write_atomically,
                      check_cover_file, load_stored_request)
@@ -1708,6 +1708,7 @@ FORMAT_OK = "OK"
 FORMAT_SKIPPED = "SKIPPED"
 FORMAT_FAILED = "FAILED"
 FORMAT_TIMED_OUT = "FAILED (timed out)"
+FORMAT_PDF_BLOCKED = "FAILED (macOS sandbox)"
 FORMAT_STOPPED = "FAILED (stopped by a signal)"
 # How much of calibre_html_publish.py's output a failed format shows; it
 # ends with the end of Calibre's own output.
@@ -1744,6 +1745,7 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
     Returns FORMAT_OK when the file was made, or is there and not older than
     what it is made from; FORMAT_SKIPPED when it has to be made and Calibre is
     not installed; FORMAT_TIMED_OUT when Calibre ran out of time;
+    FORMAT_PDF_BLOCKED when the macOS sandbox cannot render the PDF;
     FORMAT_STOPPED when SIGTERM or SIGHUP stopped the publisher; and
     FORMAT_FAILED otherwise. calibre, a CalibreOnce, is shared by the formats
     of one build.
@@ -1816,11 +1818,15 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
 
     if result.returncode == 0 and os.path.isfile(output_file):
         _record_outputs(temp_dir, f"book{output_ext}")
+        if output_ext == ".pdf" and OFFSCREEN_NOTICE in result.stdout.splitlines():
+            print(OFFSCREEN_NOTICE)
         return FORMAT_OK
     print(f"Failed to generate {output_ext} (calibre_html_publish.py exited {result.returncode}):")
     for output in (result.stdout, result.stderr):
         for line in output.rstrip().splitlines()[-PUBLISH_OUTPUT_LINES:]:
             print(f"  {line}")
+    if result.returncode == EXIT_PDF_BLOCKED and output_ext == ".pdf":
+        return FORMAT_PDF_BLOCKED
     if result.returncode == EXIT_TIMED_OUT:
         return FORMAT_TIMED_OUT
     if result.returncode in {code for s in TERMINATING_SIGNALS for code in (128 + s, -s)}:
@@ -1846,8 +1852,7 @@ FORMAT_EXTS = ('.docx', '.epub', '.pdf')
 def generate_formats(temp_dir, lang_attr, cover=None):
     """Generate DOCX, EPUB, and PDF; print a summary and return {ext: status}.
 
-    A status is FORMAT_OK, FORMAT_SKIPPED, FORMAT_FAILED, FORMAT_TIMED_OUT or FORMAT_STOPPED,
-    as generate_format() returns it for that format alone.
+    Each status is the result of generate_format() for that format alone.
     """
     print("=== Generating output formats ===")
 

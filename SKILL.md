@@ -760,8 +760,18 @@ to it, and when every format is OK or SKIPPED the build exits 0. FAILED means
 the format could not be made: the reason is printed for it under "Cannot
 make" or "Failed to generate" (for a Calibre format, ending with the end of
 Calibre's output), and the build exits with status 3; the outputs that were
-made are complete. Do not run the whole build again for that: report the failure with
-the lines the build printed (Step 8). A PDF that failed because it timed out
+made are complete. Report the failure with the lines the build printed
+(Step 8). Do not repeat a failed build in the same environment.
+
+In the macOS Codex sandbox, the build can print text books with Calibre's
+offscreen Qt renderer. If it prints that notice, tell the user pagination
+may differ and the PDF has no chapter bookmarks. Images, tables and MathML
+still need WebEngine. If the build reports a macOS sandbox failure for the
+PDF and a desktop session with graphics access is available and authorized,
+retry the same build there once. Reuse the temp directory and the translations. Do not
+delete any outputs before this retry.
+
+A PDF that failed because it timed out
 on a large book usually means the installed Calibre cannot lay out the whole
 book at once; the build from calibre-ebook.com handles larger books than some
 Linux distributions' packages.

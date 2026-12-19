@@ -181,7 +181,7 @@ def _read(output):
     return output.read().decode("utf-8", errors="replace")
 
 
-def run_tree(cmd, timeout=None, *, stop_signal=signal.SIGKILL, stop_wait=0):
+def run_tree(cmd, timeout=None, *, env=None, stop_signal=signal.SIGKILL, stop_wait=0):
     """Run cmd in a session of its own and return Result(returncode, stdout, stderr), as text.
 
     Raises TimedOut after timeout seconds, and passes on whatever else ends
@@ -195,7 +195,8 @@ def run_tree(cmd, timeout=None, *, stop_signal=signal.SIGKILL, stop_wait=0):
         proc = None
         abandoned = timed_out = True
         try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                    env=env, start_new_session=True)
             try:
                 signals.start_raising()
                 proc.wait(timeout)
