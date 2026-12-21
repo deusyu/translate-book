@@ -9,6 +9,10 @@ Each baseline directory should contain:
 
 Generated outputs do not belong here. Put them under `tests/.artifacts/`.
 
+The test layers, the planned baseline matrix and when to run each layer are drafted in [TEST-STRATEGY.md](TEST-STRATEGY.md) (Chinese).
+
+For issue-specific comparisons, see [33 external inputs across 15 groups](EDITIONS.md) and the [version and checksum catalogue](editions.tsv). These optional comparisons have separate results from the checked-in baselines. CI does not download the inputs.
+
 ## Tiers
 
 | Tier | Baseline | Chunks (target_size=6000) | Inline images | When to run |
