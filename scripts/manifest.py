@@ -20,6 +20,20 @@ _CHUNK_FILE_KINDS = {
 }
 _MANIFEST_ENTRY_KEYS = {"id", "order", "source_file", "source_hash", "output_file"}
 
+# Selective source fingerprints share a schema, but the two readers have
+# independent section rules. The manifest itself is common to both.
+EPUB_SELECTION = 3
+DOCX_SELECTION = 5
+SELECTION_FORMATS = {EPUB_SELECTION: "EPUB", DOCX_SELECTION: "DOCX"}
+
+
+def selection_rules(version):
+    if version == DOCX_SELECTION:
+        from docx_sections import RULES_VERSION
+    else:
+        from sections import RULES_VERSION
+    return RULES_VERSION
+
 
 def is_chunk_id(value):
     return isinstance(value, str) and CHUNK_ID_RE.fullmatch(value) is not None
@@ -179,20 +193,25 @@ def preservation_digest(manifest):
 
 def _check_preservation(manifest, identity):
     """A selective run must never fall back to interpreting copies as translations."""
-    if "preservation" not in manifest:
-        if identity is not None:
-            raise ValueError("manifest.json lacks the EPUB preservation plan")
+    if identity is not None:
+        version = identity["version"]
+        format_name = SELECTION_FORMATS[version]
+        if "preservation" not in manifest:
+            raise ValueError(f"manifest.json lacks the {format_name} preservation plan")
+        rules = identity.get("section_rules")
+        if type(rules) is not int or rules != selection_rules(version):
+            raise ValueError(f"Different {format_name} section rule version. Convert in a new temp_root.")
+    elif "preservation" not in manifest:
         return
-    from sections import CATEGORIES, RULES_VERSION
-    if identity is not None and identity.get("section_rules") != RULES_VERSION:
-        raise ValueError("Different EPUB section rule version. Convert in a new temp_root.")
+    from sections import CATEGORIES
     plan = manifest["preservation"]
-    if (not isinstance(plan, dict) or set(plan) != {"version", "categories", "chunks"}
+    keys = {"version", "categories", "chunks"}
+    if (not isinstance(plan, dict) or set(plan) not in (keys, keys | {"cover_image"})
             or type(plan["version"]) is not int or plan["version"] != 1
             or not isinstance(plan["chunks"], dict) or not plan["categories"]
             or not isinstance(plan["categories"], list)
             or plan["categories"] != [k for k in CATEGORIES if k in plan["categories"]]):
-        raise ValueError("manifest.json: invalid EPUB preservation plan")
+        raise ValueError("manifest.json: invalid preservation plan")
     hashes = {entry["id"]: entry["source_hash"] for entry in manifest["chunks"]}
     for key, decision in plan["chunks"].items():
         if (not hashes.get(key) or not isinstance(decision, dict)
@@ -200,11 +219,35 @@ def _check_preservation(manifest, identity):
                 or decision["category"] not in plan["categories"]
                 or not isinstance(decision["reason"], str) or not decision["reason"].strip()):
             raise ValueError(f"manifest.json: invalid preservation decision for {key!r}")
+    if "cover_image" in plan:
+        cover = plan["cover_image"]
+        if (not isinstance(cover, dict) or set(cover) != {"name", "sha256"}
+                or not isinstance(cover["name"], str) or not re.fullmatch(r"[\w-]+\.[\w-]+", cover["name"])
+                or not isinstance(cover["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", cover["sha256"])
+                or not any(d["category"] == "cover" for d in plan["chunks"].values())
+                or identity is not None and identity["version"] != DOCX_SELECTION):
+            raise ValueError("manifest.json: invalid preserved cover image")
     if identity is not None and (
             plan["categories"] != identity.get("preserve_sections")
             or not manifest.get("source_hash")
             or identity.get("preservation_digest") != preservation_digest(manifest)):
-        raise ValueError("manifest.json: EPUB preservation plan differs from the source fingerprint")
+        raise ValueError(f"manifest.json: {format_name} preservation plan differs from the source fingerprint")
+
+
+def missing_preserved_cover(temp_dir, plan):
+    """A missing image is recoverable. A different file is a conflict."""
+    cover = plan.get("cover_image")
+    if not cover:
+        return False
+    directory = os.path.join(temp_dir, "images")
+    if os.path.lexists(directory) and not stat.S_ISDIR(os.lstat(directory).st_mode):
+        raise ValueError(f"Invalid cover image directory: {directory}")
+    path = os.path.join(directory, cover["name"])
+    if not os.path.lexists(path):
+        return True
+    if not stat.S_ISREG(os.lstat(path).st_mode) or file_hash(path) != cover["sha256"]:
+        raise ValueError(f"Changed preserved cover image: {path}. File left unchanged.")
+    return False
 
 
 def preserved_ids(temp_dir):
@@ -250,11 +293,16 @@ def _load_manifest(temp_dir, *, preservation_only):
     manifest_path = os.path.join(temp_dir, "manifest.json")
     fingerprint = _read_fingerprint(temp_dir)
     identity = None
-    if fingerprint and (fingerprint.get("version") == 3 or "preserve_sections" in fingerprint):
-        identity = fingerprint
+    if fingerprint:
+        version = fingerprint.get("version")
+        if type(version) is int and version in SELECTION_FORMATS:
+            identity = fingerprint
+        elif "preserve_sections" in fingerprint:
+            raise ValueError("Unknown source fingerprint version for section preservation")
     if not os.path.lexists(manifest_path):
         if identity is not None:
-            raise ValueError("EPUB preservation requires manifest.json. Run convert.py again.")
+            format_name = SELECTION_FORMATS[identity["version"]]
+            raise ValueError(f"{format_name} preservation requires manifest.json. Run convert.py again.")
         return None
     if not stat.S_ISREG(os.lstat(manifest_path).st_mode):
         raise ValueError(f"{manifest_path} is not a regular file")
@@ -314,6 +362,9 @@ def validate_for_merge(temp_dir):
     if manifest is None:
         # No manifest — fall back to legacy glob-based merge
         return True, None, ["No manifest.json found, using legacy merge"]
+
+    if missing_preserved_cover(temp_dir, manifest.get("preservation", {})):
+        raise ValueError("Missing preserved cover image. Re-run convert.py to restore it.")
 
     errors = []
     warnings = []

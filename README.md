@@ -148,17 +148,28 @@ In OpenCode, mention `@translate-book` in the request.
 
 The skill handles the full pipeline automatically — convert, chunk, translate in parallel, validate, merge, and build all output formats.
 
-#### Keep parts of an EPUB in the original language
+#### Keep parts of an EPUB or DOCX in the original language
 
-> Translate the book into Chinese. Keep the cover, title page, copyright page and index in English. Translate the preface too. Show me the selection first.
+> Translate `book.docx` into Chinese. Keep the cover, title page, copyright page and index in English. Translate the preface too. Show me the selection first.
 
-The default is still a full translation. For EPUB input, ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
+Full translation remains the default. You can keep sections in the original language for EPUB and DOCX. PDF and Markdown currently support full translation only. Ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
 
 Preserved chunks stay in order, with their extracted images. They bypass translation, glossary sampling, neighboring excerpts and figure recognition. The bilingual page shows shared originals once where links and footnotes allow it. Conversion can reflow the layout or omit pages. A separate cover image for EPUB export still uses the cover option.
 
-Full and selective conversions now both extract marked title pages and half titles, including single paragraphs. By default their text is translated. Select `titlepage` to keep it in the original language. A mixed page can still have a clearly marked inner section, such as a copyright notice, that can be preserved separately.
+**EPUB.** Full and selective conversions both extract marked title pages and half titles, including single paragraphs. By default their text is translated. Select `titlepage` to keep it in the original language. A mixed page can still have a clearly marked inner section, such as a copyright notice, that can be preserved separately.
 
 For an unmarked printed contents page, look for a heading such as “Contents”, “目录”, “目錄” or “目次” followed only by chapter links to at least three distinct later targets. Labels such as “Chapter I”, “第一章” and “第2章” work. Sections containing footnote definitions stay in the translation queue. If the extracted HTML has duplicate attributes or unclosed or mismatched tags, selection stops. Full translation can still use Pandoc’s tolerant reader.
+
+**DOCX.** The converter reads Word paragraph styles (including inherited styles), outline levels and explicit page breaks. You cannot select by page number. When you select sections, Calibre keeps the opening cover image in the document. The default full conversion is unchanged.
+
+| Section | What the converter looks for in Word |
+|---|---|
+| Cover (`cover`) | One image alone at the start, separated from the next content by a page break |
+| Title page (`titlepage`) | An opening `Title` and any consecutive `Subtitle`, `Author` or `Date` paragraphs on the same page |
+| Contents (`contents`) and index (`index`) | Consecutive entries styled `TOC 1`–`TOC 9` or `Index 1`–`Index 9`, including styled entries in a Word contents control |
+| Preface (`preface`), acknowledgments (`acknowledgments`) and copyright (`copyright`) | An English or Chinese top-level heading such as “Foreword” or “致谢” followed by text with a clear end, such as the next top-level heading or a page break. Paragraphs with the `Copyright` style also qualify. |
+
+Word’s automatic table of contents and index retain only their saved, visible entries. The converter does not refresh fields. To pick up changes, update the fields in Word and save the document first. Plain text that just says “Preface” or “Index” is insufficient. Check the preview for any sections that are still queued for translation.
 
 ### 3. Find your outputs
 
@@ -271,9 +282,11 @@ By default the working directory is `{book_name}_temp/` under the current direct
 
 The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
 
-To keep sections from an EPUB, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. A marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Keep your selection and chunk size when resuming. To change them use a different `temp_root`. Rerun conversion to restore missing copies. Existing edits are never overwritten by a copy. Preservation cannot be combined with page-number removal flags.
+For EPUB or DOCX, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
 
-**Resuming an EPUB.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched.
+**Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. A missing preserved DOCX cover image can also be restored. Conversion and merge stop if its bytes have changed.
+
+**Older EPUB runs.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules.
 
 #### Formula- and table-heavy PDFs: convert Markdown instead (optional)
 
@@ -389,7 +402,9 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `scripts/meta.py` | Per-chunk sub-agent observation file schema (`output_chunkNNNN.meta.json`) |
 | `scripts/merge_meta.py` | Batch-boundary merge: sub-agent observations → canonical glossary |
 | `scripts/run_state.py` | Selective re-translation planner and `run_state.json` recorder |
-| `scripts/sections.py` | EPUB section detection before Markdown splitting |
+| `scripts/sections.py` | EPUB section detection and shared checks on section boundaries |
+| `scripts/docx_sections.py` | Detect DOCX sections from Word styles, headings and page breaks |
+| `scripts/docx_input.py` | Mark section boundaries in a temporary DOCX copy for Calibre |
 | `scripts/bilingual.py` | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | `scripts/merge_and_build.py` | Merge chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre wrapper for format conversion |

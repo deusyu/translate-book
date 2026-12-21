@@ -47,7 +47,7 @@ Determine the following from the user's message:
 - **concurrency**: Number of parallel sub-agents per batch (default: `8`)
 - **temp_root**: Optional directory in which to create the temp directory
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
-- **preserve_sections**: For EPUB input only, sections to leave in the source language. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
+- **preserve_sections**: For EPUB or DOCX input, sections to leave in the source language. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
 - **export_name**: Optional filename stem for user-facing output aliases
 - **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
 - **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
@@ -87,7 +87,7 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   Honor specific choices first. For example, if the user names only the
   index, put only `index` in the list. Do not include introductions under
   prefaces. The reader's navigation still comes from the final headings.
-  On other input formats leave the list empty and explain the limitation
+  For PDF and Markdown leave the list empty and explain the limitation
   before proceeding if the user asked to skip anything.
 - `bilingual` — the user's `bilingual`. When it is `true`, `convert.py` puts a
   paragraph marker line such as `<!-- tb:0001.002 -->` above each paragraph of
@@ -101,7 +101,7 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   for the page, the temp dir has `<temp_dir>/bilingual.json`, and its builds
   make the bilingual page whatever a later request says
 
-For an EPUB selection, report the preview from conversion before translating:
+For an EPUB or DOCX selection, report the preview from conversion before translating:
 how many chunks will be translated, which sections are preserved and which
 had no reliable match. Unrecognized text, even in a matched category, still
 goes to translation. If the user only wants a preview, stop here. If they
@@ -117,6 +117,15 @@ confirmed section is copied. Printed contents in Chinese or English need
 reliable chapter links when the book has no explicit contents marker.
 Sections containing footnote definitions stay in the translation queue.
 If malformed HTML stops selection, report it and keep the user's selection.
+
+For DOCX, use the same names. The converter reads Word paragraph styles
+and explicit page breaks before Calibre converts the book. It looks for an
+opening image on its own page, opening title and credit styles, publication
+notices, bounded headings, and styled contents and index entries. A heading
+in ordinary text is insufficient. Only visible, saved entries can be kept.
+Word fields are not refreshed and page numbers may refer to the old layout.
+Check the preview for each requested category. If the user requests a page
+range or a section cannot be identified, explain the limits before proceeding.
 
 Then run:
 
@@ -218,7 +227,7 @@ have answered, set `parser` in the request to `mineru` or `marker` and run
 Step 2 again. If the document has no inline math, continue.
 
 Page-number lines are detected and dropped for PDF input only; EPUB and DOCX
-keep every standalone number (chapter, verse or exercise numbers). EPUB
+keep every standalone number (chapter, verse or exercise numbers). Section
 preservation is incompatible with the page-number flags. Keep the numbers
 when preserving sections. For full translation only, if an EPUB
 prints its page numbers as text and they show up in the chunks, it has to be
@@ -268,12 +277,13 @@ with your file-listing tool, for example with the pattern
 `<temp_dir>/chunk*.md`, and leave out `output_chunk*.md`. The selective
 re-translation plan below decides which chunks actually need work.
 
-For an EPUB selection, read the keys of `preservation.chunks` in
+For an EPUB or DOCX selection, read the keys of `preservation.chunks` in
 `manifest.json`. These chunks already have exact local output copies.
 Exclude them from glossary sampling, translation, retries, heading edits,
 meta checks and spot fixes. To restore a missing copy, run Step 2 again
-with the same request. If a preserved source or its copy changed, report the
-conflict and stop. Never empty or overwrite either file.
+with the same request. That also restores a missing preserved DOCX cover
+image. If a preserved source, copy or cover image changed, report the
+conflict and stop. Never empty or overwrite these files.
 
 ### 3.5. Build Glossary (term consistency)
 
@@ -871,7 +881,7 @@ If the user finds problems in a few places after the build, fix the affected
 chunks rather than `output.md`: whenever a chunk changes, the build re-merges
 `output.md` from the chunks and discards edits made there.
 
-For a selective EPUB, run the Step 3.7 plan first. Limit file searches and
+For a selective EPUB or DOCX, run the Step 3.7 plan first. Limit file searches and
 edits to outputs outside `preserved_chunk_ids`. Never clear, edit, record or
 retranslate a preserved copy. A new selection needs a new `temp_root`.
 
