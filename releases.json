@@ -2,6 +2,19 @@
   "schema": 1,
   "releases": [
     {
+      "tag": "v2.4.0",
+      "date": "2026-12-22",
+      "zh": [
+        "翻译正文，目录和索引可以保留原文",
+        "翻译 EPUB、DOCX、Markdown 或 PDF 时，可以指定封面、扉页、版权页、印刷目录、前言、致谢和索引中的任意几项保留原文。翻译前可先预览范围，边界不清的内容仍会送译。"
+      ],
+      "en": [
+        "Choose which parts of a book stay in the original language",
+        "When translating an EPUB, DOCX, Markdown or PDF file, you can keep the cover, title page, copyright page, printed table of contents, preface, acknowledgments or index in the original language. Preview the selection before translation starts, since text without clear section boundaries still gets translated."
+      ],
+      "milestone": false
+    },
+    {
       "tag": "v2.3.1",
       "date": "2026-12-19",
       "zh": [
