@@ -1607,7 +1607,9 @@ def _render_pairs(paired):
         targets, target_notes, target_bad = _render_side([tgt for _, _, tgt in flat], 'tgt')
         bad = sorted(source_bad | target_bad)
         if not bad:
-            rows = [(u, src, tgt) for (u, _, _), src, tgt in zip(flat, sources, targets)]
+            # Footnote-only pairs have moved to the notes. Index just the
+            # visible rows so adjacent originals share a single label.
+            rows = [(u, src, tgt) for (u, _, _), src, tgt in zip(flat, sources, targets) if src or tgt]
             return units, rows, source_notes, target_notes, whole
         u = flat[bad[0]][0]
         if len(units[u]) == 1 and units[u][0] not in whole:
@@ -1667,8 +1669,6 @@ def _shared_original_rows(rendered, kept_units, source_notes, target_notes):
     targets = _LocalLinks(source_notes, target_notes).targets
     candidates = {}
     for i, (u, src, tgt) in enumerate(rendered):
-        if not src and not tgt:
-            continue
         links = _LocalLinks(src, tgt)
         targets.update(links.targets)
         if u in kept_units and not links.targets and src.replace(' id="src-', ' id="tgt-') == tgt:
@@ -1712,12 +1712,9 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
         src_tag, tgt_tag = _lang_tag(source_lang), _lang_tag(lang_cfg['lang_attr'])
         src_lang = f' lang="{src_tag}"'
         tgt_lang = _lang_attribute(tgt_tag)
-        rows, toc_data, number = [], [], 0
+        rows, toc_data = [], []
         for row, (u, src_html, tgt_html) in enumerate(rendered):
-            if not src_html and not tgt_html:
-                continue  # footnote definitions only: they are with the notes below
-            number += 1
-            row_id = f"p{number}"
+            row_id = f"p{row + 1}"
             for level, heading in _HEADING_TAG_RE.findall(tgt_html):
                 text = ' '.join(re.sub(r'<[^>]+>', '', _NOTE_REF_RE.sub('', heading)).split())
                 if text:
@@ -1738,7 +1735,7 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
                 row_lang = src_lang if u in kept_units else tgt_lang
                 rows.append(f'<div class="{classes}" id="{row_id}">\n<div class="src"{src_lang}>\n{src_html}\n'
                             f'</div>\n<div class="tgt"{row_lang}>\n{tgt_html}\n</div>\n</div>')
-        if not number:
+        if not rows:
             raise ValueError("no pair shows anything")
         if source_notes or target_notes:
             rows.append(f'<div class="pair notes">\n<div class="src"{src_lang}>\n{source_notes}\n</div>\n'
@@ -1760,7 +1757,7 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
             os.remove(partial)
     _record_outputs(temp_dir, BILINGUAL_PAGE)
 
-    print(f"Generated: {BILINGUAL_PAGE} ({number} pairs from {len(chunks)} chunks)")
+    print(f"Generated: {BILINGUAL_PAGE} ({len(rendered)} pairs from {len(chunks)} chunks)")
     if not marked:
         print("  The chunks have no paragraph markers (the book was split without bilingual), "
               "so each chunk is paired as a whole.")

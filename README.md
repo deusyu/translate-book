@@ -156,6 +156,10 @@ The default is still a full translation. For EPUB input, ask for specific sectio
 
 Preserved chunks stay in order, with their extracted images. They bypass translation, glossary sampling, neighboring excerpts and figure recognition. The bilingual page shows shared originals once where links and footnotes allow it. Conversion can reflow the layout or omit pages. A separate cover image for EPUB export still uses the cover option.
 
+Full and selective conversions now both extract marked title pages and half titles, including single paragraphs. By default their text is translated. Select `titlepage` to keep it in the original language. A mixed page can still have a clearly marked inner section, such as a copyright notice, that can be preserved separately.
+
+For an unmarked printed contents page, look for a heading such as “Contents”, “目录”, “目錄” or “目次” followed only by chapter links to at least three distinct later targets. Labels such as “Chapter I”, “第一章” and “第2章” work. Sections containing footnote definitions stay in the translation queue. If the extracted HTML has duplicate attributes or unclosed or mismatched tags, selection stops. Full translation can still use Pandoc’s tolerant reader.
+
 ### 3. Find your outputs
 
 All files are in the temp directory `{book_name}_temp/`, where `{book_name}` is the book's file name with only letters, digits, `.`, `_` and `-` kept: `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/`.
@@ -268,6 +272,8 @@ By default the working directory is `{book_name}_temp/` under the current direct
 The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
 
 To keep sections from an EPUB, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. A marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Keep your selection and chunk size when resuming. To change them use a different `temp_root`. Rerun conversion to restore missing copies. Existing edits are never overwritten by a copy. Preservation cannot be combined with page-number removal flags.
+
+**Resuming an EPUB.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched.
 
 #### Formula- and table-heavy PDFs: convert Markdown instead (optional)
 

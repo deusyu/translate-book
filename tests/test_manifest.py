@@ -163,6 +163,72 @@ class ChunkFileNameTests(unittest.TestCase):
                 manifest.check_chunk_id(value)
 
 
+class PreservedIdsTests(unittest.TestCase):
+    SOURCE = {"path": "/books/book.epub", "size": 10, "sha256": "ab" * 32}
+    FULL = dict(SOURCE, version=2, parser=None, target_lang="de")
+    BROKEN = '{"chunks": [{"id": "invalid"}]}'
+
+    def test_full_translation_helpers_can_use_chunks_without_a_working_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "source_fingerprint.json").write_text(json.dumps(self.FULL))
+            Path(tmp, "manifest.json").write_text(self.BROKEN)
+            Path(tmp, "chunk0001.md").write_text("River")
+            Path(tmp, "chunk0002.md").write_text("River again.")
+            glossary = Path(tmp, "glossary.json")
+            glossary.write_text(json.dumps({"version": 1, "terms": [{"source": "River", "target": "Fluss"}]}))
+            neighbor = process_guard.run_script("chunk_context.py", tmp, "chunk0002.md", "--json")
+            self.assertEqual(neighbor.returncode, 0, neighbor.stderr)
+            self.assertEqual(json.loads(neighbor.stdout)["prev_excerpt"], "River")
+            counted = process_guard.run_script("glossary.py", "count-frequencies", tmp)
+            self.assertEqual(counted.returncode, 0, counted.stderr)
+            self.assertEqual(json.loads(glossary.read_text())["terms"][0]["frequency"], 2)
+            table = process_guard.run_script("glossary.py", "print-terms-for-chunk", tmp, "chunk0001.md")
+            self.assertEqual(table.returncode, 0, table.stderr)
+            self.assertIn("Fluss", table.stdout)
+            self.assertEqual(Path(tmp, "manifest.json").read_text(), self.BROKEN)
+
+    def test_only_preservation_lookup_tolerates_a_damaged_full_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for identity in (self.SOURCE, self.FULL, dict(self.FULL, version=4)):
+                Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
+                for damaged in (self.BROKEN.encode(), b"", b'{"chunks":', b'\xff'):
+                    with self.subTest(version=identity.get("version"), manifest=damaged):
+                        Path(tmp, "manifest.json").write_bytes(damaged)
+                        self.assertEqual(manifest.preserved_ids(tmp), frozenset())
+                        with self.assertRaises(ValueError):
+                            manifest.load_manifest(tmp)
+                        with self.assertRaises(ValueError):
+                            manifest.validate_for_merge(tmp)
+
+    def test_damaged_manifest_needs_a_confirmed_full_run_and_no_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "manifest.json")
+            selective = dict(self.FULL, version=3, preserve_sections=["cover"], section_rules=3,
+                             chunk_size=6000, preservation_digest="cd" * 32)
+            for identity in (None, {"version": 2}, selective, dict(self.FULL, version=3),
+                             dict(self.FULL, preserve_sections=["cover"]), dict(self.FULL, version=99)):
+                if identity is not None:
+                    Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
+                for damaged in (self.BROKEN, ""):
+                    path.write_text(damaged)
+                    with self.subTest(identity=identity, manifest=damaged), self.assertRaises(ValueError):
+                        manifest.preserved_ids(tmp)
+            Path(tmp, "source_fingerprint.json").write_text(json.dumps(selective))
+            path.write_text('{"chunks": []}')
+            with self.assertRaisesRegex(ValueError, "lacks the EPUB preservation plan"):
+                manifest.preserved_ids(tmp)
+            Path(tmp, "source_fingerprint.json").write_text(json.dumps(self.FULL))
+            for damaged in ('{"chunks": [], "preservation": null}', '{"preservation":',
+                            '{"chunks": [{"id": "invalid"}], "preservation": {}}'):
+                path.write_text(damaged)
+                with self.assertRaises(ValueError):
+                    manifest.preserved_ids(tmp)
+            path.unlink()
+            path.symlink_to("chunk0001.md")
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                manifest.preserved_ids(tmp)
+
+
 class LoadManifestValidationTests(unittest.TestCase):
     ENTRY = {"id": "chunk0001", "source_file": "chunk0001.md", "output_file": "output_chunk0001.md",
              "order": 1, "source_hash": "ab" * 32}

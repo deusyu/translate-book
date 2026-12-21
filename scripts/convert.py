@@ -332,6 +332,8 @@ def source_fingerprint(input_file):
 
 
 _FINGERPRINT_VERSION = 2
+_FULL_EPUB_VERSION = 4
+_SUPPORTED_VERSIONS = (_FINGERPRINT_VERSION, 3, _FULL_EPUB_VERSION)
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
 # What versions before 2 wrote; they converted without a parser and kept the
@@ -351,6 +353,8 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
     if preserve_sections:
         identity.update(version=3, preserve_sections=list(preserve_sections), section_rules=sections.RULES_VERSION,
                         chunk_size=chunk_size, preservation_digest=None)
+    elif parser is None and os.path.splitext(input_file)[1].lower() == ".epub":
+        identity["version"] = _FULL_EPUB_VERSION
     return identity
 
 
@@ -600,8 +604,8 @@ def _fingerprint_problem(data):
     if not isinstance(data, dict):
         return "it does not hold a JSON object"
     if "version" in data:
-        if type(data["version"]) is not int or data["version"] not in (_FINGERPRINT_VERSION, 3):
-            return f"its version {data['version']!r} is not {_FINGERPRINT_VERSION}"
+        if type(data["version"]) is not int or data["version"] not in _SUPPORTED_VERSIONS:
+            return f"its version {data['version']!r} is unsupported (expected {', '.join(map(str, _SUPPORTED_VERSIONS))})"
         expected = _FINGERPRINT_KEYS
         if data["version"] == 3:
             expected = expected | _SELECTIVE_KEYS
@@ -617,6 +621,8 @@ def _fingerprint_problem(data):
         return "its sha256 is not 64 lowercase hex digits"
     if expected is _OLDER_FINGERPRINT_KEYS:
         return None
+    if data["version"] == _FULL_EPUB_VERSION and data["parser"] is not None:
+        return "a full EPUB fingerprint cannot specify a PDF parser"
     if data["version"] == 3:
         digest = data["preservation_digest"]
         if (not data["preserve_sections"] or not isinstance(data["preserve_sections"], list)
@@ -697,7 +703,7 @@ def _config_metadata(temp_dir):
 def _stored_target_lang(temp_dir, stored):
     """The target language a temp dir was converted for, or None if unrecorded.
 
-    A version 2 fingerprint records it; for an older one, or none, only a
+    A versioned fingerprint records it; for an older one, or none, only a
     valid output_lang in config.txt does."""
     if "version" in stored:
         return stored["target_lang"]
@@ -926,11 +932,18 @@ def prepare_temp_dir(input_file, temp_root, identity):
         status, message = check_source_cache(temp_dir, identity, input_file)
         if status in ('mismatch', 'unknown'):
             _refuse(status, message, temp_dir)
+        stored = _load_source_fingerprint(temp_dir)
+        if (identity.get("version") == _FULL_EPUB_VERSION
+                and (stored or {}).get("version") != _FULL_EPUB_VERSION
+                and any(os.path.lexists(os.path.join(temp_dir, name)) for name in ("manifest.json", "input.md"))):
+            # Preserve the old reader on a warm resume and when adopting a
+            # pre-fingerprint cache. Cleanup can still require it later.
+            identity["version"] = _FINGERPRINT_VERSION
         if status in ('adopt', 'restart'):
             if status == 'adopt':
                 notes.append(f"Warning: {message}")
             return temp_dir, notes, TempDirClaim(directory, _write_source_fingerprint(temp_dir, identity))
-        if _load_source_fingerprint(temp_dir) is not None:
+        if stored is not None:
             return temp_dir, notes, TempDirClaim(directory, None)
         directory = directory or _make_temp_dir(temp_dir)
         fingerprint = _claim_temp_dir(temp_dir, identity)
@@ -1681,7 +1694,7 @@ def _pandoc_json_to_markdown(json_text, md_file, extra_args):
 
 
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None, epub=False):
+                             selection=None, epub=False, legacy_titles=False):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1695,6 +1708,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             html, state = sections.annotate(html, categories)
         elif epub:
             html, _ = sections.annotate(html, ())
+        elif legacy_titles:
+            html = sections.protect_legacy_titles(html)
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
         footnotes = clean_calibre_ast(doc)
         if footnotes:
@@ -2616,6 +2631,33 @@ def _chunk_state(path, exists):
     return None if data.strip(b'\0') else 'all NUL bytes'
 
 
+def _restore_full_epub(temp_dir, input_md, legacy, **options):
+    """Recover a cleaned book only if its original Markdown can be reproduced.
+
+    Version 2 covered both the released reader and a draft that protected
+    title paragraphs. The manifest's whole-book hash distinguishes the two.
+    """
+    from manifest import load_manifest
+
+    previous = load_manifest(temp_dir)
+    if not previous or "preservation" in previous or not previous.get("source_hash"):
+        raise ValueError("No full EPUB source hash to restore. Use another temp_root.")
+    readers = ("current", "released", "draft") if legacy else ("current",)
+    with tempfile.TemporaryDirectory() as work:
+        for reader in readers:
+            candidate = os.path.join(work, reader + ".md")
+            if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), candidate,
+                                            epub=reader == "current", legacy_titles=reader == "draft",
+                                            **options):
+                raise ValueError("Cannot rebuild EPUB Markdown.")
+            with open(candidate, "rb") as f:
+                data = f.read()
+            if hashlib.sha256(data).hexdigest() == previous["source_hash"]:
+                _write_chunk(input_md, data)
+                return
+    raise ValueError("Rebuilt EPUB differs from manifest.json. Use another temp_root.")
+
+
 def _split_epub(temp_dir, input_md, selection, numbered, previous=None):
     """Carry HTML decisions through one whole-book conversion, before numbering.
 
@@ -3423,16 +3465,6 @@ def main():
                 if html_title:
                     metadata['title'] = html_title
 
-            _abort_on_strip_cache_conflict(
-                _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
-                temp_dir,
-            )
-            if os.path.exists(input_md):
-                print(f"Skipping HTML to Markdown conversion - input.md already exists")
-            elif not selected and not convert_html_to_markdown(
-                    input_html_path, input_md, strip_page_numbers=args.strip_page_numbers,
-                    detect_page_numbers=detect_page_numbers, epub=file_ext == '.epub'):
-                sys.exit(1)
         else:
             calibre_path = calibre_path or require_calibre()
 
@@ -3457,16 +3489,21 @@ def main():
             # book's title and author in config.txt.
             create_config_file(temp_dir, input_file, args.ilang, target_lang, metadata)
 
-            input_html = os.path.join(temp_dir, "input.html")
+        if not is_markdown and not parser_name:
             _abort_on_strip_cache_conflict(
                 _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
                 temp_dir,
             )
+            full_epub = file_ext == ".epub" and not selected
+            has_manifest = os.path.lexists(os.path.join(temp_dir, "manifest.json"))
+            options = dict(strip_page_numbers=args.strip_page_numbers, detect_page_numbers=detect_page_numbers)
             if os.path.exists(input_md):
-                print(f"Skipping HTML to Markdown conversion - input.md already exists")
+                print("Skipping HTML to Markdown conversion - input.md already exists")
+            elif full_epub and has_manifest:
+                _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
+                                   **options)
             elif not selected and not convert_html_to_markdown(
-                    input_html, input_md, strip_page_numbers=args.strip_page_numbers,
-                    detect_page_numbers=detect_page_numbers, epub=file_ext == '.epub'):
+                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, **options):
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],

@@ -156,6 +156,10 @@ Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合
 
 保留块按原顺序进入成品，保留提取到的图片，不参与翻译、术语采样、相邻上下文和图中文字识别。双语页在不影响链接和脚注时只显示一次原文。转换过程可能重排版式或遗漏页面。给导出的 EPUB 单独指定封面图仍用原有的封面选项。
 
+新建全译和选译任务都会提取有标记的扉页和半扉页，包括单独成段的书名。默认翻译这些文字，选择 `titlepage` 可保留原文。扉页混有其他内容时，仍可单独保留其中标记明确的版权页。
+
+没有目录标记时，脚本会查找“目录”“目錄”“目次”或“Contents”等标题。标题下只能有章节链接，且要指向后文至少三个不同的位置，支持“第一章”“第2章”“Chapter I”等写法。包含脚注定义的区块仍会整块送译。提取出的 HTML 如果有重复属性、标签未闭合或嵌套错乱，选译会停止，全译仍可交给 Pandoc 容错处理。
+
 ### 3. 查看输出
 
 所有文件在 temp 目录 `{book_name}_temp/` 下，其中 `{book_name}` 是书的文件名只保留字母、数字、`.`、`_` 和 `-` 后的结果：`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/`。
@@ -268,6 +272,8 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
 
 手动运行时，在 EPUB 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。这些类别依次为封面（含有标记的封底）、扉页（含半扉页）、版权页（含出版及许可说明）、印刷目录、前言（含序言，不含导论）、致谢、索引。续跑保留原来的选择和分块大小。更改范围或分块大小时换一个 `temp_root`。保留副本缺失时重跑转换即可恢复，脚本不会覆盖已改动的副本。选择性翻译不能与删除页码的选项同时使用。
+
+**续跑 EPUB。** v2.3.1 的全译任务沿用已有分块。执行 `--cleanup` 后，只有重建的 Markdown 与 `manifest.json` 记录的哈希一致才会恢复。要补回旧版漏掉的扉页，或从早期试用版的选译规则切换到新规则，请换一个 `temp_root`。手动修改保留块的源文件或输出副本都会让转换停止，两个文件均不会被覆盖。
 
 #### 公式、表格密集的 PDF：改为转换 Markdown（可选）
 

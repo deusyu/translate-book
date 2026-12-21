@@ -3501,7 +3501,7 @@ class PrepareTempDirTests(unittest.TestCase):
         self.assert_refused("holds no translate-book conversion")
 
     def test_other_parser_settings_are_refused(self):
-        marker = dict(self.identity, parser="marker")
+        marker = convert.run_identity(str(self.book), "zh", "marker")
         self.prepare(identity=marker)
         (self.new / "input.md").write_text("# Parsed\n", encoding="utf-8")
         for other in (self.identity, dict(marker, parser="docling")):
@@ -3512,7 +3512,7 @@ class PrepareTempDirTests(unittest.TestCase):
     def test_same_book_without_conversion_state_takes_new_settings(self):
         # An earlier run of this book stopped (or was killed) before it made
         # anything: its settings must not lock the directory.
-        failed = dict(self.identity, parser="docling")
+        failed = convert.run_identity(str(self.book), "zh", "docling")
         self.prepare(identity=failed)
         (self.new / "images").mkdir()
         for fixed in (dict(failed, target_lang="ja"), self.identity):

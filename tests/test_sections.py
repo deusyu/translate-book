@@ -23,6 +23,9 @@ def _markers(html):
 
 _CONTENTS = ('<h2>CONTENTS.</h2><p>&nbsp;</p><p><a href="#a">Chapter I. Water</a></p>'
              '<p><a href="#b">Chapter II. Index</a></p><p><a href="#c">Chapter III. Banks</a></p>')
+_CHINESE_CONTENTS = ('<h2>目录</h2><ol><li><a href="#a">第一章水</a></li>'
+                     '<li><a href="#b">第2章　索引</a></li>'
+                     '<li><a href="#c">第３章：河岸</a></li></ol>')
 _PREFACE = '<section type="preface"><h2>Preface</h2><p>The story began with a map.</p></section>'
 _BODY = ('<section type="chapter"><h2 id="a">Water</h2><p>In the river…</p>'
          '<h2 id="b">Index</h2><p>Index is a small town.</p><h2 id="c">Banks</h2></section>')
@@ -41,12 +44,20 @@ class SectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sections.annotate(html, ["not-a-section"])
 
-    def test_full_translation_preserves_title_paragraph_attributes_and_leaves_standalone_pages_alone(self):
+    def test_title_protection_matches_an_unrelated_selection_and_keeps_attributes(self):
         page = '<section type="titlepage"><h1 type="title">Title</h1></section>'
         title = '<p id="t" epub:type="frontmatter titlepage" title="A &amp; B">Book</p>'
-        html, state = sections.annotate(page + title, [])
-        self.assertEqual(html, page + title.replace('frontmatter titlepage', 'frontmatter'))
-        self.assertIsNone(state)
+        expected = page.replace(' type="titlepage"', '') + title.replace('frontmatter titlepage', 'frontmatter')
+        for selection in ([], ["index"]):
+            self.assertEqual(sections.annotate(page + title, selection), (expected, None))
+
+    def test_legacy_title_protection_reproduces_the_previous_full_translation(self):
+        page = '<section type="titlepage"><h1 type="title">Title</h1></section>'
+        mixed = '<div type="halftitlepage"><section type="chapter">Text</section></div>'
+        title = '<p type="titlepage">Book</p>'
+        self.assertEqual(sections.protect_legacy_titles(page + mixed + title),
+                         page + mixed.replace(' type="halftitlepage"', '') + '<p>Book</p>')
+        self.assertEqual(sections.protect_legacy_titles(title[:-4]), title[:-4])
 
     def test_malformed_containers_never_claim_body_text(self):
         for html in ('<section type="index"><div>Index</section></div>', '<section type="cover">',
@@ -63,7 +74,7 @@ class SectionTests(unittest.TestCase):
             '<div type="copyright-page chapter">Copyright infringement</div>',
             '<section role="doc-index" type="preface">Conflict</section>',
             '<section type="preface">' + _BODY + '</section>',
-            '<section type="index">' + _PREFACE + '</section>',
+            '<section type="index preface">' + _PREFACE + '</section>',
             '<section type="introduction">Intro</section><h3>Foreword</h3>',
             '<nav type="toc">' + _CONTENTS + '</nav>',
             '<figure><figcaption>Copyright</figcaption></figure>',
@@ -75,6 +86,36 @@ class SectionTests(unittest.TestCase):
             with self.subTest(html=html):
                 marked, _ = sections.annotate(html, sections.CATEGORIES)
                 self.assertEqual(marked, html)
+
+    def test_nested_search_respects_structural_barriers(self):
+        for blocked in ('<section type="chapter">' + _PREFACE + '</section>',
+                        '<div epub:type="bodymatter">' + _PREFACE + '</div>',
+                        '<section type="custom:essay">' + _PREFACE + '</section>',
+                        '<section type="cover index">' + _PREFACE + '</section>',
+                        '<aside role="doc-footnote">' + _PREFACE + '</aside>',
+                        '<nav type="toc">' + _PREFACE + '</nav>',
+                        _CONTENTS + _BODY):
+            html = '<section type="copyright-page">' + blocked + '</section>'
+            with self.subTest(blocked=blocked):
+                self.assertEqual(sections.annotate(html, ["contents", "preface"]), (html, None))
+
+    def test_chinese_contents_need_the_same_boundaries_and_forward_links(self):
+        toc = _CHINESE_CONTENTS
+        for html in (
+            toc + '<p>正文</p>' + _BODY,
+            toc.replace('#b', '#a') + _BODY,
+            toc.replace('#c', '#missing') + _BODY,
+            toc.replace('#b', 'https://example.org') + _BODY,
+            toc.replace('第2章', '第二节') + _BODY,
+            toc.replace('第2章', '第几章') + _BODY,
+            toc.replace('目录', '目录之外') + _BODY,
+            '<div>' + toc + '<p>正文</p></div>' + _BODY,
+            '<div>' + toc.replace('#c', '#a') + '</div>' + _BODY,
+            _BODY + toc + _PREFACE,
+            '<section type="chapter">' + toc + _BODY + '</section>',
+        ):
+            with self.subTest(html=html):
+                self.assertEqual(sections.annotate(html, ["contents"]), (html, None))
 
     def test_printed_toc_requires_only_chapter_links_to_distinct_later_ids(self):
         for html in (
@@ -238,6 +279,41 @@ class PandocSectionTests(unittest.TestCase):
         self.assertNotIn("images/one.png", str(kept))
         self.assertEqual([c for c, _ in kept], ["titlepage", "copyright", "titlepage"])
         self.assertEqual(clean.count("Alice"), 2)
+
+    def test_standalone_titles_survive_with_every_selection(self):
+        pages = ('<section epub:type="titlepage"><h1>Full title</h1></section>'
+                 '<div type="halftitlepage"><p>Short title</p></div>')
+        for choices in ([], ["index"], ["titlepage"]):
+            with self.subTest(choices=choices):
+                clean, kept = self.convert(pages + _BODY, choices)
+                for text in ("Full title", "Short title", "In the river"):
+                    self.assertEqual(clean.count(text), 1)
+                self.assertEqual(len(kept), 2 if "titlepage" in choices else 0)
+
+    def test_nested_selection_preserves_only_safe_children(self):
+        page = ('<section type="titlepage"><h1>Book name</h1><div>'
+                '<section epub:type="copyright-page"><p>Rights.</p></section></div>'
+                '<section type="chapter">Story.</section></section>')
+        for choices in (["copyright"], ["titlepage", "copyright"], ["titlepage"]):
+            with self.subTest(choices=choices):
+                clean, kept = self.convert(page, choices)
+                self.assertEqual(kept, [("copyright", "Rights.")] if "copyright" in choices else [])
+                for text in ("Book name", "Rights.", "Story."):
+                    self.assertEqual(clean.count(text), 1)
+        _, kept = self.convert('<section type="index">' + _PREFACE + '</section>')
+        self.assertEqual([category for category, _ in kept], ["preface"])
+
+    def test_chinese_contents_stop_before_the_body(self):
+        for toc in (_CHINESE_CONTENTS,
+                    '<div class="calibre">' + _CHINESE_CONTENTS + '</div>',
+                    _CHINESE_CONTENTS.replace('目录', '目　錄').replace('第2章', '第 十二 章')):
+            with self.subTest(toc=toc):
+                clean, kept = self.convert(toc + _BODY, ["contents"])
+                self.assertEqual([category for category, _ in kept], ["contents"])
+                self.assertIn("第一章水", kept[0][1])
+                self.assertIn("河岸", kept[0][1])
+                self.assertNotIn("In the river", kept[0][1])
+                self.assertIn("In the river", clean)
 
     def test_cover_has_a_resolvable_image_path_after_pandoc(self):
         clean, kept = self.convert(_COVER + _BODY, ["cover"])

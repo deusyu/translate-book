@@ -9,7 +9,7 @@ import re
 import secrets
 
 
-RULES_VERSION = 2
+RULES_VERSION = 3
 CATEGORIES = ('cover', 'titlepage', 'copyright', 'contents', 'preface', 'acknowledgments', 'index')
 _TITLE_TYPES = {"titlepage", "halftitlepage"}
 
@@ -29,6 +29,10 @@ _PLACEHOLDER_TAGS = {"a", "span", "p", "div", "section", "br"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
          "meta", "param", "source", "track", "wbr"}
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_CHAPTER_LINK = re.compile(
+    r"chapter\s+(?:[ivxlcdm]+|\d+)\b|第\s*(?:[0-9０-９]+|[〇零一二三四五六七八九十百千万萬两兩]+)\s*章",
+    re.I,
+)
 
 
 class _Element:
@@ -181,12 +185,14 @@ def _kind(el):
     return None
 
 
-def _printed_contents(children, index, ids):
+def _printed_contents(parent, index, ids):
     """An untyped contents page must consist entirely of chapter links.
-    Close at a sibling heading/section and require distinct later targets.
+    Close at a sibling heading/section or the end of a page wrapper.
     """
+    children = parent.children
     heading = children[index]
-    if heading.text().lower().rstrip(".") not in ("contents", "table of contents", "目录", "目次"):
+    label = heading.text().lower().rstrip(".")
+    if label not in ("contents", "table of contents") and not re.fullmatch(r"目\s*[录錄次]", label):
         return None
     links = []
 
@@ -195,8 +201,7 @@ def _printed_contents(children, index, ids):
             return False
         if node.tag == "a":
             href = node.attrs.get("href") or ""
-            if (not href.startswith("#")
-                    or not re.match(r"chapter\s+(?:[ivxlcdm]+|\d+)\b", node.text(), re.I)):
+            if not href.startswith("#") or not _CHAPTER_LINK.match(node.text()):
                 return False
             links.append(href[1:])
             return True
@@ -206,11 +211,18 @@ def _printed_contents(children, index, ids):
         node = children[i]
         if isinstance(node, _Element) and (node.tag in ("section", "article") or
                                            node.tag in _HEADINGS and node.tag <= heading.tag):
-            if len(set(links)) >= 3 and all(ids.get(link, -1) >= node.start for link in links):
-                return heading.start, node.start, "contents", "printed TOC links"
+            end = node.start
             break
         if not is_entry(node):
-            break
+            return None
+    else:
+        # Calibre wraps each standalone XHTML page in a div. Keep both
+        # markers inside it, and require every target to be on a later page.
+        if parent.tag not in _CONTAINERS or not links:
+            return None
+        end = children[-1].end
+    if len(set(links)) >= 3 and all(ids.get(link, -1) >= end for link in links):
+        return heading.start, end, "contents", "printed TOC links"
     return None
 
 
@@ -239,20 +251,26 @@ def _conflicts(child, category):
     return child.tag == "p" and any(_TYPES[t] != category for t in child.types if t in _TYPES)
 
 
-def _regions(parent, ids, selected):
+def _regions(parent, ids, selected, *, explicit_only=False):
     for i, el in enumerate(parent.children):
         if isinstance(el, str):
             continue
-        if el.tag in _HEADINGS and "contents" in selected:
-            region = _printed_contents(parent.children, i, ids)
+        if not explicit_only and el.tag in _HEADINGS and "contents" in selected:
+            region = _printed_contents(parent, i, ids)
             if region:
                 yield region
         if el.tag == "html":
-            yield from _regions(el, ids, selected)
+            yield from _regions(el, ids, selected, explicit_only=explicit_only)
             continue
         if el.tag not in _CONTAINERS and not (el.tag == "p" and el.types & _TITLE_TYPES):
             continue
         if el.types & _BODY:
+            continue
+        # Inside a known section, only an explicit nested section can take
+        # precedence. Do not infer one from a heading or generator classes.
+        if explicit_only and not el.types.intersection(_TYPES):
+            if not el.types.difference({"frontmatter", "backmatter"}):
+                yield from _regions(el, ids, selected, explicit_only=True)
             continue
         kind = _kind(el)
         if kind:
@@ -261,6 +279,8 @@ def _regions(parent, ids, selected):
             if (kind[0] in selected and not _placeholder(el)
                     and not any(_conflicts(c, kind[0]) for c in el.descendants())):
                 yield el.start, el.end, *kind
+            else:
+                yield from _regions(el, ids, selected, explicit_only=True)
         elif not el.types.intersection(_TYPES):
             yield from _regions(el, ids, selected)
 
@@ -278,24 +298,31 @@ def _protect_title(el):
     return "<" + el.tag + "".join(attrs) + ">"
 
 
-def _needs_protection(el, selective):
+def _needs_protection(el, legacy):
     if not el.types & _TITLE_TYPES or el.end == el.open_end:
         return False
     if el.tag == "p":
         return True
     if el.tag not in _CONTAINERS:
         return False
-    # Preserve the existing full-translation split for standalone title
-    # pages. Pandoc must not discard a title wrapper with body content or
-    # an independently marked title paragraph inside it.
-    return selective or bool(el.types & _BODY) or any(_conflicts(c, None) for c in el.descendants())
+    # Only the old full-translation path skipped standalone title containers.
+    return not legacy or bool(el.types & _BODY) or any(_conflicts(c, None) for c in el.descendants())
+
+
+def protect_legacy_titles(html):
+    """Reproduce the earlier draft's full-translation input for cache recovery."""
+    return _annotate(html, set(), legacy=True)[0]
 
 
 def annotate(html, categories):
-    """Return HTML for the ordinary conversion and private state for extract()."""
+    """Protect titles for all EPUBs and mark only requested original sections."""
     selected = set(categories)
     if selected.difference(CATEGORIES):
         raise ValueError("Unknown EPUB section category")
+    return _annotate(html, selected)
+
+
+def _annotate(html, selected, *, legacy=False):
     if not selected and "titlepage" not in html.lower():
         return html, None
     try:
@@ -303,7 +330,7 @@ def annotate(html, categories):
     except ValueError:
         if selected:
             raise
-        # A legacy full translation can still use Pandoc's tolerant reader.
+        # Full translation can still use Pandoc's tolerant reader.
         return html, None
     regions = list(_regions(book.root, book.ids, selected)) if selected else []
     nonce = "TBSECTION" + secrets.token_hex(16).upper() if regions else None
@@ -320,7 +347,7 @@ def annotate(html, categories):
             image = _cover_image(el)
             if image:
                 edits.append(image)
-        if _needs_protection(el, bool(selected)):
+        if _needs_protection(el, legacy):
             edits.append((el.start, el.open_end, _protect_title(el)))
     parts = []
     pos = 0

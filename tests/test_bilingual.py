@@ -936,6 +936,20 @@ class BilingualPageTests(PageCase):
         self.assertEqual(html.count("Original credits."), 1)
         self.assertEqual(html.count('src="images/a.png"'), 1)
 
+    def test_footnote_definition_between_shared_rows_does_not_repeat_the_label(self):
+        preserve_first(self.temp, "# Credits\n\n[^1]: A note.\n\nOriginal credits.\n\n"
+                                  "# Chapter\n\nBody.[^1]\n")
+        ok, out = merge(self.temp)
+        self.assertTrue(ok, out)
+        status, _, out, page = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        self.assertWholeBook(page)
+        self.assertEqual([r["id"] for r in page.rows if "preserved" in r["classes"]], ["p1", "p2"])
+        self.assertEqual(page.toc, ["#p1", "#p3"])
+        self.assertTrue({"src-fn1", "tgt-fn1"} <= page.ids)
+        html = (self.temp / "book_bilingual.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('class="original-label">原文'), 1)
+
     def test_links_and_footnotes_still_have_both_targets_in_preserved_rows(self):
         preserve_first(self.temp, "# License\n\nRead this.[^1]\n\n[^1]: Original note.\n\n"
                                   "# Chapter\n\n[See license](#license)\n")

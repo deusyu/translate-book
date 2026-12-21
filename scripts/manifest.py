@@ -208,11 +208,12 @@ def _check_preservation(manifest, identity):
 
 
 def preserved_ids(temp_dir):
-    manifest = load_manifest(temp_dir) or {}
+    """Full-translation helpers can work directly from the chunk files."""
+    manifest = _load_manifest(temp_dir, preservation_only=True) or {}
     return frozenset(manifest.get("preservation", {}).get("chunks", {}))
 
 
-def _selection_identity(temp_dir):
+def _read_fingerprint(temp_dir):
     path = os.path.join(temp_dir, "source_fingerprint.json")
     if not os.path.lexists(path):
         return None
@@ -222,9 +223,15 @@ def _selection_identity(temp_dir):
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"{path} is not a source fingerprint")
-    if data.get("version") == 3 or "preserve_sections" in data:
-        return data
-    return None
+    return data
+
+
+def _confirmed_full_run(fingerprint):
+    if fingerprint is None or fingerprint.get("version") not in (None, 2, 4):
+        return False
+    # Reuse the converter's complete schema check only on the recovery path.
+    from convert import _fingerprint_problem
+    return _fingerprint_problem(fingerprint) is None
 
 
 def load_manifest(temp_dir):
@@ -236,16 +243,39 @@ def load_manifest(temp_dir):
     record missing its source_hash would skip the check that the chunk is
     unchanged.
     """
+    return _load_manifest(temp_dir, preservation_only=False)
+
+
+def _load_manifest(temp_dir, *, preservation_only):
     manifest_path = os.path.join(temp_dir, "manifest.json")
-    identity = _selection_identity(temp_dir)
+    fingerprint = _read_fingerprint(temp_dir)
+    identity = None
+    if fingerprint and (fingerprint.get("version") == 3 or "preserve_sections" in fingerprint):
+        identity = fingerprint
     if not os.path.lexists(manifest_path):
         if identity is not None:
             raise ValueError("EPUB preservation requires manifest.json. Run convert.py again.")
         return None
     if not stat.S_ISREG(os.lstat(manifest_path).st_mode):
         raise ValueError(f"{manifest_path} is not a regular file")
-    with open(manifest_path, 'r', encoding='utf-8') as f:
-        manifest = json.load(f)
+    with open(manifest_path, "rb") as f:
+        raw = f.read()
+    manifest = None
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+        _validate_entries(manifest)
+    except ValueError:
+        # Never ignore a preservation plan, even in a truncated manifest or
+        # a directory with no fingerprint. Merge and planning stay strict.
+        has_plan = "preservation" in manifest if isinstance(manifest, dict) else b"preservation" in raw
+        if preservation_only and not has_plan and _confirmed_full_run(fingerprint):
+            return None
+        raise
+    _check_preservation(manifest, identity)
+    return manifest
+
+
+def _validate_entries(manifest):
     chunks = manifest.get("chunks") if isinstance(manifest, dict) else None
     if not isinstance(chunks, list):
         raise ValueError("manifest.json: 'chunks' is not a list")
@@ -270,8 +300,6 @@ def load_manifest(temp_dir):
             raise ValueError(f"manifest.json: {chunk_id} or its order {order} is listed twice")
         ids.add(chunk_id)
         orders.add(order)
-    _check_preservation(manifest, identity)
-    return manifest
 
 
 def validate_for_merge(temp_dir):

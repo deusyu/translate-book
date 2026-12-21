@@ -110,6 +110,14 @@ Preservation keeps the extracted content. It cannot guarantee the original
 page layout or recover pages missing from the conversion. Printed page
 numbers still refer to the source edition.
 
+Fresh full and selective EPUB conversions both include marked title pages
+and half titles. Translate them unless selected for preservation. A mixed
+page can contain an independently marked copyright notice. Only the
+confirmed section is copied. Printed contents in Chinese or English need
+reliable chapter links when the book has no explicit contents marker.
+Sections containing footnote definitions stay in the translation queue.
+If malformed HTML stops selection, report it and keep the user's selection.
+
 Then run:
 
 ```bash
@@ -136,6 +144,11 @@ another directory or leave `temp_root` out.
 
 Keep the same selection when resuming. If the user changes it, use another
 `temp_root` so earlier translations and preserved originals stay intact.
+Use a new directory if the selection rules changed. Older full EPUB runs
+reuse their original split, including any titles omitted by the earlier
+reader. After cleanup, a rebuild must match the recorded Markdown hash.
+To include previously omitted titles, start a fresh conversion in a new
+`temp_root`.
 
 `convert.py` prints `Temp directory:` followed by a path. Use exactly that path
 as `<temp_dir>` in every later command; do not build it yourself or make it
@@ -259,7 +272,7 @@ For an EPUB selection, read the keys of `preservation.chunks` in
 `manifest.json`. These chunks already have exact local output copies.
 Exclude them from glossary sampling, translation, retries, heading edits,
 meta checks and spot fixes. To restore a missing copy, run Step 2 again
-with the same request. If a copy differs from its source, report the
+with the same request. If a preserved source or its copy changed, report the
 conflict and stop. Never empty or overwrite either file.
 
 ### 3.5. Build Glossary (term consistency)
