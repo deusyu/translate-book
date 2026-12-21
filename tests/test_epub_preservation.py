@@ -66,9 +66,8 @@ class EpubPreservationTests(unittest.TestCase):
         self.source.write_bytes(b"Book")
         self.temp = self.root / "book_temp"
         self.temp.mkdir()
-        self.settings = ["copyright", "preface", "index"]
         self.fingerprint = self.temp / convert.SOURCE_FINGERPRINT_FILE
-        self.fingerprint.write_text(json.dumps(convert.run_identity(str(self.source), "zh", None, self.settings)))
+        self.cache_selection("copyright", "preface", "index")
         self.html = self.temp / "input.html"
         self.html.write_text('<html><body><section type="imprint">Publisher.</section>'
                              '<section type="epigraph"><p>Keep translating this poem.</p></section>'
@@ -76,6 +75,11 @@ class EpubPreservationTests(unittest.TestCase):
                              '<section type="index"><h2>Index</h2><p>Town, 8.</p></section></body></html>')
         self.output = self.temp / "output_chunk0001.md"
         self.original = self.temp / "chunk0001.md"
+
+    def cache_selection(self, *categories):
+        self.settings = list(categories)
+        identity = convert.run_identity(str(self.source), "zh", None, self.settings)
+        self.fingerprint.write_text(json.dumps(identity))
 
     def convert(self, *args, success=True):
         if not args:
@@ -86,6 +90,71 @@ class EpubPreservationTests(unittest.TestCase):
         result = process_guard.run_script("convert.py", *args, cwd=self.root)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stdout
+
+    def split_book(self, body, *categories):
+        self.cache_selection(*categories)
+        self.html.write_text("<html><body>" + body + "</body></html>")
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        kept = []
+        for key in plan["preserved_chunk_ids"]:
+            copy = self.temp / ("output_" + key + ".md")
+            self.assertEqual(copy.read_bytes(), (self.temp / (key + ".md")).read_bytes())
+            kept.append(copy.read_text())
+        pending = [(self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"]]
+        return "\n".join(kept), "\n".join(pending)
+
+    def test_nested_body_text_is_not_copied_with_the_outer_page(self):
+        kept, pending = self.split_book(
+            '<section type="titlepage">A standalone title</section>'
+            '<section type="titlepage">Title<section type="bodymatter">The story</section></section>'
+            '<section type="copyright-page">Rights<section type="afterword">Final thoughts</section></section>'
+            '<section type="imprint">Publisher<section type="z3998:poem">Opening verse</section></section>',
+            "titlepage", "copyright")
+        self.assertIn("A standalone title", kept)
+        for text in ("The story", "Final thoughts", "Opening verse"):
+            with self.subTest(text=text):
+                self.assertIn(text, pending)
+                self.assertNotIn(text, kept)
+
+    def test_empty_copyright_anchor_leaves_the_story_translatable(self):
+        kept, pending = self.split_book(
+            '<section type="copyright-page"><a id="copyright"></a></section><p>The story</p>', "copyright")
+        self.assertEqual(kept, "")
+        self.assertIn("The story", pending)
+
+    _TITLE_PARAGRAPHS = ('<p type="titlepage">Full title</p><p epub:type="halftitlepage">Short title</p>'
+                         '<p>The story</p>')
+
+    def test_selected_title_paragraphs_are_copied_without_the_following_text(self):
+        kept, pending = self.split_book(self._TITLE_PARAGRAPHS, "titlepage")
+        self.assertIn("Full title", kept)
+        self.assertIn("Short title", kept)
+        self.assertNotIn("Full title", pending)
+        self.assertNotIn("Short title", pending)
+        self.assertNotIn("The story", kept)
+        self.assertIn("The story", pending)
+
+    def test_unselected_title_paragraphs_are_translated(self):
+        kept, pending = self.split_book(self._TITLE_PARAGRAPHS, "copyright")
+        self.assertEqual(kept, "")
+        self.assertIn("Full title", pending)
+        self.assertIn("Short title", pending)
+
+    def test_full_translation_includes_title_paragraphs(self):
+        kept, pending = self.split_book(self._TITLE_PARAGRAPHS)
+        self.assertEqual(kept, "")
+        self.assertIn("Full title", pending)
+        self.assertIn("Short title", pending)
+
+    def test_full_translation_keeps_body_and_title_paragraphs_inside_a_title_wrapper(self):
+        kept, pending = self.split_book(
+            '<section type="titlepage"><section type="bodymatter">The story</section></section>'
+            '<section type="halftitlepage"><p type="titlepage">Full title</p></section>'
+            '<p>After the title</p>')
+        self.assertFalse(kept)
+        for text in ("The story", "Full title", "After the title"):
+            self.assertEqual(pending.count(text), 1, pending)
 
     def test_selection_survives_retry_and_real_merge(self):
         preview = self.convert()
@@ -114,6 +183,18 @@ class EpubPreservationTests(unittest.TestCase):
         for args in [(), ("--preserve-sections", "index"),
                      ("--chunk-size", "3000", "--preserve-sections", *self.settings)]:
             self.assertIn("different EPUB selection", self.convert(self.source, *args, success=False))
+        self.assertEqual(self.original.read_bytes(), self.output.read_bytes())
+
+    def test_old_section_rules_cannot_reuse_a_potentially_incorrect_copy(self):
+        self.convert()
+        old = json.loads(self.fingerprint.read_text())
+        old["section_rules"] = 1
+        self.fingerprint.write_text(json.dumps(old))
+        self.assertIn("rule version", self.convert(success=False))
+        with self.assertRaisesRegex(ValueError, "rule version"):
+            run_state.plan(str(self.temp))
+        with self.assertRaisesRegex(ValueError, "rule version"):
+            manifest.validate_for_merge(str(self.temp))
         self.assertEqual(self.original.read_bytes(), self.output.read_bytes())
 
     def test_rebuild_after_cleanup_requires_the_same_extraction(self):

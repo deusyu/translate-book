@@ -9,7 +9,9 @@ import re
 import secrets
 
 
+RULES_VERSION = 2
 CATEGORIES = ('cover', 'titlepage', 'copyright', 'contents', 'preface', 'acknowledgments', 'index')
+_TITLE_TYPES = {"titlepage", "halftitlepage"}
 
 _TYPES = {
     "cover": "cover", "frontcover": "cover", "backcover": "cover", "back-cover": "cover",
@@ -18,9 +20,12 @@ _TYPES = {
     "license": "copyright", "toc": "contents", "preface": "preface", "foreword": "preface",
     "acknowledgments": "acknowledgments", "acknowledgements": "acknowledgments", "index": "index",
 }
-_BODY = {"chapter", "part", "introduction", "prologue", "epilogue", "appendix", "epigraph",
+_BODY = {"bodymatter", "chapter", "part", "introduction", "prologue", "epilogue", "appendix",
+         "epigraph", "afterword", "poem", "z3998:poem",
          "endnotes", "footnote", "endnote", "rearnote", "noteref", "bibliography", "glossary", "loi"}
 _CONTAINERS = {"body", "main", "article", "section", "div"}
+_SECTION_BLOCKS = _CONTAINERS | {"aside"}
+_PLACEHOLDER_TAGS = {"a", "span", "p", "div", "section", "br"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
          "meta", "param", "source", "track", "wbr"}
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -186,7 +191,7 @@ def _printed_contents(children, index, ids):
     links = []
 
     def is_entry(node):
-        if isinstance(node, str):
+        if isinstance(node, str) or node.types & (_BODY | _TITLE_TYPES):
             return False
         if node.tag == "a":
             href = node.attrs.get("href") or ""
@@ -209,6 +214,31 @@ def _printed_contents(children, index, ids):
     return None
 
 
+def _placeholder(el):
+    """Leave empty anchors in the HTML without expecting a Markdown block.
+
+    Only skip known empty wrappers. An image or other non-text content that
+    disappears in Pandoc must still trigger the empty-region check in extract().
+    """
+    for child in el.children:
+        if isinstance(child, str):
+            if child.replace("\ufeff", "").strip():
+                return False
+        elif child.tag not in _PLACEHOLDER_TAGS or child.attrs.get("href") or not _placeholder(child):
+            return False
+    return True
+
+
+def _conflicts(child, category):
+    # Even an unfamiliar typed subsection can be a separate work. Inline
+    # credits, headings and publisher logos are normal title-page metadata.
+    if child.tag == "nav" or child.types & _BODY:
+        return True
+    if child.tag in _SECTION_BLOCKS:
+        return bool(child.types)
+    return child.tag == "p" and any(_TYPES[t] != category for t in child.types if t in _TYPES)
+
+
 def _regions(parent, ids, selected):
     for i, el in enumerate(parent.children):
         if isinstance(el, str):
@@ -220,7 +250,7 @@ def _regions(parent, ids, selected):
         if el.tag == "html":
             yield from _regions(el, ids, selected)
             continue
-        if el.tag not in _CONTAINERS:
+        if el.tag not in _CONTAINERS and not (el.tag == "p" and el.types & _TITLE_TYPES):
             continue
         if el.types & _BODY:
             continue
@@ -228,11 +258,8 @@ def _regions(parent, ids, selected):
         if kind:
             # Ambiguous nesting cannot claim a whole chapter (or another
             # independently selectable section) for the wrapper's category.
-            if kind[0] in selected and not any(
-                c.tag == "nav" or c.types & _BODY or
-                (c.tag in _CONTAINERS and c.types.intersection(_TYPES))
-                for c in el.descendants()
-            ):
+            if (kind[0] in selected and not _placeholder(el)
+                    and not any(_conflicts(c, kind[0]) for c in el.descendants())):
                 yield el.start, el.end, *kind
         elif not el.types.intersection(_TYPES):
             yield from _regions(el, ids, selected)
@@ -244,11 +271,24 @@ def _protect_title(el):
     attrs = []
     for key, value in el.attrs.items():
         if key in ("type", "epub:type"):
-            value = " ".join(t for t in (value or "").split() if t.lower() not in {"titlepage", "halftitlepage"})
+            value = " ".join(t for t in (value or "").split() if t.lower() not in _TITLE_TYPES)
             if not value:
                 continue
         attrs.append(" " + key + ('="' + escape(value, quote=True) + '"' if value is not None else ''))
     return "<" + el.tag + "".join(attrs) + ">"
+
+
+def _needs_protection(el, selective):
+    if not el.types & _TITLE_TYPES or el.end == el.open_end:
+        return False
+    if el.tag == "p":
+        return True
+    if el.tag not in _CONTAINERS:
+        return False
+    # Preserve the existing full-translation split for standalone title
+    # pages. Pandoc must not discard a title wrapper with body content or
+    # an independently marked title paragraph inside it.
+    return selective or bool(el.types & _BODY) or any(_conflicts(c, None) for c in el.descendants())
 
 
 def annotate(html, categories):
@@ -256,12 +296,18 @@ def annotate(html, categories):
     selected = set(categories)
     if selected.difference(CATEGORIES):
         raise ValueError("Unknown EPUB section category")
-    if not selected:
+    if not selected and "titlepage" not in html.lower():
         return html, None
-    book = _Book(html)
-    regions = list(_regions(book.root, book.ids, selected))
-    nonce = "TBSECTION" + secrets.token_hex(16).upper()
-    if nonce in html:
+    try:
+        book = _Book(html)
+    except ValueError:
+        if selected:
+            raise
+        # A legacy full translation can still use Pandoc's tolerant reader.
+        return html, None
+    regions = list(_regions(book.root, book.ids, selected)) if selected else []
+    nonce = "TBSECTION" + secrets.token_hex(16).upper() if regions else None
+    if nonce and nonce in html:
         raise ValueError("EPUB section marker collision")
     edits = []
     for n, (a, b, _, _) in enumerate(regions):
@@ -274,7 +320,7 @@ def annotate(html, categories):
             image = _cover_image(el)
             if image:
                 edits.append(image)
-        if el.tag in _CONTAINERS and el.types & {"titlepage", "halftitlepage"} and el.end > el.open_end:
+        if _needs_protection(el, bool(selected)):
             edits.append((el.start, el.open_end, _protect_title(el)))
     parts = []
     pos = 0

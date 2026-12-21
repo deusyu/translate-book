@@ -183,7 +183,9 @@ def _check_preservation(manifest, identity):
         if identity is not None:
             raise ValueError("manifest.json lacks the EPUB preservation plan")
         return
-    from sections import CATEGORIES
+    from sections import CATEGORIES, RULES_VERSION
+    if identity is not None and identity.get("section_rules") != RULES_VERSION:
+        raise ValueError("Different EPUB section rule version. Convert in a new temp_root.")
     plan = manifest["preservation"]
     if (not isinstance(plan, dict) or set(plan) != {"version", "categories", "chunks"}
             or type(plan["version"]) is not int or plan["version"] != 1

@@ -33,13 +33,20 @@ _COVER = '<div class="x-ebookmaker-coverpage"><div class="x-ebookmaker-cover">' 
 
 
 class SectionTests(unittest.TestCase):
-    def test_empty_selection_is_a_noop_even_for_legacy_markup(self):
+    def test_full_translation_leaves_legacy_markup_to_pandoc(self):
         html = '<section type="titlepage"><p>Title'
         annotated, state = sections.annotate(html, [])
         self.assertEqual(annotated, html)
         self.assertEqual(sections.extract("Title\n", state), ("Title\n", []))
         with self.assertRaises(ValueError):
             sections.annotate(html, ["not-a-section"])
+
+    def test_full_translation_preserves_title_paragraph_attributes_and_leaves_standalone_pages_alone(self):
+        page = '<section type="titlepage"><h1 type="title">Title</h1></section>'
+        title = '<p id="t" epub:type="frontmatter titlepage" title="A &amp; B">Book</p>'
+        html, state = sections.annotate(page + title, [])
+        self.assertEqual(html, page + title.replace('frontmatter titlepage', 'frontmatter'))
+        self.assertIsNone(state)
 
     def test_malformed_containers_never_claim_body_text(self):
         for html in ('<section type="index"><div>Index</section></div>', '<section type="cover">',
@@ -83,6 +90,41 @@ class SectionTests(unittest.TestCase):
             with self.subTest(html=html):
                 marked, _ = sections.annotate(html, ["contents"])
                 self.assertEqual(marked, html)
+
+    def test_only_empty_placeholders_are_left_unmarked(self):
+        for blank in ('', '<a id="rights"></a>', '<p>&nbsp;<span id="c">&#xfeff;</span></p>',
+                      '<section><div><a id="c"></a></div></section>'):
+            html = '<section type="copyright-page">' + blank + '</section>'
+            with self.subTest(blank=blank):
+                self.assertEqual(sections.annotate(html, ["copyright"]), (html, None))
+        for content in ('Rights', '<img src="images/rights.png"/>', '<hr/>', '<a href="#rights"></a>'):
+            html = '<section type="copyright-page">' + content + '</section>'
+            with self.subTest(content=content):
+                marked, state = sections.annotate(html, ["copyright"])
+                a, b = _markers(marked)
+                with self.assertRaisesRegex(ValueError, "empty after conversion"):
+                    sections.extract(a + "\n\n" + b, state)
+
+    def test_nested_sections_conflict_but_title_metadata_does_not(self):
+        for child in ('<aside role="doc-afterword">Afterword</aside>',
+                      '<div><section epub:type="custom:essay">Essay</section></div>',
+                      '<p type="titlepage">Separate title</p>',
+                      '<p epub:type="z3998:poem">A poem</p>'):
+            html = '<section type="imprint">Publisher' + child + '</section>'
+            with self.subTest(child=child):
+                # The child stays translatable. Strip the token Pandoc would
+                # use to discard the title paragraph, even inside an imprint.
+                expected = html.replace('<p type="titlepage">', '<p>')
+                self.assertEqual(sections.annotate(html, ["copyright"]), (expected, None))
+        title = ('<section type="titlepage"><h1 type="title">Book</h1>'
+                 '<p><b type="z3998:author">Author</b></p></section>')
+        self.assertEqual(len(_markers(sections.annotate(title, ["titlepage"])[0])), 2)
+
+    def test_paragraph_with_title_semantics_cannot_overlap_a_printed_toc(self):
+        html = _CONTENTS.replace('<p><a href="#a">', '<p type="titlepage"><a href="#a">') + _BODY
+        marked, state = sections.annotate(html, ["contents", "titlepage"])
+        self.assertEqual(len(_markers(marked)), 2)
+        self.assertEqual([category for _, _, category, _ in state[1]], ["titlepage"])
 
     def test_only_a_selected_single_image_cover_is_unwrapped(self):
         for html, choices in ((_COVER, []), (_COVER, ["contents"]), (_SVG, ["cover"]),

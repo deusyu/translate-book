@@ -1718,7 +1718,8 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
 
         calls = []
 
-        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True):
+        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, epub=False):
+            self.assertEqual(epub, filename.endswith(".epub"))
             calls.append(detect_page_numbers)
             Path(md_file).write_text("# Title\n\nBody text.\n", encoding="utf-8")
             return True

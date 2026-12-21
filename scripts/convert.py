@@ -334,7 +334,6 @@ def source_fingerprint(input_file):
 _FINGERPRINT_VERSION = 2
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
-_SECTION_RULES = 1
 # What versions before 2 wrote; they converted without a parser and kept the
 # target language in config.txt only.
 _OLDER_FINGERPRINT_KEYS = {"path", "size", "sha256"}
@@ -350,7 +349,7 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
     identity.update(source_fingerprint(input_file))
     identity.update(parser=parser, target_lang=target_lang)
     if preserve_sections:
-        identity.update(version=3, preserve_sections=list(preserve_sections), section_rules=_SECTION_RULES,
+        identity.update(version=3, preserve_sections=list(preserve_sections), section_rules=sections.RULES_VERSION,
                         chunk_size=chunk_size, preservation_digest=None)
     return identity
 
@@ -1682,7 +1681,7 @@ def _pandoc_json_to_markdown(json_text, md_file, extra_args):
 
 
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None):
+                             selection=None, epub=False):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1694,6 +1693,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         if selection is not None:
             categories, spans = selection
             html, state = sections.annotate(html, categories)
+        elif epub:
+            html, _ = sections.annotate(html, ())
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
         footnotes = clean_calibre_ast(doc)
         if footnotes:
@@ -2649,7 +2650,8 @@ def _split_epub(temp_dir, input_md, selection, numbered, previous=None):
         cursor = end
     append(text[cursor:])
     files, marked = _encode_chunks(chunks, numbered)
-    plan = {"version": _SECTION_RULES, "categories": selection["preserve_sections"], "chunks": decisions}
+    # The manifest schema is stable across changes to section detection.
+    plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions}
     digest = hashlib.sha256(data).hexdigest()
     if previous and (plan != previous["preservation"] or digest != previous["source_hash"]):
         raise ValueError("Rebuilt EPUB selection differs. Use another temp_root.")
@@ -3427,9 +3429,9 @@ def main():
             )
             if os.path.exists(input_md):
                 print(f"Skipping HTML to Markdown conversion - input.md already exists")
-            elif not selected and not convert_html_to_markdown(input_html_path, input_md,
-                                              strip_page_numbers=args.strip_page_numbers,
-                                              detect_page_numbers=detect_page_numbers):
+            elif not selected and not convert_html_to_markdown(
+                    input_html_path, input_md, strip_page_numbers=args.strip_page_numbers,
+                    detect_page_numbers=detect_page_numbers, epub=file_ext == '.epub'):
                 sys.exit(1)
         else:
             calibre_path = calibre_path or require_calibre()
@@ -3462,9 +3464,9 @@ def main():
             )
             if os.path.exists(input_md):
                 print(f"Skipping HTML to Markdown conversion - input.md already exists")
-            elif not selected and not convert_html_to_markdown(input_html, input_md,
-                                              strip_page_numbers=args.strip_page_numbers,
-                                              detect_page_numbers=detect_page_numbers):
+            elif not selected and not convert_html_to_markdown(
+                    input_html, input_md, strip_page_numbers=args.strip_page_numbers,
+                    detect_page_numbers=detect_page_numbers, epub=file_ext == '.epub'):
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],
