@@ -1,6 +1,6 @@
 ---
 name: translate-book
-description: Translate books (PDF/DOCX/EPUB) into any language using parallel sub-agents. Converts input -> Markdown chunks -> translated chunks -> HTML/DOCX/EPUB/PDF.
+description: Translate books (PDF/DOCX/EPUB/Markdown) into any language using parallel sub-agents. Converts input -> Markdown chunks -> translated chunks -> HTML/DOCX/EPUB/PDF.
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 metadata: {"openclaw":{"requires":{"bins":["python3","pandoc","ebook-convert"],"anyBins":["calibre","ebook-convert"]},"homepage":"https://github.com/deusyu/translate-book"}}
 ---
@@ -47,7 +47,7 @@ Determine the following from the user's message:
 - **concurrency**: Number of parallel sub-agents per batch (default: `8`)
 - **temp_root**: Optional directory in which to create the temp directory
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
-- **preserve_sections**: For EPUB or DOCX input, sections to leave in the source language. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
+- **preserve_sections**: For EPUB, DOCX or Markdown input, sections to leave in the source language. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
 - **export_name**: Optional filename stem for user-facing output aliases
 - **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
 - **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
@@ -87,8 +87,9 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   Honor specific choices first. For example, if the user names only the
   index, put only `index` in the list. Do not include introductions under
   prefaces. The reader's navigation still comes from the final headings.
-  For PDF and Markdown leave the list empty and explain the limitation
-  before proceeding if the user asked to skip anything.
+  For PDF input, leave the list empty even when a parser is selected. If
+  the user asks for section selection, explain before proceeding that
+  they can supply a separately extracted Markdown file.
 - `bilingual` — the user's `bilingual`. When it is `true`, `convert.py` puts a
   paragraph marker line such as `<!-- tb:0001.002 -->` above each paragraph of
   the chunks it splits, which the bilingual page of Step 7 pairs by, and
@@ -101,7 +102,7 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   for the page, the temp dir has `<temp_dir>/bilingual.json`, and its builds
   make the bilingual page whatever a later request says
 
-For an EPUB or DOCX selection, report the preview from conversion before translating:
+For any section selection, report the conversion preview before translating:
 how many chunks will be translated, which sections are preserved and which
 had no reliable match. Unrecognized text, even in a matched category, still
 goes to translation. If the user only wants a preview, stop here. If they
@@ -135,6 +136,21 @@ styled contents, index or copyright entry. Acknowledgments after a body
 chapter can run to the end of the document. If the user requests a page range
 or a section cannot be identified, explain the limits before proceeding.
 
+For Markdown (`.md` or `.markdown`), use the same seven names. The converter
+works on the imported text after reading YAML metadata and localizing images.
+The cover must be a standalone opening image with Cover or 封面 as its alt
+text or filename stem. An opening H1 matching the YAML title preserves the
+heading alone. An explicit title page heading can also cover credits.
+English or Chinese headings at the same level delimit sections. Closing
+acknowledgments and an index after the body may extend to the end. Index
+entries need page numbers or heading links. Contents need at least three
+distinct entries. Use plain list items or lines ending in page numbers,
+or link every entry to a different later heading with a unique, explicit ID.
+Separate page numbers from labels with a comma, tab, ellipsis or dot leader.
+Spaces alone and single periods do not mark page numbers.
+Check the preview for missed sections. Ambiguous passages and sections
+containing footnote definitions stay in the translation queue.
+
 Then run:
 
 ```bash
@@ -161,8 +177,8 @@ another directory or leave `temp_root` out.
 
 Keep the same selection when resuming. If the user changes it, use another
 `temp_root` so earlier translations and preserved originals stay intact.
-Use a new directory if the selection rules changed, including for DOCX
-selections made with the earlier experimental rules. Older full EPUB runs
+Use a new directory if the selection rules changed, including for DOCX or
+Markdown selections made with the earlier experimental rules. Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier
 reader. After cleanup, a rebuild must match the recorded Markdown hash.
 To include previously omitted titles, start a fresh conversion in a new
@@ -235,10 +251,10 @@ current temp directory themselves. Ask which they want and stop; once they
 have answered, set `parser` in the request to `mineru` or `marker` and run
 Step 2 again. If the document has no inline math, continue.
 
-Page-number lines are detected and dropped for PDF input only; EPUB and DOCX
-keep every standalone number (chapter, verse or exercise numbers). Section
-preservation is incompatible with the page-number flags. Keep the numbers
-when preserving sections. For full translation only, if an EPUB
+Only PDF input uses automatic page-number removal. By default EPUB, DOCX
+and Markdown keep every standalone number (chapter, verse or exercise
+numbers). Section preservation is incompatible with the page-number flags.
+Keep the numbers when preserving sections. For full translation only, if an EPUB
 prints its page numbers as text and they show up in the chunks, it has to be
 converted again before translating, in a new temp directory. Tell the user,
 who gets one of two ways: you set `temp_root` in the request to another
@@ -286,13 +302,14 @@ with your file-listing tool, for example with the pattern
 `<temp_dir>/chunk*.md`, and leave out `output_chunk*.md`. The selective
 re-translation plan below decides which chunks actually need work.
 
-For an EPUB or DOCX selection, read the keys of `preservation.chunks` in
+For EPUB, DOCX or Markdown selection, read the keys of `preservation.chunks` in
 `manifest.json`. These chunks already have exact local output copies.
 Exclude them from glossary sampling, translation, retries, heading edits,
 meta checks and spot fixes. To restore a missing copy, run Step 2 again
-with the same request. That also restores a missing preserved DOCX cover
-image. If a preserved source, copy or cover image changed, report the
-conflict and stop. Never empty or overwrite these files.
+with the same request. That can also restore a preserved DOCX cover or a
+local image in a preserved Markdown section if the original is available.
+If a preserved source, copy or cached image changed, report the conflict
+and stop. Never empty or overwrite these files.
 
 ### 3.5. Build Glossary (term consistency)
 
@@ -532,6 +549,7 @@ IMPORTANT REQUIREMENTS:
 
 1. 严格保持 Markdown 格式不变，包括标题、链接、图片引用等
 2. 仅翻译文字内容，保留所有 Markdown 语法和文件名
+   - 翻译标题和链接时，只翻译显示的文字。保留标题末尾花括号内的 ID、链接目标（如 `#chapter1`）和 `href` 属性值，确保原文目录仍能跳到译文中的对应章节
    - 数学公式（行内 `$...$`、公式块 `$$...$$`）内的 LaTeX 原样保留，不要翻译、改写或删除其中任何字符
    - 表格（Markdown `| ... |` 表格或 HTML `<table>`）保持行列结构不变，只翻译单元格中的文字
    - 脚注：正文中的引用标记 `[^12]` 与行首的定义标记 `[^12]:` 原样保留，不要改编号、不要删除、不要移动位置，只翻译定义后面的注释文字；定义的续段保持行首四个空格的缩进
@@ -890,7 +908,7 @@ If the user finds problems in a few places after the build, fix the affected
 chunks rather than `output.md`: whenever a chunk changes, the build re-merges
 `output.md` from the chunks and discards edits made there.
 
-For a selective EPUB or DOCX, run the Step 3.7 plan first. Limit file searches and
+For any section selection, run the Step 3.7 plan first. Limit file searches and
 edits to outputs outside `preserved_chunk_ids`. Never clear, edit, record or
 retranslate a preserved copy. A new selection needs a new `temp_root`.
 

@@ -2,7 +2,7 @@
 
 [![英語版 README（English）](https://img.shields.io/badge/English-1f6b52)](README.md) [![中国語版 README（中文）](https://img.shields.io/badge/%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md) [![日本語（表示中の言語）](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-e9c13f)](#rainman-translate-book) [![プロジェクトページ：translate.dyu.sh/en（英語で書かれた 1 ページの紹介）](https://img.shields.io/badge/%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%83%9A%E3%83%BC%E3%82%B8-translate.dyu.sh%2Fen_%C2%B7_%E8%8B%B1%E8%AA%9E%E3%81%AE_1_%E3%83%9A%E3%83%BC%E3%82%B8%E7%B4%B9%E4%BB%8B-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/)
 
-Claude Code、Codex、Cursor、OpenClaw をはじめ、Agent Skills に対応したエージェント向けのスキルです。並列サブエージェントを使い、書籍まるごと（PDF/DOCX/EPUB）を任意の言語に翻訳します。
+Claude Code、Codex、Cursor、OpenClaw をはじめ、Agent Skills に対応したエージェント向けのスキルです。並列サブエージェントを使い、書籍全体（PDF/DOCX/EPUB/Markdown）を任意の言語に翻訳します。
 
 <p align="center">
   <img src="assets/poster/translate-book-poster-en.jpg" alt="translate-book — 書籍まるごとを並列翻訳：チャンクに分割し、8 つの並列サブエージェントで翻訳、検証してから 1 冊の訳書にマージ" width="480">
@@ -15,15 +15,15 @@ Claude Code、Codex、Cursor、OpenClaw をはじめ、Agent Skills に対応し
 ## 仕組み
 
 ```
-Input (PDF/DOCX/EPUB)
+Input (PDF/DOCX/EPUB/Markdown)
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
-  (or Markdown from a layout-aware PDF parser, skipping Calibre)
+  (Markdown input skips Calibre, including files extracted from a PDF)
   │
   ▼
 Split into chunks (chunk0001.md, chunk0002.md, ...)
-  │  manifest.json tracks chunk hashes
+  │  manifest.json tracks chunk hashes and sections copied locally
   ▼
 Parallel subagents (8 concurrent by default)
   │  each subagent: read 1 chunk → translate → write output_chunk*.md
@@ -35,7 +35,7 @@ Validate (manifest hash check, 1:1 source↔output match)
 Merge → Pandoc → HTML (with TOC) → Calibre → DOCX / EPUB / PDF
 ```
 
-チャンクごとに、新しいコンテキストウィンドウを持つ独立したサブエージェントが割り当てられます。1 つのセッションで書籍全体を翻訳するときに起きるコンテキストの蓄積や出力の途切れを防ぐためです。
+翻訳対象のチャンクごとに、新しいコンテキストウィンドウを持つ独立したサブエージェントが割り当てられます。1 つのセッションで書籍全体を翻訳するときに起きるコンテキストの蓄積や出力の途切れを防ぐためです。
 
 ## 特長
 
@@ -148,11 +148,11 @@ OpenCode では、依頼文に `@translate-book` を含めます。
 
 変換、分割、並列翻訳、検証、マージ、全出力フォーマットの生成まで、スキルがパイプライン全体を自動で処理します。
 
-#### EPUB や DOCX の一部を原文のまま残す
+#### EPUB、DOCX、Markdown の一部を原文のまま残す
 
 > `book.docx` を日本語に訳して。表紙、扉、著作権表示、索引は原文のままにして、序文は訳してほしい。まず翻訳範囲を見せて。
 
-既定では全文を翻訳します。EPUB と DOCX は選択翻訳に対応し、PDF と Markdown は現在、全文翻訳にのみ対応しています。個別に指定するほか、「書誌情報は原文のまま」と頼むと、表紙、扉、出版情報を残せます。プレビューには翻訳するチャンク数、ローカルでコピーする範囲と数、確実に識別できなかった項目が表示されます。境界が不明な部分は翻訳します。紙面の目次と索引には原版のページ番号が残ることがあります。リーダーの目次は完成後の見出しから生成します。
+既定では全文を翻訳します。EPUB、DOCX、Markdown は選択翻訳に対応しています。PDF 入力では、パーサーを指定しても全文翻訳にのみ対応します。翻訳範囲を選ぶには、PDF からあらかじめ Markdown を抽出し、そのファイルを入力してください。個別に指定するほか、「書誌情報は原文のまま」と頼むと、表紙、扉、出版情報を残せます。プレビューには翻訳するチャンク数、ローカルでコピーする範囲と数、確実に識別できなかった項目が表示されます。境界が不明な部分は翻訳します。紙面の目次と索引には原版のページ番号が残ることがあります。リーダーの目次は完成後の見出しから生成します。
 
 原文を残すチャンクは抽出した画像と一緒に元の位置に入り、翻訳、用語の抽出、隣接チャンクの抜粋、図中文字の認識から除外されます。対訳ページではリンクや脚注に影響がなければ原文を一度だけ表示します。変換でレイアウトが変わったり、ページが抜けたりする場合があります。出力 EPUB の表紙画像を別途指定する場合は従来の表紙オプションを使います。
 
@@ -172,6 +172,24 @@ OpenCode では、依頼文に `@translate-book` を含めます。
 セクションが次のページ、奇数ページ、偶数ページから始まる場合は改ページとして扱います。現在の位置や次の段から始まる場合は改ページに含めません。序文や謝辞の途中に手動の改ページがあり、直後に通常の段落が続く場合は、プレビューに警告を表示し、その序文や謝辞を丸ごと翻訳します。本文の後にある巻末の謝辞は、文書の末尾まで原文を残せます。
 
 Word の自動目次と索引は、保存時に表示されていた項目のみを取り込みます。フィールドは更新しないため、必要に応じて Word で更新してから保存してください。通常の段落に「Preface」「Index」と書くだけでは認識されません。翻訳対象に残った部分をプレビューで確認してください。
+
+**Markdown（`.md` または `.markdown`）での判定。** 取り込んだテキストを基に範囲を選びます。元のファイルは変更しません。全文翻訳と同じく、冒頭の YAML はメタデータとして読み取って本文から除き、ローカル画像のパスを書き換えます。範囲の判定に Calibre や Pandoc は不要です。
+
+> `book.md` を日本語に訳して。表紙、扉、目次、序文は英語のままにして、まず翻訳範囲を見せて。
+
+判定に使うのは原文の英語・中国語の見出しです。日本語の「まえがき」「あとがき」「謝辞」という見出しや、画像の代替テキストやファイル名にある「表紙」は自動判定の対象外です。
+
+- 表紙画像は冒頭に `![Cover](cover.jpg)` のように単独で置きます。ローカルにコピーできる画像を使い、代替テキストか拡張子を除いたファイル名を「Cover」または「封面」にします。冒頭のレベル 1 見出しが YAML の `title` と一致する場合は、その書名だけを残します。著者名も残すには、冒頭に「Title Page」か「扉页」の見出しを置き、次の同じレベルの見出しまでに著者名を書きます。
+- 英語または中国語の見出しの前に空行を入れ、行頭から書きます。先頭に `#` を付けるか、次の行に `=` または `-` を並べます。書名だけがレベル 1 の場合は、各章にレベル 2 を使えます。序文、推薦の辞、著作権表示の終わりは次の同じレベルの見出しで判定します。本文の後にある謝辞と索引は文末まで残せます。
+- 目次には異なる項目を 3 つ以上載せ、通常のリストにするか、各行の末尾にページ番号を付けます。リンクを使う場合は、後続の異なる見出しにそれぞれ一意の ID を指定し、すべての項目からリンクします。たとえば `[Chapter 1](#chapter1)` は `## Chapter 1 {#chapter1}` にリンクします。翻訳時も ID とリンク先を維持します。索引の各項目にはページ番号か見出しへのリンクを付けます。
+- 目次や索引では、`River, 12` や `序章……3` のように、項目名とページ番号をコンマ、タブ、三点リーダー、または連続する点で区切ります。半角コンマの後には空白を入れてください。`Chapter 3` や `3.2` のように、空白やピリオド 1 つだけで区切った数字はページ番号とみなしません。
+- コード、別行立ての数式、引用、HTML ブロック、字下げしたテキスト内の見出しは区切りとして扱いません。境界が曖昧な箇所や脚注の定義を含む箇所は翻訳対象に残るので、プレビューで確認してください。
+
+同じ翻訳範囲を手動で確認するには、リポジトリのルートで次のコマンドを実行します。
+
+```bash
+python3 scripts/convert.py book.md --olang ja --preserve-sections cover titlepage contents preface
+```
 
 ### 3. 出力を確認する
 
@@ -248,7 +266,7 @@ pull request は推奨される貢献方法ではなく、issue に切り替え�
 役に立つ issue には次の内容を含めてください:
 
 - 現在の動作と期待する動作
-- 入力フォーマットと環境（PDF/DOCX/EPUB、OS、Python、Calibre、Pandoc のバージョンなど）
+- 入力フォーマットと環境（PDF/DOCX/EPUB/Markdown、OS、Python、Calibre、Pandoc のバージョンなど）
 - 最小限の再現手順。可能であれば小さなパブリックドメインのサンプル
 - 失敗を示すログ、スクリーンショット、生成されたファイル名
 
@@ -284,11 +302,11 @@ HTML → Markdown の段階では、Calibre のマークアップも構造的に
 
 スキルは書籍のパスをコマンドに入れません。エージェントが `translate-book-request.json`（キーは `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`）を書き、`python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json` を実行します。変換に成功すると、`convert.py` はコピーを `<temp_dir>/request.json` に残し（`bilingual` は true のときだけ書き、このフィールドがなければ false です）、リクエストファイルの内容が読み込んだときのままならそれを削除します。手動で実行する場合は、上の位置引数の形がこれまでどおり使えます。
 
-手動で実行する場合は EPUB または DOCX のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。EPUB では、表紙には裏表紙として明示された箇所、扉には中扉、著作権表示には出版情報とライセンス、序文には推薦の辞も含まれます。導入章は翻訳します。選択翻訳ではページ番号を削除するオプションを併用できません。
+手動で実行する場合は EPUB、DOCX または Markdown のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。EPUB では、表紙には裏表紙として明示された箇所、扉には中扉、著作権表示には出版情報とライセンス、序文には推薦の辞も含まれます。導入章は翻訳します。選択翻訳ではページ番号を削除するオプションを併用できません。
 
-**選択翻訳の再開。** 元のファイル、翻訳先の言語、選択範囲、チャンクサイズを維持してください。変更する場合や全文翻訳と選択翻訳を切り替える場合は、別の `temp_root` を使ってください。原文のコピーがない場合は再変換で復元できます。原文を残すチャンクのソースか出力コピーを編集すると変換は停止し、どちらのファイルも上書きしません。`--cleanup` 後は再生成した Markdown と原文を残す範囲が保存済みの記録と一致する必要があります。原文を残す DOCX の表紙画像が欠けた場合も再変換で復元できます。画像の内容が変更されていると、変換とマージは停止します。
+**選択翻訳の再開。** 元のファイル、翻訳先の言語、選択範囲、チャンクサイズを維持してください。変更する場合や全文翻訳と選択翻訳を切り替える場合は、別の `temp_root` を使ってください。原文のコピーがない場合は再変換で復元できます。原文を残すチャンクのソースか出力コピーを編集すると変換は停止し、どちらのファイルも上書きしません。`--cleanup` 後は再生成した Markdown と原文を残す範囲が保存済みの記録と一致する必要があります。原文のまま残した DOCX の表紙画像や Markdown の区画内のローカル画像が欠けた場合は、元の画像があれば再変換で復元できます。キャッシュ内のこれらの画像が変更されていると、変換とマージは停止します。
 
-**試用版での DOCX 選択翻訳。** 以前の判定ルールで開始した場合は、新しい `temp_root` でやり直してください。今回の変更は全文翻訳や EPUB の処理には影響しません。
+**試用版での Markdown・DOCX 選択翻訳。** 旧ルールで開始した場合は、新しい `temp_root` で再変換してください。Markdown の旧ルールでは、文末の数字をページ番号と誤認して本文を原文のまま残すことがありました。以前の作業ファイルはそのまま残ります。全文翻訳と EPUB のキャッシュは引き続き使えます。
 
 **旧版の EPUB の再開。** v2.3.1 の全文翻訳では、旧版で扉が抜けていても元のチャンクを維持します。`--cleanup` 後は、再生成した Markdown のハッシュが `manifest.json` の記録と一致した場合に限り復元します。抜けていた扉を含める場合や、試用版の古い選択ルールから切り替える場合は、新しい `temp_root` を使ってください。
 
@@ -409,6 +427,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | `scripts/sections.py` | EPUB の区画検出と選択翻訳に共通の境界チェック |
 | `scripts/docx_sections.py` | Word のスタイル、見出し、改ページ、セクション区切りを基に DOCX の区画を検出 |
 | `scripts/docx_input.py` | Calibre での変換用に DOCX の一時コピーに区画の境界を記入 |
+| `scripts/markdown_sections.py` | 取り込んだ Markdown から表紙、扉、章の境界、目次リンクを検出 |
 | `scripts/bilingual.py` | 対訳ページ用の段落マーカーと、それによる原文と訳文の組み合わせ |
 | `scripts/merge_and_build.py` | チャンクのマージ → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | フォーマット変換用の Calibre ラッパー |

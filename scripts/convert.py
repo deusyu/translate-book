@@ -30,8 +30,8 @@ import urllib.parse
 from collections import namedtuple
 from html.parser import HTMLParser
 
-from manifest import (DOCX_SELECTION, EPUB_SELECTION, SELECTION_FORMATS, chunk_file_name,
-                      create_manifest, file_hash, list_chunk_files, missing_preserved_cover, nth_chunk_id,
+from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, SELECTION_FORMATS, chunk_file_name,
+                      create_manifest, file_hash, list_chunk_files, missing_preserved_images, nth_chunk_id,
                       preservation_digest, selection_rules)
 import sections
 from bilingual import load_record, number_chunks, save_record
@@ -337,7 +337,7 @@ def source_fingerprint(input_file):
 
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
-_SUPPORTED_VERSIONS = (_FINGERPRINT_VERSION, EPUB_SELECTION, _FULL_EPUB_VERSION, DOCX_SELECTION)
+_SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
 # What versions before 2 wrote; they converted without a parser and kept the
@@ -356,7 +356,7 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
     identity.update(parser=parser, target_lang=target_lang)
     extension = os.path.splitext(input_file)[1].lower()
     if preserve_sections:
-        version = DOCX_SELECTION if extension == ".docx" else EPUB_SELECTION
+        version = _SELECTION_VERSIONS[extension]
         identity.update(version=version, preserve_sections=list(preserve_sections),
                         section_rules=selection_rules(version), chunk_size=chunk_size, preservation_digest=None)
     elif parser is None and extension == ".epub":
@@ -1978,6 +1978,8 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 # =============================================================================
 
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
+_SELECTION_VERSIONS = {'.epub': EPUB_SELECTION, '.docx': DOCX_SELECTION,
+                       **dict.fromkeys(MARKDOWN_EXTENSIONS, MARKDOWN_SELECTION)}
 CALIBRE_CONVERSION_METHOD = "calibre_htmlz"
 MARKDOWN_CONVERSION_METHOD = "markdown"
 
@@ -2089,12 +2091,21 @@ def _first_h1_title(content):
 
 def markdown_metadata(content):
     """Book metadata for Markdown input: front matter first, then the first H1."""
+    return _markdown_metadata_and_title(content)[0]
+
+
+def _markdown_metadata_and_title(content):
+    """Return config metadata and the independent title supplied by the author.
+
+    A fallback inferred from an H1 cannot establish that the H1 is a title page.
+    """
     metadata, body = split_front_matter(content.replace('﻿', ''))
+    explicit = metadata.get('title', '')
     if 'title' not in metadata:
         title = _first_h1_title(body)
         if title:
             metadata['title'] = title
-    return metadata
+    return metadata, explicit
 
 
 def align_display_math(content):
@@ -2146,7 +2157,7 @@ def _is_within(path, root):
         return False
 
 
-def import_markdown(md_path, temp_dir, base_dir=None):
+def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
     r"""Return Markdown content ready for chunking, with images moved under temp_dir/images/.
 
     Image paths, relative or absolute, are resolved against base_dir (by
@@ -2161,6 +2172,9 @@ def import_markdown(md_path, temp_dir, base_dir=None):
     them. Placeholders a parser left for dropped formulas or images are reported,
     and so are display formulas without any inline math, the mark of a parser
     that turned inline math into plain text.
+
+    For a selection, assets receives file digests from a fresh scratch
+    directory. Keep the rewritten destinations usable as bare Markdown URLs.
     """
     with open(md_path, 'r', encoding='utf-8') as f:
         content = f.read()
@@ -2171,10 +2185,13 @@ def import_markdown(md_path, temp_dir, base_dir=None):
     md_root = os.path.realpath(md_dir)
     images_dir = os.path.join(temp_dir, "images")
     refs = {}
-    stored = {}
+    stored = {} if assets is None else assets
+    unresolved = set()
     embedded_count = 0
 
     def store(name, data):
+        if assets is not None:
+            name = re.sub(r"[^\w.-]", "_", name)
         base, ext = os.path.splitext(name)
         digest = hashlib.sha256(data).hexdigest()
         candidate, n = name, 1
@@ -2183,7 +2200,7 @@ def import_markdown(md_path, temp_dir, base_dir=None):
             candidate = f"{base}-{n}{ext}"
         if candidate not in stored:
             os.makedirs(images_dir, exist_ok=True)
-            with open(os.path.join(images_dir, candidate), 'wb') as out:
+            with open(os.path.join(images_dir, candidate), 'wb' if assets is None else 'xb') as out:
                 out.write(data)
             stored[candidate] = digest
         return f"images/{candidate}"
@@ -2211,12 +2228,14 @@ def import_markdown(md_path, temp_dir, base_dir=None):
             path = os.path.normpath(os.path.join(md_dir, urllib.parse.unquote(raw)))
             src = os.path.realpath(path)
             if not _is_within(src, md_root):
+                unresolved.add(raw)
                 print("Warning: image outside the Markdown file's directory, not copied, "
                       f"reference kept as-is: {raw}")
             elif os.path.isfile(src):
                 with open(src, 'rb') as f:
                     new_ref = store(os.path.basename(path), f.read())
             else:
+                unresolved.add(raw)
                 print(f"Warning: image not found next to the Markdown file, reference kept as-is: {raw}")
         refs[raw] = new_ref
         return new_ref
@@ -2226,6 +2245,8 @@ def import_markdown(md_path, temp_dir, base_dir=None):
         lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3))}{m.group(2)}", content
     )
 
+    if assets is not None and any("images/" + name in unresolved for name in stored):
+        raise ValueError("Unresolved Markdown image conflicts with a localized image")
     if stored:
         print(f"Localized {len(stored)} image(s) into {images_dir}/")
     content, aligned = align_display_math(content)
@@ -2443,7 +2464,7 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
         block_size = len(text)
 
         # If a single block is oversized, handle degradation
-        if block_size > target_size * 2 and not preserve:
+        if block_size > target_size * 2 and not preserve and btype != "container":
             flush()
             if btype == 'footnote':
                 # A continuation paragraph cut loose from its `[^N]:` line
@@ -2717,36 +2738,64 @@ def _docx_html(source, scratch, identity, metadata):
     return html, images, markers, ambiguous_pages
 
 
-def _save_docx_images(temp_dir, images, plan):
+def _markdown_selection(source, original, scratch, selection, title):
+    """Localize in private storage until the rebuilt plan and source hash match."""
+    import markdown_sections
+
+    work = scratch.make_dir("markdown")
+    assets = {}
+    text = import_markdown(source, work, os.path.dirname(original), assets=assets)
+    if not text.strip():
+        raise ValueError(f"{original} has no content to translate")
+    spans = markdown_sections.regions(text, selection["preserve_sections"], title=title, images=assets)
+    # The Markdown hash alone cannot detect a replaced external image.
+    extra = {}
+    kept = {}
+    for start, end, category, _ in spans:
+        piece = text[start:end]
+        refs = [m[2] for m in _MD_IMG_RE.finditer(piece)]
+        refs.extend(m[3] for m in _HTML_IMG_RE.finditer(piece))
+        for ref in refs:
+            name = ref.removeprefix("images/")
+            if not ref.startswith("images/") or name not in assets:
+                continue
+            if category == "cover":
+                extra["cover_image"] = {"name": name, "sha256": assets[name]}
+            elif name != extra.get("cover_image", {}).get("name"):
+                kept[name] = assets[name]
+    if kept:
+        extra["markdown_images"] = kept
+    return text, spans, os.path.join(work, "images") if assets else None, extra
+
+
+def _save_selection_images(temp_dir, images, format_name):
     """Fill gaps after cleanup or an interrupted copy, leaving user files alone."""
-    missing_preserved_cover(temp_dir, plan)  # check for conflicts before writing
     directory = os.path.join(temp_dir, "images")
     os.makedirs(directory, exist_ok=True)
     if not stat.S_ISDIR(os.lstat(directory).st_mode):
-        raise ValueError(f"Invalid DOCX image directory: {directory}")
+        raise ValueError(f"Invalid {format_name} image directory: {directory}")
     for name in os.listdir(images):
         source = os.path.join(images, name)
         target = os.path.join(directory, name)
         if not stat.S_ISREG(os.lstat(source).st_mode):
-            raise ValueError(f"Unexpected DOCX image entry: {source}")
+            raise ValueError(f"Unexpected {format_name} image entry: {source}")
         if os.path.lexists(target):
             if not stat.S_ISREG(os.lstat(target).st_mode):
-                raise ValueError(f"Invalid DOCX image: {target}")
+                raise ValueError(f"Invalid {format_name} image: {target}")
             continue
         with open(source, "rb") as f:
             _write_chunk(target, f.read())
 
 
-def _split_selected(temp_dir, input_md, selection, numbered, previous=None, docx_source=None):
-    """Carry section decisions through one whole-book conversion before numbering.
-
-    Only a fresh or incomplete split needs Pandoc. Never publish the intermediate
-    Markdown with placeholder text, even if conversion fails partway through.
-    """
+def _html_selection(temp_dir, selection, source):
+    """Keep HTML conversion markers private until Pandoc has preserved them all."""
     spans, images = [], None
+    extra = {}
     format_name = SELECTION_FORMATS[selection["version"]]
     if selection["version"] == DOCX_SELECTION:
-        html, images, markers, ambiguous_pages = docx_source()
+        html, images, markers, ambiguous_pages = source()
+        if ambiguous_pages:
+            extra["ambiguous_page_breaks"] = sorted(ambiguous_pages)
         options = {"docx_markers": (markers, spans)}
     else:
         html = os.path.join(temp_dir, "input.html")
@@ -2757,13 +2806,36 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, docx
             raise ValueError(f"Cannot identify {format_name} sections. No chunks were written.")
         with open(scratch, encoding="utf-8") as f:
             text = f.read()
+    for start, end, category, _ in spans:
+        if category == "cover" and selection["version"] == DOCX_SELECTION:
+            refs = _MD_IMG_RE.findall(text[start:end])
+            match = re.fullmatch(r"images/([\w-]+\.[\w-]+)", refs[0][1]) if len(refs) == 1 else None
+            if not match or not images:
+                raise ValueError("DOCX cover image missing after conversion.")
+            name = match.group(1)
+            extra["cover_image"] = {"name": name, "sha256": file_hash(os.path.join(images, name))}
+    return text, spans, images, extra
+
+
+def _split_selected(temp_dir, input_md, selection, numbered, previous=None, source=None):
+    """Apply nonoverlapping section decisions before numbering the whole book."""
+    format_name = SELECTION_FORMATS[selection["version"]]
+    if selection["version"] == MARKDOWN_SELECTION:
+        text, spans, images, extra = source()
+    else:
+        text, spans, images, extra = _html_selection(temp_dir, selection, source)
     data = text.encode("utf-8")
     chunks, decisions = [], {}
 
     def append(piece, category=None, reason=None):
         if not piece.strip():
             return
-        blocks = parse_structural_blocks(piece.strip('\n'))
+        piece = piece.strip('\n')
+        if selection["version"] == MARKDOWN_SELECTION:
+            import markdown_sections
+            blocks = markdown_sections.blocks(piece, parse_structural_blocks)
+        else:
+            blocks = parse_structural_blocks(piece)
         for chunk in merge_blocks_to_chunks(blocks, selection["chunk_size"], preserve=bool(category)):
             chunks.append(chunk)
             if category:
@@ -2776,31 +2848,19 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, docx
         cursor = end
     append(text[cursor:])
     files, marked = _encode_chunks(chunks, numbered)
-    # The manifest schema is stable across changes to section detection.
-    plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions}
-    if selection["version"] == DOCX_SELECTION:
-        if ambiguous_pages:
-            plan["ambiguous_page_breaks"] = sorted(ambiguous_pages)
-        for start, end, category, _ in spans:
-            if category == "cover":
-                # A DOCX cover is a single embedded image. Hash its actual
-                # bytes too, since the Markdown hash covers only the link.
-                refs = _MD_IMG_RE.findall(text[start:end])
-                match = re.fullmatch(r"images/([\w-]+\.[\w-]+)", refs[0][1]) if len(refs) == 1 else None
-                if not match or not images:
-                    raise ValueError("DOCX cover image missing after conversion.")
-                name = match.group(1)
-                plan["cover_image"] = {"name": name, "sha256": file_hash(os.path.join(images, name))}
+    plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions, **extra}
     digest = hashlib.sha256(data).hexdigest()
     if previous and (plan != previous["preservation"] or digest != previous["source_hash"]):
         raise ValueError(f"Rebuilt {format_name} selection differs. Use another temp_root.")
+    if images:
+        missing_preserved_images(temp_dir, plan)  # check for conflicts before writing
     if os.path.lexists(input_md):
         if not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != digest:
             raise ValueError(f"Cached input.md differs from this {format_name} conversion. Use another temp_root.")
     else:
         _write_chunk(input_md, data)
     if images:
-        _save_docx_images(temp_dir, images, plan)
+        _save_selection_images(temp_dir, images, format_name)
     return files, marked, plan
 
 
@@ -2818,7 +2878,7 @@ def _preserved_copies(temp_dir, plan, reference):
     return missing
 
 
-def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, selection=None, docx_source=None):
+def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, selection=None, selection_source=None):
     """Write the chunks of input_md that temp_dir lacks, then manifest.json. Returns chunk count or 0 on failure.
 
     bilingual asks for the bilingual page. A new split then puts paragraph
@@ -2900,7 +2960,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         format_name = SELECTION_FORMATS[selection["version"]]
 
         def split_selected():
-            return _split_selected(temp_dir, input_md, selection, numbered, manifest, docx_source)
+            return _split_selected(temp_dir, input_md, selection, numbered, manifest, selection_source)
 
     if manifest is None:
         if selection:
@@ -2909,7 +2969,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
             split, marked = _split_chunks(input_md, chunk_size, numbered)
     elif selection:
         plan = manifest["preservation"]
-        if not os.path.lexists(input_md) or missing_preserved_cover(temp_dir, plan):
+        if not os.path.lexists(input_md) or missing_preserved_images(temp_dir, plan):
             # --cleanup removes input.md as well as both sets of chunk files.
             split, _, _ = split_selected()
         elif not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != manifest["source_hash"]:
@@ -3003,7 +3063,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         _write_chunk(dst, data)
     saved = create_manifest(temp_dir, chunk_files, input_md, preservation=plan)
     if plan:
-        selection["preservation_digest"] = preservation_digest(saved)
+        selection["preservation_digest"] = preservation_digest(saved, selection["version"])
         kept = plan["chunks"]
         print(f"{format_name} selection: {len(chunk_files) - len(kept)} to translate, {len(kept)} preserved")
         print("Only the listed chunks are preserved. Unrecognized material, even in the same "
@@ -3183,8 +3243,8 @@ def read_request(path):
 def _selection(input_file, categories):
     if not isinstance(categories, list) or any(key not in sections.CATEGORIES for key in categories):
         raise ValueError(f"preserve_sections must be an array of names from {', '.join(sections.CATEGORIES)}")
-    if categories and not input_file.lower().endswith(('.epub', '.docx')):
-        raise ValueError("preserve_sections only supports EPUB and DOCX input")
+    if categories and os.path.splitext(input_file)[1].lower() not in _SELECTION_VERSIONS:
+        raise ValueError("preserve_sections only supports EPUB, DOCX and Markdown input")
     return [key for key in sections.CATEGORIES if key in categories]
 
 
@@ -3444,7 +3504,7 @@ def main():
     )
 
     parser.add_argument("--preserve-sections", nargs="+", choices=sections.CATEGORIES,
-                        help="EPUB or DOCX: keep recognized sections in the original language")
+                        help="EPUB, DOCX or Markdown: keep recognized sections in the original language")
     args = parser.parse_args()
     if args.request and (args.input_file or args.olang is not None or args.temp_root is not None
                          or args.bilingual or args.preserve_sections):
@@ -3535,14 +3595,18 @@ def main():
         # The copy of the book that conversion reads goes into a directory of
         # this run's own, outside the temp dir.
         scratch = OwnDir.make_temp("translate-book-")
-        docx_source = None
+        selection_source = None
 
         if is_markdown:
             conversion_method = MARKDOWN_CONVERSION_METHOD
             markdown_copy = copy_source(input_file, scratch, identity)
             with open(markdown_copy, 'r', encoding='utf-8') as f:
-                metadata = markdown_metadata(f.read())
-            if os.path.exists(input_md):
+                metadata, front_title = _markdown_metadata_and_title(f.read())
+            if selected:
+                def selection_source():
+                    return _markdown_selection(markdown_copy, input_file, scratch, identity, front_title)
+
+            elif os.path.exists(input_md):
                 print("Skipping Markdown import - input.md already exists")
             elif not import_markdown_input(markdown_copy, input_md, temp_dir, original=input_file):
                 sys.exit(1)
@@ -3571,7 +3635,7 @@ def main():
             # can resume without reading Word XML or running either converter.
             metadata = _config_metadata(temp_dir)
 
-            def docx_source():
+            def selection_source():
                 return _docx_html(input_file, scratch, identity, metadata)
 
         elif os.path.exists(os.path.join(temp_dir, "input.html")):
@@ -3625,7 +3689,7 @@ def main():
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],
-                                             identity if selected else None, docx_source)
+                                             identity if selected else None, selection_source)
         if chunk_count == 0:
             sys.exit(1)
 

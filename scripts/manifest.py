@@ -20,16 +20,18 @@ _CHUNK_FILE_KINDS = {
 }
 _MANIFEST_ENTRY_KEYS = {"id", "order", "source_file", "source_hash", "output_file"}
 
-# Selective source fingerprints share a schema, but the two readers have
-# independent section rules. The manifest itself is common to both.
+# Selective fingerprints share a schema. Each reader versions its own rules.
 EPUB_SELECTION = 3
 DOCX_SELECTION = 5
-SELECTION_FORMATS = {EPUB_SELECTION: "EPUB", DOCX_SELECTION: "DOCX"}
+MARKDOWN_SELECTION = 6
+SELECTION_FORMATS = {EPUB_SELECTION: "EPUB", DOCX_SELECTION: "DOCX", MARKDOWN_SELECTION: "Markdown"}
 
 
 def selection_rules(version):
     if version == DOCX_SELECTION:
         from docx_sections import RULES_VERSION
+    elif version == MARKDOWN_SELECTION:
+        from markdown_sections import RULES_VERSION
     else:
         from sections import RULES_VERSION
     return RULES_VERSION
@@ -182,12 +184,17 @@ def save_manifest(temp_dir, manifest):
         raise
 
 
-def preservation_digest(manifest):
+def preservation_digest(manifest, version):
     """Bind the split to its decisions. Translatable chunks can still be edited."""
     plan = manifest["preservation"]
     order = [(c["id"], c["order"], c["source_hash"] if c["id"] in plan["chunks"] else None)
              for c in manifest["chunks"]]
-    data = json.dumps([plan, order, manifest["source_hash"]], sort_keys=True)
+    payload = [plan, order, manifest["source_hash"]]
+    # Rule numbers can coincide across readers. Bind the reader to new plans,
+    # keeping the original digest for existing EPUB and DOCX selections.
+    if version not in (EPUB_SELECTION, DOCX_SELECTION):
+        payload.append(version)
+    data = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
@@ -206,7 +213,7 @@ def _check_preservation(manifest, identity):
     from sections import CATEGORIES
     plan = manifest["preservation"]
     keys = {"version", "categories", "chunks"}
-    optional = {"cover_image", "ambiguous_page_breaks"}
+    optional = {"cover_image", "ambiguous_page_breaks", "markdown_images"}
     if (not isinstance(plan, dict) or not keys <= set(plan) <= keys | optional
             or type(plan["version"]) is not int or plan["version"] != 1
             or not isinstance(plan["chunks"], dict) or not plan["categories"]
@@ -230,32 +237,51 @@ def _check_preservation(manifest, identity):
     if "cover_image" in plan:
         cover = plan["cover_image"]
         if (not isinstance(cover, dict) or set(cover) != {"name", "sha256"}
-                or not isinstance(cover["name"], str) or not re.fullmatch(r"[\w-]+\.[\w-]+", cover["name"])
-                or not isinstance(cover["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", cover["sha256"])
+                or not _valid_image(cover["name"], cover["sha256"])
                 or not any(d["category"] == "cover" for d in plan["chunks"].values())
-                or identity is not None and identity["version"] != DOCX_SELECTION):
+                or identity is not None and identity["version"] not in (DOCX_SELECTION, MARKDOWN_SELECTION)
+                or (identity is not None and identity["version"] == DOCX_SELECTION
+                    and not re.fullmatch(r"[\w-]+\.[\w-]+", cover["name"]))):
             raise ValueError("manifest.json: invalid preserved cover image")
+    if "markdown_images" in plan:
+        images = plan["markdown_images"]
+        if (not isinstance(images, dict) or not images or not plan["chunks"]
+                or not all(_valid_image(name, digest) for name, digest in images.items())
+                or plan.get("cover_image", {}).get("name") in images
+                or identity is not None and identity["version"] != MARKDOWN_SELECTION):
+            raise ValueError("manifest.json: invalid preserved Markdown images")
     if identity is not None and (
             plan["categories"] != identity.get("preserve_sections")
             or not manifest.get("source_hash")
-            or identity.get("preservation_digest") != preservation_digest(manifest)):
+            or identity.get("preservation_digest") != preservation_digest(manifest, version)):
         raise ValueError(f"manifest.json: {format_name} preservation plan differs from the source fingerprint")
 
 
-def missing_preserved_cover(temp_dir, plan):
+def _valid_image(name, digest):
+    return (isinstance(name, str) and name not in (".", "..") and re.fullmatch(r"[\w.-]+", name)
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest))
+
+
+def missing_preserved_images(temp_dir, plan):
     """A missing image is recoverable. A different file is a conflict."""
     cover = plan.get("cover_image")
-    if not cover:
+    images = dict(plan.get("markdown_images", {}))
+    if cover:
+        images[cover["name"]] = cover["sha256"]
+    if not images:
         return False
     directory = os.path.join(temp_dir, "images")
     if os.path.lexists(directory) and not stat.S_ISDIR(os.lstat(directory).st_mode):
-        raise ValueError(f"Invalid cover image directory: {directory}")
-    path = os.path.join(directory, cover["name"])
-    if not os.path.lexists(path):
-        return True
-    if not stat.S_ISREG(os.lstat(path).st_mode) or file_hash(path) != cover["sha256"]:
-        raise ValueError(f"Changed preserved cover image: {path}. File left unchanged.")
-    return False
+        raise ValueError(f"Invalid preserved image directory: {directory}")
+    missing = False
+    for name, digest in images.items():
+        path = os.path.join(directory, name)
+        if not os.path.lexists(path):
+            missing = True
+        elif not stat.S_ISREG(os.lstat(path).st_mode) or file_hash(path) != digest:
+            label = "cover" if cover and name == cover["name"] else "Markdown"
+            raise ValueError(f"Changed preserved {label} image: {path}. File left unchanged.")
+    return missing
 
 
 def preserved_ids(temp_dir):
@@ -371,8 +397,8 @@ def validate_for_merge(temp_dir):
         # No manifest — fall back to legacy glob-based merge
         return True, None, ["No manifest.json found, using legacy merge"]
 
-    if missing_preserved_cover(temp_dir, manifest.get("preservation", {})):
-        raise ValueError("Missing preserved cover image. Re-run convert.py to restore it.")
+    if missing_preserved_images(temp_dir, manifest.get("preservation", {})):
+        raise ValueError("Missing preserved cover or section image. Re-run convert.py to restore it.")
 
     errors = []
     warnings = []

@@ -2,7 +2,7 @@
 
 [![English (current language)](https://img.shields.io/badge/English-e9c13f)](#rainman-translate-book) [![Read in Chinese (中文)](https://img.shields.io/badge/%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md) [![Read in Japanese (日本語)](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md) [![Project page: translate.dyu.sh/en, a one-page guide](https://img.shields.io/badge/Project_page-translate.dyu.sh%2Fen_%C2%B7_a_one--page_guide-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/)
 
-An Agent Skill for Claude Code, Codex, Cursor, OpenClaw and other Agent Skills–compatible agents that translates entire books (PDF/DOCX/EPUB) into any language using parallel subagents.
+An Agent Skill for Claude Code, Codex, Cursor, OpenClaw and other Agent Skills–compatible agents that translates entire books (PDF/DOCX/EPUB/Markdown) into any language using parallel subagents.
 
 <p align="center">
   <img src="assets/poster/translate-book-poster-en.jpg" alt="translate-book — a whole book, translated in parallel: split into chunks, translated by 8 parallel sub-agents, verified and merged into a complete book" width="480">
@@ -15,15 +15,15 @@ An Agent Skill for Claude Code, Codex, Cursor, OpenClaw and other Agent Skills�
 ## How It Works
 
 ```
-Input (PDF/DOCX/EPUB)
+Input (PDF/DOCX/EPUB/Markdown)
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
-  (or Markdown from a layout-aware PDF parser, skipping Calibre)
+  (Markdown input skips Calibre, including files extracted from a PDF)
   │
   ▼
 Split into chunks (chunk0001.md, chunk0002.md, ...)
-  │  manifest.json tracks chunk hashes
+  │  manifest.json tracks chunk hashes and sections copied locally
   ▼
 Parallel subagents (8 concurrent by default)
   │  each subagent: read 1 chunk → translate → write output_chunk*.md
@@ -35,7 +35,7 @@ Validate (manifest hash check, 1:1 source↔output match)
 Merge → Pandoc → HTML (with TOC) → Calibre → DOCX / EPUB / PDF
 ```
 
-Each chunk gets its own independent subagent with a fresh context window. This prevents context accumulation and output truncation that happen when translating a full book in a single session.
+Each chunk selected for translation gets its own independent subagent with a fresh context window. This prevents context accumulation and output truncation that happen when translating a full book in a single session.
 
 ## Features
 
@@ -148,11 +148,11 @@ In OpenCode, mention `@translate-book` in the request.
 
 The skill handles the full pipeline automatically — convert, chunk, translate in parallel, validate, merge, and build all output formats.
 
-#### Keep parts of an EPUB or DOCX in the original language
+#### Keep parts of an EPUB, DOCX or Markdown book in the original language
 
 > Translate `book.docx` into Chinese. Keep the cover, title page, copyright page and index in English. Translate the preface too. Show me the selection first.
 
-Full translation remains the default. You can keep sections in the original language for EPUB and DOCX. PDF and Markdown currently support full translation only. Ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
+Full translation remains the default. You can keep sections in their original language for EPUB, DOCX and Markdown. PDF input supports full translation only, even when you choose a parser. To select sections from a PDF, first extract it to Markdown and use the resulting file as input. Ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
 
 Preserved chunks stay in order, with their extracted images. They bypass translation, glossary sampling, neighboring excerpts and figure recognition. The bilingual page shows shared originals once where links and footnotes allow it. Conversion can reflow the layout or omit pages. A separate cover image for EPUB export still uses the cover option.
 
@@ -172,6 +172,22 @@ For an unmarked printed contents page, look for a heading such as “Contents”
 Word’s Next Page, Odd Page and Even Page section breaks start a new page. Continuous and Next Column breaks do not. If ordinary text follows a manual page break in a preface or acknowledgments, the preview warns you and the whole section stays in the translation queue. Acknowledgments after a body chapter can run to the end of the document.
 
 Word’s automatic table of contents and index retain only their saved, visible entries. The converter does not refresh fields. To pick up changes, update the fields in Word and save the document first. Plain text that just says “Preface” or “Index” is insufficient. Check the preview for any sections that are still queued for translation.
+
+**Markdown (`.md` or `.markdown`).** Selection works on the imported text. The original file stays unchanged. As with a full translation, the importer reads YAML front matter as metadata, removes it from the body and rewrites local image paths. Selection itself needs neither Calibre nor Pandoc.
+
+> Translate `book.md` into Chinese. Keep the cover, title page, contents and preface in English. Show me the selection first.
+
+- For a cover, start with a standalone image such as `![Cover](cover.jpg)`. The importer must be able to copy it locally. Use “Cover” or “封面” as the alt text or filename stem. An opening H1 that matches the YAML `title` preserves the heading alone. To include credits, put them under “Title Page” or “扉页” before the next heading of the same level.
+- Start English or Chinese headings at the left margin after a blank line. Use leading `#` marks or an underline of `=` or `-`. A single H1 book title can be followed by H2 sections. A preface, foreword or copyright notice needs a following heading at the same level. Acknowledgments and an index after the body can run to the end.
+- Use at least three distinct contents entries. Use plain list items or lines ending in page numbers, or link every entry to a different later heading with a unique, explicit ID. For example, `[Chapter 1](#chapter1)` points to `## Chapter 1 {#chapter1}`. Keep the IDs and link targets unchanged when translating. Index entries need page numbers or links to headings.
+- In a printed contents list or index, separate the page number from the label with a comma and a space, a tab, an ellipsis or a row of dots, as in `River, 12` or `Opening ... 3`. A space or a single period alone does not mark a page number. This keeps numbers such as `Chapter 3` and `3.2` from being mistaken for page references.
+- Headings inside code, display math, quotes, HTML blocks or indented text do not start sections. Check the preview for uncertain boundaries and sections with footnote definitions, which stay in the translation queue.
+
+To preview the same selection manually, run the converter from the repository root.
+
+```bash
+python3 scripts/convert.py book.md --olang zh --preserve-sections cover titlepage contents preface
+```
 
 ### 3. Find your outputs
 
@@ -248,7 +264,7 @@ Pull requests are not the preferred contribution path and may be closed in favor
 A useful issue should include:
 
 - Current behavior and expected behavior
-- Input format and environment, such as PDF/DOCX/EPUB, OS, Python, Calibre, and Pandoc versions
+- Input format and environment, such as PDF/DOCX/EPUB/Markdown, OS, Python, Calibre, and Pandoc versions
 - Minimal reproduction steps or a small public-domain sample when possible
 - Logs, screenshots, or generated file names that show the failure
 
@@ -284,11 +300,11 @@ By default the working directory is `{book_name}_temp/` under the current direct
 
 The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
 
-For EPUB or DOCX, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
+For EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
 
-**Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. A missing preserved DOCX cover image can also be restored. Conversion and merge stop if its bytes have changed.
+**Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. If a preserved DOCX cover or a local image in a preserved Markdown section is missing, conversion can restore it from the original. Changes to these cached images stop conversion and merge.
 
-**Earlier DOCX selections.** Use a new `temp_root` for selections made with the earlier experimental DOCX rules. Full translations and EPUB runs are unaffected by this change.
+**Earlier Markdown and DOCX selections.** Use a new `temp_root` to convert a book selected under the earlier experimental rules. The old Markdown rules could mistake a number at the end of a sentence for a page number and leave that text untranslated. Your previous translations stay in the original directory. Full translations and EPUB runs can reuse their caches.
 
 **Older EPUB runs.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules.
 
@@ -409,6 +425,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `scripts/sections.py` | EPUB section detection and shared checks on section boundaries |
 | `scripts/docx_sections.py` | Detect DOCX sections from Word styles, headings, page breaks and section breaks |
 | `scripts/docx_input.py` | Mark section boundaries in a temporary DOCX copy for Calibre |
+| `scripts/markdown_sections.py` | Detect covers, titles, section boundaries and contents links in imported Markdown |
 | `scripts/bilingual.py` | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | `scripts/merge_and_build.py` | Merge chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre wrapper for format conversion |
