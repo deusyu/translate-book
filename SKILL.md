@@ -160,8 +160,10 @@ Contents and index entries can use spaced dot leaders before page numbers.
 Keep the printed numbers in the extracted text.
 
 For each preserved PDF range, check the chunk IDs, character count and
-opening and closing excerpts on the first run and on resume. Flag any
-body text in those excerpts before translating. A long preface may stop at
+opening and closing excerpts on the first run and on resume. Check copyright
+and title pages for stray dedications or appendices, and watch for chapter
+headings joined to a sentence in a preface or acknowledgments. Flag any
+body text in the excerpts before translating. A long preface may stop at
 a page break. An unfinished sentence there, a short signature or a heading
 that has merged into prose can leave the entire candidate in the queue.
 If the request specifies physical page numbers, explain that selection
@@ -197,9 +199,10 @@ another directory or leave `temp_root` out.
 Keep the same selection and PDF parser when resuming. If either changes, use another
 `temp_root` so earlier translations and preserved originals stay intact.
 Use a new directory if the selection rules changed, including for PDF, DOCX or
-Markdown selections made with the earlier experimental rules. PDF rule 1
-could preserve body text along with a preface or acknowledgments. Do not
-reuse those chunks or edit their fingerprint. Full PDF runs can resume.
+Markdown selections made with the earlier experimental rules. PDF rules 1
+and 2 could leave body text untranslated when headings lost their formatting.
+Rule 3 requires a fresh conversion for those selections, even after cleanup.
+Do not reuse those chunks or edit their fingerprint. Full PDF runs can resume.
 Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier
 reader. After cleanup, a rebuild must match the recorded Markdown hash.

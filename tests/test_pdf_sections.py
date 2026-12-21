@@ -28,6 +28,55 @@ def parsed(text):
 
 
 class PdfSectionTests(unittest.TestCase):
+    def check_both_readers(self, heading, lines, expected=None, title=""):
+        """Feed the same reflowed paragraphs to Calibre HTML and parser Markdown."""
+        page = f'<p id="page_1">{heading}</p>' + "".join(f"<p>{line}</p>" for line in lines)
+        md = f"# {heading}\n\n" + "\n\n".join(lines) + "\n\n"
+        with self.subTest(reader="html", heading=heading, lines=lines):
+            self.assertEqual(selected(page + "<h2>Chapter 2</h2><p>Story.</p>", title=title),
+                             [(expected, page)] if expected else [])
+        with self.subTest(reader="parser", heading=heading, lines=lines):
+            source = md + "# Chapter 2\n\nStory."
+            spans = pdf_sections.parser_regions(source, CATEGORIES, title, ())
+            self.assertEqual([(kind, source[a:b]) for a, b, kind, _ in spans], [(expected, md)] if expected else [])
+
+    def test_credits_cannot_absorb_an_unmarked_dedication_or_appendix(self):
+        for label in ("Dedication", "献辞", "獻辭", "题辞", "译者序", "譯序", "推荐序",
+                      "附录", "附錄", "Appendix", "Appendix A", "Translator’s Preface"):
+            self.check_both_readers("Copyright", ["All rights reserved.", label, "For my parents."])
+            self.check_both_readers("Title Page", ["Shore", label, "For my parents."])
+
+    def test_short_title_followed_by_prose_is_not_a_credit(self):
+        for label in ("The Beginning", "A River at Dusk", "The Midnight Express", "星空下"):
+            self.check_both_readers("Copyright", ["All rights reserved.", label, "My life began here."])
+            self.check_both_readers("Title Page", ["Shore", "A. Lee", label, "My life began here."])
+        self.check_both_readers("Title Page", ["The Beginning", "For my parents."])
+
+    def test_book_titles_names_and_imprints_are_still_preserved(self):
+        self.check_both_readers("Title Page", ["The Beginning", "A. Lee"], "titlepage")
+        self.check_both_readers("Title Page", ["Dedication", "A. Lee"], "titlepage", title="Dedication")
+        self.check_both_readers("Title Page", ["Dedication", "For my parents."], title="Dedication")
+        self.check_both_readers("Copyright", ["Copyright © 2026", "A. Lee", "ABC Press",
+                                              "ISBN 978-1-234-56789-0", "All rights reserved."], "copyright")
+        self.check_both_readers("版权页", ["山川出版社", "第一版", "版权所有。"], "copyright")
+        self.check_both_readers("扉页", ["星空下", "林一 著", "山川出版社"], "titlepage")
+
+    def test_run_in_headings_are_checked_at_each_sentence_boundary(self):
+        for line in ("很久以前。第一章男孩抬头。", "感谢所有帮助过我的人。第一章 故事开始了，男孩抬头。",
+                     "很久以前。序幕故事开始了。", "写在前面。 序幕故事开始了。", "序写完了！第一章故事开始。",
+                     "One winter night. The Beginning The boy looked up.",
+                     "One winter night. Introduction begins here.", "One day! Chapter One begins.",
+                     "Is this the end?  Chapter 1 begins.", "First. Second. Chapter 3 begins.",
+                     "The end.” Chapter One begins.", "结束。”第一章故事开始。"):
+            for heading in ("Preface", "Acknowledgments"):
+                self.check_both_readers(heading, [line])
+
+    def test_ordinary_sentences_and_decimals_do_not_start_a_chapter(self):
+        for line in ("We used version 3.2. It worked.", "I thank A. Lee. She was patient.",
+                     "He asked, “Why?” I explained.", "这里是前言。 这是另一句话。",
+                     "This is my story. Part of it was written in spring."):
+            self.check_both_readers("Preface", [line], "preface")
+
     def test_image_only_opening_and_metadata_title_with_split_glyphs(self):
         cover = '<p id="calibre_link-1"><img alt="" src="images/000000.jpg"></p>'
         title = '<p id="calibre_link-2"><b>河<span>岸</span>灯火</b></p><p>李若安</p>'

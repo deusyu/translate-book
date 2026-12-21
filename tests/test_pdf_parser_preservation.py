@@ -158,6 +158,21 @@ class PdfParserPreservationTests(unittest.TestCase):
         for phrase in ("Opening.", "Introduction", "Body text.", "后记", "故事。"):
             self.assertIn(phrase, text)
 
+    def test_plain_headings_and_glued_chapters_do_not_enter_preserved_copies(self):
+        self.markdown = ("# 扉页\n\n星星\n\n译者序\n\n献给读者。\n\n"
+                         "# Copyright\n\n© Shore Press\n\nISBN 9780306406157\n\n"
+                         "# Preface\n\nOne winter night. The Beginning The boy looked up.\n\n"
+                         "# Chapter II\n\nNext.\n\n# 致谢\n\n十分感谢。序幕故事开始了。")
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        kept, = plan["preserved_chunk_ids"]
+        copy = (self.temp / ("output_" + kept + ".md")).read_text()
+        self.assertIn("ISBN 9780306406157", copy)
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        for phrase in ("译者序", "献给读者。", "The boy looked up.", "序幕故事开始了。"):
+            self.assertIn(phrase, pending)
+            self.assertNotIn(phrase, copy)
+
     def test_damaged_parser_identity_cannot_be_merged(self):
         self.convert()
         path = self.temp / convert.SOURCE_FINGERPRINT_FILE

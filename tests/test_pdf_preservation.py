@@ -211,6 +211,24 @@ class PdfConversionTests(unittest.TestCase):
         self.assertIn("One winter night.The Beginning", text)
         self.assertIn("At dawn the story began.", text)
 
+    def test_hidden_sections_stay_queued_alongside_a_real_title_page(self):
+        self.title = "The Beginning"
+        self.body = ('<p id="page_1">Title Page</p><p>The Beginning</p><p>Rowan Lee</p>'
+                     '<p id="page_2">Copyright</p><p>All rights reserved.</p>'
+                     '<p>Dedication</p><p>For my parents.</p>'
+                     '<p id="page_3"><b>Preface</b> 很久以前。第一章男孩抬头。</p>'
+                     '<h2>Chapter 2</h2><p>More.</p>')
+        self.convert(sections=["titlepage", "copyright", "preface"])
+        plan = run_state.plan(str(self.temp))
+        kept, = plan["preserved_chunk_ids"]
+        copy = (self.temp / ("output_" + kept + ".md")).read_text()
+        self.assertIn("The Beginning", copy)
+        self.assertIn("Rowan Lee", copy)
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        for phrase in ("Dedication", "For my parents.", "第一章男孩抬头。"):
+            self.assertIn(phrase, pending)
+            self.assertNotIn(phrase, copy)
+
     def test_partial_selection_keeps_other_sections_and_images_in_the_queue(self):
         self.convert(sections=["contents"])
         plan = run_state.plan(str(self.temp))

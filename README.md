@@ -195,7 +195,7 @@ An opening image must stand alone and have `Cover` or `封面` as its alt text. 
 
 Check the preview before translating. On the first run and on resume, each preserved range shows its chunk IDs, a character count and short excerpts from both ends. The count uses the displayed text after whitespace cleanup. An image on its own appears as `[image]`. The excerpts contain source text and appear in the console log.
 
-- A heading such as “Introduction” can lose its formatting or run into the previous or next sentence. If the converter detects a possible boundary inside a section, it queues the whole candidate for translation. A short signature without punctuation can have the same effect.
+- PDF conversion can turn a heading into an ordinary line or join it to a sentence. If a copyright or title page appears to include a dedication, appendix or a short heading followed by prose, the whole range goes to translation. The converter also checks for chapter headings after sentence punctuation in prefaces and acknowledgments. A short signature without punctuation may send the whole section to translation too.
 - A long preface can still stop at a page break. If the last sentence appears unfinished, the converter queues the entire candidate so that a single sentence does not switch languages halfway through.
 - PDF contents and indexes also accept spaced dot leaders such as `Winter . . . . 5`. The heading and entries must still be identifiable. One trailing page number on its own line is ignored when comparing a title page with the metadata. The extracted numbers remain in the book.
 
@@ -330,7 +330,7 @@ For PDF, EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyri
 
 **Resuming a selection.** Use a new `temp_root` if you change the source, parser, target language, selection or chunk size, or switch between full and selective translation. With a complete cache, resuming a PDF needs no new extraction. Rerun conversion to restore missing copies, DOCX covers or local images in preserved PDF or Markdown sections from the original. After `--cleanup`, the rebuilt Markdown, selection plan and preserved images must match the saved records. Edits to preserved chunks, their copies or cached images stop conversion and merge without overwriting the edits.
 
-**Earlier PDF selections.** PDF selection rule 1 could include body text in a preserved preface or acknowledgments section. Rule 2 blocks resume, translation planning and merge for those old selections, including after `--cleanup`. Use a new `temp_root` and check the new preview. The original directory and translations stay intact. Existing full PDF translations can resume as before.
+**Earlier PDF selections.** PDF selection rules 1 and 2 could leave body text untranslated when a heading lost its formatting. Rule 3 blocks resume, translation planning and merge for those selections, even after `--cleanup`. Convert again in a new `temp_root` and check the preview. Leave the old directory, translations and fingerprint intact. Existing full PDF translations can resume as before.
 
 **Earlier Markdown and DOCX selections.** Use a new `temp_root` to convert a book selected under the earlier experimental rules. The old Markdown rules could mistake a number at the end of a sentence for a page number and leave that text untranslated. Your previous translations stay in the original directory. Full translations and EPUB runs can reuse their caches.
 

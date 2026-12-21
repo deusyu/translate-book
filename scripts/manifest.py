@@ -201,6 +201,11 @@ def preservation_digest(manifest, version, *, parser=None):
     if version == PDF_SELECTION:
         # Both Calibre and the optional Markdown parsers read the same PDF.
         payload.append(parser)
+        # A rule change can leave the plan schema unchanged. Relabeling an
+        # old fingerprint must not make its preserved copies safe to reuse.
+        rules = selection_rules(version)
+        if rules >= 3:
+            payload.append(rules)
     data = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 

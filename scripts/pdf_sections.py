@@ -11,18 +11,25 @@ from markdown_sections import heading_key
 from sections import CHAPTER_START, HtmlBook, mark_html
 
 
-RULES_VERSION = 2
+RULES_VERSION = 3
 _HEADING = re.compile(r"h[1-6]")
 _ANCHOR = re.compile(r"(?:calibre_link-|page_)\d+")
 _COVER = re.compile(r"images/[\w.-]+\.(?:jpe?g|png|gif|webp)", re.I)
 _NON_TEXT = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|<img\b[^>]*>|<!--.*?-->", re.I | re.S)
 _SECTION_START = re.compile(
-    r"(?:introduction|prologue|epilogue|afterword|about the authors?|part\s+\w+)\b"
+    r"(?:introduction|prologue|epilogue|afterword|about the authors?|part\s+(?!of\b)\w+"
+    r"|dedication|appendix|appendices|(?:translator|editor|author)['’]s (?:preface|foreword))\b"
     r"|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*(?:回|节|節|卷|部|篇)"
-    r"|(?:引言|导论|導論|绪论|緒論|楔子|序章|后记|後記|正文|尾声|尾聲|作者简介|作者簡介)",
+    r"|(?:引言|导论|導論|绪论|緒論|楔子|序章|序幕|后记|後記|正文|尾声|尾聲|作者简介|作者簡介"
+    r"|[献獻题題][辞辭词詞]|附[录錄]|(?:[译譯编編]者?|推[荐薦]|作者|原|自|代)序)",
     re.I,
 )
 _SENTENCE_END = re.compile(r"""[.?!。？！…]["'”’」』）)\]]*$""")
+_SENTENCE_BREAK = re.compile(r"""(?:[。！？!?]|\.(?!\d))["'”’」』）)\]]*\s*""")
+_PUBLICATION = re.compile(
+    r"^(?:©|copyright\b|isbn\b|all rights reserved\b|(?:published|printed|translated|edited|written|by)\b"
+    r"|版权所有|版權所有)|(?:\b(?:press|publishers?|edition|inc|ltd)|出版社)[.。]?$", re.I,
+)
 # A heading merged with the paragraph above (night.The Beginning), or
 # with the start of the sentence below (The Beginning At dawn ...).
 _JOINED_TITLE = re.compile(r"[a-z]{2}[.!?][A-Z]|^(?:[A-Z][a-z]*\s+){2}[A-Z]|^[IVXLCDM]+\s+[A-Z]")
@@ -114,20 +121,33 @@ def _uncertain(group, *, entries=False):
     return any(el.text().isdigit() for el in group[:-1])
 
 
-def _lost_boundary(lines, category):
+def _lost_boundary(lines, category, title=""):
     """When a heading loses its markup, translate the entire suspect range."""
     prose = category in ("preface", "acknowledgments")
     lines = [line for line in lines if line]
     for i, line in enumerate(lines):
-        if (markdown_sections.heading_category(line) or CHAPTER_START.match(line)
-                or _SECTION_START.match(line) or re.fullmatch(r"[IVXLCDM]+\.?", line)):
+        book_title = category == "titlepage" and i == 0 and heading_key(line) == heading_key(title)
+        if not book_title and (markdown_sections.heading_category(line) or CHAPTER_START.match(line)
+                               or _SECTION_START.match(line) or re.fullmatch(r"[IVXLCDM]+\.?", line)):
             return True
+        # A PDF reader may join a heading to both its preceding sentence and
+        # the following paragraph. Recheck each sentence, including after quotes.
+        for tail in _SENTENCE_BREAK.split(line)[1:]:
+            if CHAPTER_START.match(tail) or _SECTION_START.match(tail) or (prose and _JOINED_TITLE.match(tail)):
+                return True
         if prose:
             # A short line without punctuation can be a heading or signature.
             # Never keep a page ending mid-sentence, even after a long line.
             if (len(line) <= 72 or i == len(lines) - 1) and not _SENTENCE_END.search(line):
                 return True
-            if _JOINED_TITLE.search(line) or any(_SECTION_START.match(s) for s in re.split("[。！？]", line)[1:]):
+            if _JOINED_TITLE.search(line):
+                return True
+        elif i + 1 < len(lines):
+            # Short lines are normal for titles and imprints. An unmarked
+            # heading followed by prose is different from a title and byline.
+            following = lines[i + 1]
+            if (len(line) <= 72 and not _SENTENCE_END.search(line) and _SENTENCE_END.search(following)
+                    and not _PUBLICATION.search(line) and not _PUBLICATION.search(following)):
                 return True
     return False
 
@@ -136,7 +156,7 @@ def _title(group, metadata):
     if _uncertain(group):
         return False
     lines = [el.text() for el in group]
-    if CHAPTER_START.match(lines[0]) or _lost_boundary(lines[1:], "titlepage"):
+    if CHAPTER_START.match(lines[0]) or _lost_boundary(lines[1:], "titlepage", metadata.get("title", "")):
         return False
     if markdown_sections.heading_category(lines[0]) == "titlepage":
         return any(not line.isdigit() for line in lines[1:])
@@ -198,7 +218,7 @@ def parser_regions(text, categories, title, assets):
             if any(line.isdigit() or re.search(r"<br\b", line, re.I)
                    or re.fullmatch(r"(\*\*|__).+\1", line) for line in lines):
                 continue
-            if _lost_boundary([line.strip("*_ ") for line in lines], category):
+            if _lost_boundary([line.strip("*_ ") for line in lines], category, title):
                 continue
         yield start, end, category, reason
 
