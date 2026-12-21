@@ -118,14 +118,22 @@ reliable chapter links when the book has no explicit contents marker.
 Sections containing footnote definitions stay in the translation queue.
 If malformed HTML stops selection, report it and keep the user's selection.
 
-For DOCX, use the same names. The converter reads Word paragraph styles
-and explicit page breaks before Calibre converts the book. It looks for an
-opening image on its own page, opening title and credit styles, publication
-notices, bounded headings, and styled contents and index entries. A heading
-in ordinary text is insufficient. Only visible, saved entries can be kept.
-Word fields are not refreshed and page numbers may refer to the old layout.
-Check the preview for each requested category. If the user requests a page
-range or a section cannot be identified, explain the limits before proceeding.
+For DOCX, use the same names. For Strict Open XML, explain that selection
+requires a copy saved as a standard Word document. The converter reads Word
+styles, outline levels, page breaks and section breaks. It looks for a cover
+image on its own page, opening title and credit styles, publication notices,
+headings with a clear end to the section and styled contents and index entries.
+A heading in ordinary text is insufficient. Selection keeps the opening image
+in the document even if nothing matches. Word fields are not refreshed. Only
+visible, saved entries can be kept.
+
+Check the preview for each requested category. Report warnings about a manual
+page break followed by ordinary text in a preface or acknowledgments. The
+entire affected section stays in the translation queue. A Word section
+starting on the next, odd or even page can mark a boundary, as can the first
+styled contents, index or copyright entry. Acknowledgments after a body
+chapter can run to the end of the document. If the user requests a page range
+or a section cannot be identified, explain the limits before proceeding.
 
 Then run:
 
@@ -153,7 +161,8 @@ another directory or leave `temp_root` out.
 
 Keep the same selection when resuming. If the user changes it, use another
 `temp_root` so earlier translations and preserved originals stay intact.
-Use a new directory if the selection rules changed. Older full EPUB runs
+Use a new directory if the selection rules changed, including for DOCX
+selections made with the earlier experimental rules. Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier
 reader. After cleanup, a rebuild must match the recorded Markdown hash.
 To include previously omitted titles, start a fresh conversion in a new

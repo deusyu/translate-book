@@ -32,8 +32,12 @@ def style(key, name="", base="", props=""):
             f'<w:basedOn w:val="{base}"/><w:pPr>{props}</w:pPr></w:style>')
 
 
-def spans(content, styles="", categories=CATEGORIES):
-    body = ET.fromstring(f'<w:body {_NS}>{content}<w:sectPr/></w:body>')
+def section(kind):
+    return f'<w:sectPr><w:type w:val="{kind}"/></w:sectPr>'
+
+
+def spans(content, styles="", categories=CATEGORIES, final="<w:sectPr/>"):
+    body = ET.fromstring(f'<w:body {_NS}>{content}{final}</w:body>')
     definitions = ET.fromstring(f'<w:styles {_NS}>{styles}</w:styles>') if styles else None
     found = docx_sections.regions(body, definitions, categories)
     return [(a, b, kind) for a, b, kind, _ in found]
@@ -90,6 +94,55 @@ class DocxSectionTests(unittest.TestCase):
         for value in ("false", "0", "off"):
             doc = opening + p("Part", "Start", f'<w:pageBreakBefore w:val="{value}"/>')
             self.assertEqual(spans(doc, styles), [])
+
+    def test_cover_uses_the_start_type_of_the_following_section(self):
+        # The cover's own start type says nothing about where the title starts.
+        title = p("Birds", "Title") + p("Chapter I", "Heading1")
+        for final in ("<w:sectPr/>", section("nextPage"), section("oddPage"), section("evenPage")):
+            for start, cover in ((1, p(props=section("continuous"), tail=_IMAGE)),
+                                 (5, p(tail=_IMAGE) + p(props="<w:sectPr/>") + _START + p() + _END)):
+                with self.subTest(final=final, cover=cover):
+                    self.assertEqual(spans(cover + title, final=final),
+                                     [(0, 1, "cover"), (start, start + 1, "titlepage")])
+        for kind in ("continuous", "nextColumn"):
+            with self.subTest(kind=kind):
+                self.assertEqual(spans(p(props=section("oddPage"), tail=_IMAGE) + title,
+                                       final=section(kind)), [])
+        self.assertEqual(spans(p(tail=_IMAGE) + title, final=section("nextPage")), [])
+
+    def test_each_section_uses_its_own_properties_in_a_multi_section_document(self):
+        doc = (p(tail=_IMAGE, props=section("continuous"))
+               + p("Birds", "Title", section("evenPage"))
+               + p("Joy", "Author", section("continuous")) + p("2026", "Date"))
+        self.assertEqual(spans(doc), [(0, 1, "cover"), (1, 3, "titlepage")])
+
+    def test_section_break_excludes_the_unstyled_opening_of_the_next_section(self):
+        intro = p("Preface", "Heading1") + p("Once.", props="<w:sectPr/>")
+        next_part = p("Intro paragraph") + p("Chapter 1", "Heading1")
+        self.assertEqual(spans(intro + next_part), [(0, 2, "preface")])
+        self.assertEqual(spans(intro + next_part, final=section("continuous")), [(0, 3, "preface")])
+        self.assertEqual(spans(intro + next_part, final=section("nextColumn")), [(0, 3, "preface")])
+
+    def test_manual_break_inside_prose_never_copies_only_the_first_page(self):
+        for title in ("Preface", "前言", "致謝", "Acknowledgments"):
+            for pages in (p("One", tail=_BREAK) + p("Two"), p("One") + p("Two", props=_BEFORE),
+                          p("One") + p(tail=_BREAK) + p("Two"),
+                          p("One") + p("Two").replace("<w:r>", "<w:r>" + _BREAK)):
+                with self.subTest(title=title, pages=pages):
+                    self.assertEqual(spans(p(title, "Heading1") + pages + p("Next", "Heading1")), [])
+        doc = p("前言", "Heading1") + p("一", tail=_BREAK) + p("第一章", "Heading1")
+        self.assertEqual(spans(doc), [(0, 2, "preface")])
+
+    def test_break_inside_a_paragraph_leaves_the_whole_passage_for_translation(self):
+        pages = p("First.") + p("Left.", tail=_BREAK + "<w:t>Right.</w:t>")
+        doc = p("前言", "Heading1") + pages + p("Chapter 1", "Heading1") + p("Body.")
+        doc += p("Acknowledgments", "Heading1") + pages
+        body = ET.fromstring(f'<w:body {_NS}>{doc}</w:body>')
+        warnings = set()
+        self.assertEqual(docx_sections.regions(body, None, ["preface"], ambiguous_pages=warnings), [])
+        self.assertEqual(warnings, {"preface"})
+        self.assertEqual(docx_sections.regions(body, None, CATEGORIES, ambiguous_pages=warnings), [])
+        self.assertEqual(warnings, {"preface", "acknowledgments"})
 
     def test_prose_needs_a_top_level_heading_and_a_known_end(self):
         intro = p("Preface", "Heading1") + p("Once.")
@@ -149,8 +202,28 @@ class DocxSectionTests(unittest.TestCase):
         styles = style("TOC1", "Heading 1")
         self.assertEqual(spans(p("Part I", "TOC1") + p("Text."), styles), [])
 
-    def test_dedicated_notice_is_not_part_of_an_ambiguous_outer_section(self):
-        doc = p("Preface", "Heading1") + p("Text.") + p("© Publisher", "Copyright") + p("Body", "Heading1")
-        self.assertEqual(spans(doc, categories=["preface"]), [])
-        self.assertEqual(spans(doc), [(2, 3, "copyright")])
+    def test_specialized_entries_close_prose_without_joining_it(self):
+        for style_id, kind in (("TOC1", "contents"), ("Index1", "index"), ("Copyright", "copyright")):
+            with self.subTest(style=style_id):
+                doc = p("Preface", "Heading1") + p("Text.") + p("Entry", style_id) + p("Body", "Heading1")
+                self.assertEqual(spans(doc, categories=["preface"]), [(0, 2, "preface")])
+                self.assertEqual(spans(doc, categories=[kind]), [(2, 3, kind)])
+                self.assertEqual(spans(doc), [(0, 2, "preface"), (2, 3, kind)])
         self.assertEqual(spans(p("Copyright", "Heading1") + p("© Publisher", "Copyright")), [(1, 2, "copyright")])
+
+    def test_only_clear_closing_acknowledgments_can_run_to_the_end(self):
+        chapter = p("第一章", "Heading1") + p("正文。")
+        thanks = p("致谢", "Heading1") + p("感谢。") + p("谢谢。")
+        for final in ("", "<w:sectPr/>", section("oddPage")):
+            with self.subTest(final=final):
+                self.assertEqual(spans(chapter + thanks + p() + _END, final=final), [(2, 5, "acknowledgments")])
+        self.assertEqual(spans(p("Preface", "Heading1") + p("Text.") + thanks), [(0, 2, "preface")])
+        for doc in (thanks, p("Part 1", "Heading1") + thanks,
+                    chapter + thanks + p("Chapter II"), chapter + thanks + p("Next", props=_BEFORE),
+                    chapter + p("Copyright", "Heading1") + p("Publisher"),
+                    chapter + p("Preface", "Heading1") + p("Text.")):
+            with self.subTest(doc=doc):
+                self.assertEqual(spans(doc), [])
+
+    def test_end_of_body_properties_do_not_turn_an_image_into_a_cover(self):
+        self.assertEqual(spans(p(tail=_IMAGE) + p(tail=_BREAK)), [])

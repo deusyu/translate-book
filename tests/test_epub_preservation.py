@@ -59,7 +59,7 @@ class SelectionRequestTests(unittest.TestCase):
         book.write_bytes(b"Book")
         identity = convert.run_identity(book, "zh", preserve_sections=["contents"], chunk_size=900)
         self.assertEqual(identity["version"], 5)
-        self.assertEqual(identity["section_rules"], 1)
+        self.assertEqual(identity["section_rules"], 2)
         self.assertEqual(identity["chunk_size"], 900)
         self.assertIsNone(convert._fingerprint_problem(identity))
         for field, value in (("parser", "docling"), ("preserve_sections", []), ("section_rules", True),

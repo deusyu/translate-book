@@ -94,6 +94,15 @@ class DocxInputTests(unittest.TestCase):
                     docx_input.marked_copy(source, target, ["contents"])
                 self.assertFalse(target.exists())
 
+    def test_strict_ooxml_gives_a_specific_recovery_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "book.docx", Path(tmp) / "selected.docx"
+            strict = b"http://purl.oclc.org/ooxml/wordprocessingml/main"
+            write_docx(source, document().replace(W.encode(), strict))
+            with self.assertRaisesRegex(ValueError, "Strict OOXML.*Word Document"):
+                docx_input.marked_copy(source, target, ["contents"])
+            self.assertFalse(target.exists())
+
 
 @process_guard.needs("pandoc")
 class DocxConversionTests(unittest.TestCase):
@@ -194,9 +203,48 @@ class DocxConversionTests(unittest.TestCase):
     def test_no_match_reports_it_and_copies_nothing(self):
         self.categories = ["acknowledgments"]
         self.assertIn("acknowledgments: no reliable match", self.convert())
+        self.assertIn("--docx-no-cover", self.calls[0])
+        self.assertIn("images/photo.png", (self.temp / "input.md").read_text())
         self.assertFalse(any(self.temp.glob("output_chunk*.md")))
         self.assertIn("The story begins.", (self.temp / "input.md").read_text())
         self.assertIn("different DOCX selection", self.convert("--chunk-size", "900", success=False))
+
+    def test_ambiguous_page_warning_survives_a_second_match_and_resume(self):
+        xml = (f'<w:document xmlns:w="{W}"><w:body>'
+               '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Preface</w:t></w:r></w:p>'
+               '<w:p><w:r><w:t>One.</w:t><w:br w:type="page"/></w:r></w:p>'
+               '<w:p><w:r><w:t>Two.</w:t></w:r></w:p>'
+               '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>序言</w:t></w:r></w:p>'
+               '<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>本篇保留。</w:t></w:r></w:p>'
+               '<w:p><w:r><w:t>Story.</w:t></w:r></w:p><w:sectPr/></w:body></w:document>')
+        write_docx(self.source, xml.encode())
+        self.original = self.source.read_bytes()
+        self.categories = ["preface"]
+        for log in (self.convert(), self.convert()):
+            self.assertIn("preface: ambiguous page break", log)
+            self.assertIn("preface: chunk0002", log)
+        self.assertEqual(len(self.calls), 1)
+        plan = run_state.plan(str(self.temp))
+        self.assertEqual(plan["preserved_chunk_ids"], ["chunk0002"])
+        kept = (self.temp / "output_chunk0002.md").read_text()
+        self.assertIn("本篇保留。", kept)
+        pending = "".join((self.temp / (k + ".md")).read_text() for k in plan["translation_chunk_ids"])
+        for phrase in ("Preface", "One.", "Two.", "Story."):
+            self.assertIn(phrase, pending)
+            self.assertNotIn(phrase, kept)
+
+    def test_previous_docx_rules_cannot_resume_or_merge(self):
+        self.convert()
+        path = self.temp / convert.SOURCE_FINGERPRINT_FILE
+        record = json.loads(path.read_text())
+        self.assertEqual(record["section_rules"], 2)
+        path.write_text(json.dumps(dict(record, section_rules=1)))
+        before = {p: p.read_bytes() for p in self.temp.iterdir() if p.is_file()}
+        self.assertIn("different DOCX selection", self.convert(success=False))
+        with self.assertRaisesRegex(ValueError, "DOCX section rule version"):
+            manifest.validate_for_merge(str(self.temp))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.temp.iterdir() if p.is_file()})
+        self.assertEqual(len(self.calls), 1)
 
     def test_page_removal_flags_cannot_change_a_selection(self):
         for option in ("--strip-page-numbers", "--detect-page-numbers"):

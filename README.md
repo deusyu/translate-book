@@ -160,14 +160,16 @@ Preserved chunks stay in order, with their extracted images. They bypass transla
 
 For an unmarked printed contents page, look for a heading such as “Contents”, “目录”, “目錄” or “目次” followed only by chapter links to at least three distinct later targets. Labels such as “Chapter I”, “第一章” and “第2章” work. Sections containing footnote definitions stay in the translation queue. If the extracted HTML has duplicate attributes or unclosed or mismatched tags, selection stops. Full translation can still use Pandoc’s tolerant reader.
 
-**DOCX.** The converter reads Word paragraph styles (including inherited styles), outline levels and explicit page breaks. You cannot select by page number. When you select sections, Calibre keeps the opening cover image in the document. The default full conversion is unchanged.
+**DOCX.** The converter reads Word paragraph styles (including inherited styles), outline levels, page breaks and section breaks. You cannot select by page number. For Strict Open XML files, first save a copy as a standard Word document (.docx). Selective conversion keeps the opening image in the document even if no section matches.
 
 | Section | What the converter looks for in Word |
 |---|---|
-| Cover (`cover`) | One image alone at the start, separated from the next content by a page break |
+| Cover (`cover`) | One image alone at the start, followed by an explicit page break or a section starting on a new page |
 | Title page (`titlepage`) | An opening `Title` and any consecutive `Subtitle`, `Author` or `Date` paragraphs on the same page |
 | Contents (`contents`) and index (`index`) | Consecutive entries styled `TOC 1`–`TOC 9` or `Index 1`–`Index 9`, including styled entries in a Word contents control |
-| Preface (`preface`), acknowledgments (`acknowledgments`) and copyright (`copyright`) | An English or Chinese top-level heading such as “Foreword” or “致谢” followed by text with a clear end, such as the next top-level heading or a page break. Paragraphs with the `Copyright` style also qualify. |
+| Preface (`preface`), acknowledgments (`acknowledgments`) and copyright (`copyright`) | An English or Chinese top-level heading such as “Foreword” or “致谢” followed by text. The next top-level heading, a section starting on a new page or the first styled contents, index or copyright entry can mark the end. A copyright page can also end at a page break. Paragraphs styled `Copyright` qualify on their own. |
+
+Word’s Next Page, Odd Page and Even Page section breaks start a new page. Continuous and Next Column breaks do not. If ordinary text follows a manual page break in a preface or acknowledgments, the preview warns you and the whole section stays in the translation queue. Acknowledgments after a body chapter can run to the end of the document.
 
 Word’s automatic table of contents and index retain only their saved, visible entries. The converter does not refresh fields. To pick up changes, update the fields in Word and save the document first. Plain text that just says “Preface” or “Index” is insufficient. Check the preview for any sections that are still queued for translation.
 
@@ -286,6 +288,8 @@ For EPUB or DOCX, add `--preserve-sections cover titlepage copyright contents pr
 
 **Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. A missing preserved DOCX cover image can also be restored. Conversion and merge stop if its bytes have changed.
 
+**Earlier DOCX selections.** Use a new `temp_root` for selections made with the earlier experimental DOCX rules. Full translations and EPUB runs are unaffected by this change.
+
 **Older EPUB runs.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules.
 
 #### Formula- and table-heavy PDFs: convert Markdown instead (optional)
@@ -403,7 +407,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `scripts/merge_meta.py` | Batch-boundary merge: sub-agent observations → canonical glossary |
 | `scripts/run_state.py` | Selective re-translation planner and `run_state.json` recorder |
 | `scripts/sections.py` | EPUB section detection and shared checks on section boundaries |
-| `scripts/docx_sections.py` | Detect DOCX sections from Word styles, headings and page breaks |
+| `scripts/docx_sections.py` | Detect DOCX sections from Word styles, headings, page breaks and section breaks |
 | `scripts/docx_input.py` | Mark section boundaries in a temporary DOCX copy for Calibre |
 | `scripts/bilingual.py` | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | `scripts/merge_and_build.py` | Merge chunks → HTML → DOCX/EPUB/PDF |

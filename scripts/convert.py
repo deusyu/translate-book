@@ -2703,9 +2703,10 @@ def _docx_html(source, scratch, identity, metadata):
 
     calibre = require_calibre()
     work = scratch.make_dir("docx")
+    ambiguous_pages = set()
     book, markers = docx_input.marked_copy(
         copy_source(source, scratch, identity), os.path.join(work, "selected.docx"),
-        identity["preserve_sections"])
+        identity["preserve_sections"], ambiguous_pages=ambiguous_pages)
     htmlz = os.path.join(work, "input.htmlz")
     if not convert_to_htmlz(book, htmlz, calibre, keep_docx_cover=True):
         raise ValueError("Cannot convert selected DOCX to HTMLZ.")
@@ -2713,7 +2714,7 @@ def _docx_html(source, scratch, identity, metadata):
     if not html:
         raise ValueError("No HTML in the converted DOCX.")
     metadata.update(extract_metadata_from_htmlz(work))
-    return html, images, markers
+    return html, images, markers, ambiguous_pages
 
 
 def _save_docx_images(temp_dir, images, plan):
@@ -2745,7 +2746,7 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, docx
     spans, images = [], None
     format_name = SELECTION_FORMATS[selection["version"]]
     if selection["version"] == DOCX_SELECTION:
-        html, images, markers = docx_source()
+        html, images, markers, ambiguous_pages = docx_source()
         options = {"docx_markers": (markers, spans)}
     else:
         html = os.path.join(temp_dir, "input.html")
@@ -2778,6 +2779,8 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, docx
     # The manifest schema is stable across changes to section detection.
     plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions}
     if selection["version"] == DOCX_SELECTION:
+        if ambiguous_pages:
+            plan["ambiguous_page_breaks"] = sorted(ambiguous_pages)
         for start, end, category, _ in spans:
             if category == "cover":
                 # A DOCX cover is a single embedded image. Hash its actual
@@ -3008,6 +3011,9 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         for category in plan["categories"]:
             ids = [key for key, item in kept.items() if item["category"] == category]
             print(f"  {category}: " + (", ".join(ids) or "no reliable match; left for translation"))
+        for category in plan.get("ambiguous_page_breaks", []):
+            print(f"  Warning: {category}: ambiguous page break. "
+                  "Each affected section will be translated in full.")
     return len(chunk_files)
 
 

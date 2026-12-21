@@ -8,7 +8,7 @@ from typing import NamedTuple
 import unicodedata
 
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 _IMAGE_REFS = {
     "{http://schemas.openxmlformats.org/drawingml/2006/main}blip": "embed",
     "{urn:schemas-microsoft-com:vml}imagedata": "id",
@@ -53,6 +53,7 @@ class _Block(NamedTuple):
     role: str
     label: str
     page_before: bool
+    section_before: bool
 
 
 def _single_picture(node):
@@ -124,7 +125,8 @@ class _Reader:
                     before = True
             elif node.tag == w + "t" and node.text and node.text.strip():
                 if after:
-                    role = "blocked"  # a paragraph straddling two pages cannot be split
+                    # An XML paragraph cannot be divided between two ranges.
+                    role = "split_text" if role in ("text", "split_text") else "blocked"
                 words.append(node.text)
             elif node.tag in (w + "drawing", w + "pict"):
                 pictures += 1
@@ -135,8 +137,8 @@ class _Reader:
                               "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath",
                               "{http://schemas.openxmlformats.org/drawingml/2006/main}t"):
                 role = "blocked"
-        if role == "blocked":
-            return "blocked", "", before, after
+        if role in ("blocked", "split_text"):
+            return role, "", before, after
         if pictures:
             return ("image" if pictures == 1 and not words else "blocked"), "", before, after
         if not words:
@@ -164,23 +166,53 @@ class _Reader:
                 return False
         return entries
 
+    def section_pages(self, body):
+        """Indices where a Word section starts on a new page.
+
+        A paragraph's sectPr ends that section, but its type describes how
+        that section *started*. Read the next sectPr for the following one.
+        The final section uses the body's trailing sectPr, defaulting to
+        nextPage even when Word omitted that element.
+        """
+        w = self.w
+        start = 0
+        for i, node in enumerate(body):
+            if node.tag == w + "p":
+                props = node.find(f"{w}pPr/{w}sectPr")
+                if props is None:
+                    continue
+            elif node.tag == w + "sectPr":
+                props = node
+            else:
+                continue
+            if start and self.value(props, "type") in ("", "nextPage", "oddPage", "evenPage"):
+                yield start
+            start = i + 1
+        if 0 < start < len(body):
+            yield start
+
     def blocks(self, body):
         w = self.w
-        before = False
+        pages = set(self.section_pages(body)) if body.tag == w + "body" else set()
+        before = section = False
         for i, node in enumerate(body):
+            if i in pages:
+                before = section = True
+            if node.tag == w + "sectPr" and i == len(body) - 1:
+                continue
             if node.tag in (w + "bookmarkStart", w + "bookmarkEnd"):
                 continue
             if node.tag == w + "p":
                 role, label, start, end = self.paragraph(node)
                 before |= start
                 if role:
-                    yield _Block(i, role, label, before)
-                    before = False
+                    yield _Block(i, role, label, before, section)
+                    before = section = False
                 before |= end
             else:
                 control = node.tag == w + "sdt" and body.tag == w + "body" and self.toc_control(node)
-                yield _Block(i, "toc_control" if control else "blocked", "", before)
-                before = False
+                yield _Block(i, "toc_control" if control else "blocked", "", before, section)
+                before = section = False
 
 
 def _list_title(block, category):
@@ -188,8 +220,35 @@ def _list_title(block, category):
     return (block.role == style or block.role.startswith("heading")) and block.label in _LABELS[category]
 
 
-def regions(body, styles, categories):
-    """Return ordered (start, exclusive end, category, reason) body-child ranges."""
+def _prose_end(blocks, i, category, top, has_body, ambiguous_pages):
+    """Require the entire passage to have a reliable end before copying it."""
+    roles = ("text", "copyright") if category == "copyright" else ("text",)
+    end = i + 1
+    while end < len(blocks) and blocks[end].role in roles and not blocks[end].page_before:
+        end += 1
+    if end == len(blocks):
+        if category == "acknowledgments" and has_body:
+            return end
+        return None
+    boundary = blocks[end]
+    if boundary.section_before or boundary.role in (top, "toc_title", "index_title", "toc_control",
+                                                    "contents", "index", "copyright"):
+        return end
+    if category == "copyright":
+        return end if boundary.page_before else None
+    # This may be the next page of the very same passage, or the start
+    # of unstyled body text. Never preserve just the first page.
+    if ambiguous_pages is not None and boundary.role in ("text", "split_text"):
+        ambiguous_pages.add(category)
+    return None
+
+
+def regions(body, styles, categories, *, ambiguous_pages=None):
+    """Return ordered (start, exclusive end, category, reason) body-child ranges.
+
+    Optionally collect the requested categories skipped over ambiguous page
+    breaks. A second match of the same category can still be preserved.
+    """
     blocks = list(_Reader(body, styles).blocks(body))
     selected = set(categories)
     found = []
@@ -213,6 +272,7 @@ def regions(body, styles, categories):
     # A heading inside a chapter can be a discussion of a preface or the
     # index. Only a top-level heading can open a section of ordinary prose.
     top = min((b.role for b in blocks if b.role.startswith("heading")), default=None)
+    has_body = False
     while i < n:
         block = blocks[i]
         j = i + 1
@@ -229,13 +289,12 @@ def regions(body, styles, categories):
         elif block.role == top:
             category = next((k for k in ("preface", "acknowledgments", "copyright")
                              if block.label in _LABELS[k]), None)
+            if (j < n and blocks[j].role == "text"
+                    and not any(block.label in labels for labels in _LABELS.values())):
+                has_body = True
             if category in selected:
-                roles = ("text", "copyright") if category == "copyright" else ("text",)
-                end = i + 1
-                while end < n and not blocks[end].page_before and blocks[end].role in roles:
-                    end += 1
-                if end > i + 1 and end < n and (blocks[end].page_before or blocks[end].role in
-                                                (top, "toc_title", "index_title", "toc_control")):
+                end = _prose_end(blocks, i, category, top, has_body, ambiguous_pages)
+                if end is not None and end > j:
                     j = end
                     add(i, j, category, "DOCX heading and closed section")
         i = j

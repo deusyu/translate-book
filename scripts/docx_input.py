@@ -61,7 +61,7 @@ def _mark(xml, count, regions, nonce):
     return b"".join(parts)
 
 
-def marked_copy(source, target, categories):
+def marked_copy(source, target, categories, *, ambiguous_pages=None):
     """Return the DOCX Calibre should read and the expected marker sequence."""
     try:
         with zipfile.ZipFile(source) as book:
@@ -70,11 +70,14 @@ def marked_copy(source, target, categories):
                 raise ValueError("Missing or ambiguous DOCX document or styles")
             xml = book.read(_DOCUMENT)
             root = ET.fromstring(xml)
+            if root.tag == "{http://purl.oclc.org/ooxml/wordprocessingml/main}document":
+                raise ValueError("DOCX selection does not support Strict OOXML. "
+                                 "Save a copy as Word Document (.docx) and try again.")
             bodies = root.findall(f"{{{_WORD}}}body")
             if root.tag != f"{{{_WORD}}}document" or len(bodies) != 1:
                 raise ValueError("Cannot identify a single Word document body for DOCX selection")
             styles = ET.fromstring(book.read(_STYLES)) if _STYLES in names else None
-            regions = docx_sections.regions(bodies[0], styles, categories)
+            regions = docx_sections.regions(bodies[0], styles, categories, ambiguous_pages=ambiguous_pages)
             if not regions:
                 return source, None
             nonce = "TBSECTION" + secrets.token_hex(16).upper()

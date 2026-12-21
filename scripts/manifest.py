@@ -206,12 +206,20 @@ def _check_preservation(manifest, identity):
     from sections import CATEGORIES
     plan = manifest["preservation"]
     keys = {"version", "categories", "chunks"}
-    if (not isinstance(plan, dict) or set(plan) not in (keys, keys | {"cover_image"})
+    optional = {"cover_image", "ambiguous_page_breaks"}
+    if (not isinstance(plan, dict) or not keys <= set(plan) <= keys | optional
             or type(plan["version"]) is not int or plan["version"] != 1
             or not isinstance(plan["chunks"], dict) or not plan["categories"]
             or not isinstance(plan["categories"], list)
             or plan["categories"] != [k for k in CATEGORIES if k in plan["categories"]]):
         raise ValueError("manifest.json: invalid preservation plan")
+    if "ambiguous_page_breaks" in plan:
+        warnings = plan["ambiguous_page_breaks"]
+        if (not isinstance(warnings, list) or not warnings
+                or warnings != [k for k in ("acknowledgments", "preface")
+                                if k in plan["categories"] and k in warnings]
+                or identity is not None and identity["version"] != DOCX_SELECTION):
+            raise ValueError("manifest.json: invalid DOCX page break warnings")
     hashes = {entry["id"]: entry["source_hash"] for entry in manifest["chunks"]}
     for key, decision in plan["chunks"].items():
         if (not hashes.get(key) or not isinstance(decision, dict)
