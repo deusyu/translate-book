@@ -47,7 +47,7 @@ Determine the following from the user's message:
 - **concurrency**: Number of parallel sub-agents per batch (default: `8`)
 - **temp_root**: Optional directory in which to create the temp directory
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
-- **preserve_sections**: For EPUB, DOCX or Markdown input, sections to leave in the source language. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
+- **preserve_sections**: Sections to leave in the source language for PDF, EPUB, DOCX or Markdown input. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
 - **export_name**: Optional filename stem for user-facing output aliases
 - **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
 - **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
@@ -87,9 +87,6 @@ escape `"` as `\"` and `\` as `\\`, as JSON requires:
   Honor specific choices first. For example, if the user names only the
   index, put only `index` in the list. Do not include introductions under
   prefaces. The reader's navigation still comes from the final headings.
-  For PDF input, leave the list empty even when a parser is selected. If
-  the user asks for section selection, explain before proceeding that
-  they can supply a separately extracted Markdown file.
 - `bilingual` — the user's `bilingual`. When it is `true`, `convert.py` puts a
   paragraph marker line such as `<!-- tb:0001.002 -->` above each paragraph of
   the chunks it splits, which the bilingual page of Step 7 pairs by, and
@@ -151,6 +148,22 @@ Spaces alone and single periods do not mark page numbers.
 Check the preview for missed sections. Ambiguous passages and sections
 containing footnote definitions stay in the translation queue.
 
+For PDF, use the same seven names. Calibre reflows the pages. The converter
+looks for English or Chinese headings and page anchors in that text. It
+recognizes an opening title page by its label or a match with the book's
+metadata. An isolated opening picture needs a cover label. If the alt text
+is empty, a confirmed title page must follow the picture immediately.
+Contents and index entries need evidence
+such as page references or links to distinct targets.
+
+Check the preview carefully. A section can stop at a page boundary, and
+headings lost during extraction can leave part of a section in the queue.
+If the request specifies physical page numbers, explain that selection
+works by section. The original PDF bookmarks are not carried over.
+For a scan without readable text, discuss OCR with the user. With a PDF
+parser selected below, the converter looks for sections in the parser's
+Markdown. Check for flattened headings and missing images before translating.
+
 Then run:
 
 ```bash
@@ -175,7 +188,7 @@ and run again. `temp_root` may contain only letters, digits, `.`, `_`, `-` and
 `/`. If the user's directory has other characters, such as spaces, ask for
 another directory or leave `temp_root` out.
 
-Keep the same selection when resuming. If the user changes it, use another
+Keep the same selection and PDF parser when resuming. If either changes, use another
 `temp_root` so earlier translations and preserved originals stay intact.
 Use a new directory if the selection rules changed, including for DOCX or
 Markdown selections made with the earlier experimental rules. Older full EPUB runs
@@ -251,7 +264,8 @@ current temp directory themselves. Ask which they want and stop; once they
 have answered, set `parser` in the request to `mineru` or `marker` and run
 Step 2 again. If the document has no inline math, continue.
 
-Only PDF input uses automatic page-number removal. By default EPUB, DOCX
+Only full PDF translation through Calibre uses automatic page-number removal.
+By default EPUB, DOCX
 and Markdown keep every standalone number (chapter, verse or exercise
 numbers). Section preservation is incompatible with the page-number flags.
 Keep the numbers when preserving sections. For full translation only, if an EPUB
@@ -267,7 +281,7 @@ python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json --d
 
 The temp directory contains:
 
-- `input.html` (Calibre input only), `input.md` — intermediate files
+- `input.md` and, for Calibre runs that cache HTML, `input.html` — intermediate files
 - `chunk0001.md`, `chunk0002.md`, ... — source chunks for translation
 - `manifest.json` — chunk manifest for tracking and validation
 - `source_fingerprint.json` — the source file's path, size and SHA-256, with the parser and target language the temp dir was made with
@@ -302,12 +316,13 @@ with your file-listing tool, for example with the pattern
 `<temp_dir>/chunk*.md`, and leave out `output_chunk*.md`. The selective
 re-translation plan below decides which chunks actually need work.
 
-For EPUB, DOCX or Markdown selection, read the keys of `preservation.chunks` in
+For any selection, read the keys of `preservation.chunks` in
 `manifest.json`. These chunks already have exact local output copies.
 Exclude them from glossary sampling, translation, retries, heading edits,
 meta checks and spot fixes. To restore a missing copy, run Step 2 again
 with the same request. That can also restore a preserved DOCX cover or a
-local image in a preserved Markdown section if the original is available.
+local image in a preserved PDF or Markdown section if the original is available.
+PDF recovery may need to run the same parser again.
 If a preserved source, copy or cached image changed, report the conflict
 and stop. Never empty or overwrite these files.
 

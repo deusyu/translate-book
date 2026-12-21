@@ -59,7 +59,7 @@ Each chunk selected for translation gets its own independent subagent with a fre
 - **Python 3.9+** (the `/usr/bin/python3` that comes with Xcode's Command Line Tools on macOS, 3.9.6, works) with:
   - `pypandoc` — optional (`pip install pypandoc`); without it the `pandoc` binary is called directly
   - `beautifulsoup4` — optional, for better TOC generation (`pip install beautifulsoup4`)
-- **A layout-aware PDF parser** — optional, only to pre-extract formula- and table-heavy PDFs to Markdown; supported parsers are listed in [Step 1](#step-1-convert)
+- **A layout-aware PDF parser** — optional for extracting Markdown from PDFs with complex tables, formulas or scans. See [Step 1](#step-1-convert) for supported parsers.
 
 ## Quick Start
 
@@ -148,11 +148,11 @@ In OpenCode, mention `@translate-book` in the request.
 
 The skill handles the full pipeline automatically — convert, chunk, translate in parallel, validate, merge, and build all output formats.
 
-#### Keep parts of an EPUB, DOCX or Markdown book in the original language
+#### Keep parts of a PDF, EPUB, DOCX or Markdown book in the original language
 
 > Translate `book.docx` into Chinese. Keep the cover, title page, copyright page and index in English. Translate the preface too. Show me the selection first.
 
-Full translation remains the default. You can keep sections in their original language for EPUB, DOCX and Markdown. PDF input supports full translation only, even when you choose a parser. To select sections from a PDF, first extract it to Markdown and use the resulting file as input. Ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
+Full translation remains the default. Ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
 
 Preserved chunks stay in order, with their extracted images. They bypass translation, glossary sampling, neighboring excerpts and figure recognition. The bilingual page shows shared originals once where links and footnotes allow it. Conversion can reflow the layout or omit pages. A separate cover image for EPUB export still uses the cover option.
 
@@ -187,6 +187,28 @@ To preview the same selection manually, run the converter from the repository ro
 
 ```bash
 python3 scripts/convert.py book.md --olang zh --preserve-sections cover titlepage contents preface
+```
+
+**PDF.** By default, the converter uses headings or page-start anchors that survive Calibre’s HTMLZ conversion to identify short sections in English or Chinese. Check the preview. Text with uncertain boundaries stays in the translation queue. You cannot select physical page numbers or retain the original layout. Keeping a printed contents page does not copy PDF bookmarks. Reader navigation depends on which headings survive extraction.
+
+An opening image must stand alone and have `Cover` or `封面` as its alt text. If the alt text is empty, the image must occupy a separate page followed by a recognized title page. A title page needs a heading such as `Title Page` or `扉页` followed by credits, or a book title and any author credit that match the PDF metadata. The filename alone is insufficient.
+
+A page break can end the recognized portion of a longer preface. If another heading appears to have merged into the same section, the converter leaves that section for translation. Contents and index entries follow the page reference and link checks above. PDF selection keeps standalone numbers, including printed page numbers.
+
+```bash
+python3 scripts/convert.py guide.pdf --olang zh --preserve-sections cover titlepage contents preface
+```
+
+If Calibre extracts no readable text, selective conversion stops and suggests OCR. For image-only scans, use OCR first or choose a parser that can extract text. With `--request`, set `parser` to `mineru`, `marker` or `docling` alongside `preserve_sections`. The Markdown rules above apply to the result. Save this example as `translate-book-request.json` and run `python3 scripts/convert.py --request translate-book-request.json`.
+
+```json
+{
+  "input": "guide.pdf",
+  "target_lang": "zh",
+  "temp_root": "marker-work",
+  "parser": "marker",
+  "preserve_sections": ["cover", "titlepage", "contents", "preface"]
+}
 ```
 
 ### 3. Find your outputs
@@ -300,9 +322,9 @@ By default the working directory is `{book_name}_temp/` under the current direct
 
 The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
 
-For EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
+For PDF, EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
 
-**Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. If a preserved DOCX cover or a local image in a preserved Markdown section is missing, conversion can restore it from the original. Changes to these cached images stop conversion and merge.
+**Resuming a selection.** Use a new `temp_root` if you change the source, parser, target language, selection or chunk size, or switch between full and selective translation. With a complete cache, resuming a PDF needs no new extraction. Rerun conversion to restore missing copies, DOCX covers or local images in preserved PDF or Markdown sections from the original. After `--cleanup`, the rebuilt Markdown, selection plan and preserved images must match the saved records. Edits to preserved chunks, their copies or cached images stop conversion and merge without overwriting the edits.
 
 **Earlier Markdown and DOCX selections.** Use a new `temp_root` to convert a book selected under the earlier experimental rules. The old Markdown rules could mistake a number at the end of a sentence for a page number and leave that text untranslated. Your previous translations stay in the original directory. Full translations and EPUB runs can reuse their caches.
 
@@ -333,7 +355,7 @@ Any parser works if its Markdown follows these conventions:
 
 All of them download ML models on first run, their CLIs change between versions (check `--help` if a flag is rejected), and their licenses differ. If the Markdown still contains a parser's placeholder for a dropped formula or image (`<!-- formula-not-decoded -->`, `<!-- image -->`), `convert.py` warns: re-extract with the flag the warning names before translating. For documents with inline math, use MinerU or Marker: docling keeps display formulas only, and `convert.py` warns when it finds several display formulas but no inline math.
 
-YAML front matter (`title`, `author`, `lang`) fills `config.txt` and is not sent for translation; without it, a leading `#` heading becomes `original_title`. The temp dir is named after the Markdown file, so `paper.md` maps to `paper_temp/`. If that dir was built from `paper.pdf`, `convert.py` stops on the source-fingerprint mismatch: convert under another `--temp-root`, or delete the old temp dir if you no longer need it. `--strip-page-numbers` and `--detect-page-numbers` only apply to Calibre input.
+YAML front matter (`title`, `author`, `lang`) fills `config.txt` and is not sent for translation; without it, a leading `#` heading becomes `original_title`. The temp dir is named after the Markdown file, so `paper.md` maps to `paper_temp/`. If that dir was built from `paper.pdf`, `convert.py` stops on the source-fingerprint mismatch: convert under another `--temp-root`, or delete the old temp dir if you no longer need it. `--strip-page-numbers` and `--detect-page-numbers` only apply to full translations with Calibre.
 
 At build time Pandoc renders `$...$` / `$$...$$` as MathML, so formulas are typeset in `book.html` and `book.pdf`, and in `book.epub` on readers that support MathML. Calibre's DOCX output cannot typeset MathML: formulas appear there as flattened text followed by their TeX source.
 
@@ -415,7 +437,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 |------|---------|
 | `SKILL.md` | Agent skill definition — orchestrates the full pipeline |
 | `.claude-plugin/marketplace.json` | Plugin marketplace manifest for Claude Code and GitHub Copilot CLI (single plugin, source `./`) |
-| `scripts/convert.py` | PDF/DOCX/EPUB → Markdown chunks via Calibre HTMLZ; Markdown input skips Calibre |
+| `scripts/convert.py` | Split books into Markdown chunks via Calibre HTMLZ, a PDF parser or direct Markdown import |
 | `scripts/manifest.py` | Chunk manifest: SHA-256 tracking and merge validation |
 | `scripts/glossary.py` | Glossary management: per-chunk term tables for consistent terminology |
 | `scripts/chunk_context.py` | Read-only previous/next chunk excerpts for sub-agent prompts |
@@ -426,6 +448,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `scripts/docx_sections.py` | Detect DOCX sections from Word styles, headings, page breaks and section breaks |
 | `scripts/docx_input.py` | Mark section boundaries in a temporary DOCX copy for Calibre |
 | `scripts/markdown_sections.py` | Detect covers, titles, section boundaries and contents links in imported Markdown |
+| `scripts/pdf_sections.py` | Identify PDF sections from headings and page anchors in Calibre HTMLZ |
 | `scripts/bilingual.py` | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | `scripts/merge_and_build.py` | Merge chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre wrapper for format conversion |
@@ -450,7 +473,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `unexpected file 'chunk1.md'` (or another chunk-like name) | A file in the temp dir looks like a chunk but is not named like `chunk0001.md`. Rename or move it in your file manager rather than in a shell command, since its name may hold shell syntax |
 | `source_fingerprint.json cannot be read`, or `... is not empty and holds no translate-book conversion` | The temp dir holds something `convert.py` cannot tie to this book: a fingerprint that does not parse or lacks a field, or files it did not write. It changes nothing there; convert under another `--temp-root` |
 | `... parsed already exists` | A `parsed/` directory that this run did not create is in the temp dir. `convert.py` neither uses nor changes it; rename or move it, then run again |
-| PDF formulas/tables garbled after conversion | Extract the PDF with a parser from the table in [Step 1](#step-1-convert), delete the old temp dir, and run `convert.py` on the `.md` |
+| PDF formulas or tables look garbled | Choose a parser from [Step 1](#step-1-convert) and use a new `temp_root`. You can also extract Markdown yourself and convert the `.md` file under a new `--temp-root`. |
 | `formula(s) were not decoded` / `image(s) were exported as placeholders` | The parser dropped that content — re-extract with the flag the warning names, delete the temp dir, and run `convert.py` again |
 | `display formula(s) but no inline math` | The parser turned inline math into plain text (docling's standard pipeline does) — re-extract with MinerU or Marker, delete the temp dir, and run `convert.py` again. If the document has no inline math, ignore it |
 | `pandoc left N formula(s) as raw TeX` | pandoc could not parse that LaTeX, so the formula shows as `$$...$$` text — fix it in the `output_chunk*.md` holding the snippet the warning prints, then run `merge_and_build.py` again |
@@ -465,7 +488,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | A few passages need fixing after the build | Fix the affected `output_chunkNNNN.md` instead of `output.md`, then re-run `merge_and_build.py` (see [Step 3](#step-3-merge--build)) |
 | Changed title/template/assets but output didn't update | Run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`, then re-run `merge_and_build.py` |
 | `--delete-outputs` left files and exited with an error | It deletes only the outputs a build recorded, and only while they are unchanged; it names every file it left and why. Delete or move those files yourself, then run it again |
-| Want page-number footers stripped from PDF output | For PDF input, monotonic page-number sequences (e.g. `1, 2, 3, ...`) are auto-detected and dropped while outliers like years (`1984`), chapter numbers, and citation indices stay preserved. EPUB and DOCX keep every standalone number, because their page numbers are not text (EPUB anchors, DOCX footers); pass `--detect-page-numbers` for an EPUB that does print page numbers as text. If detection misses your case, pass `--strip-page-numbers` to `convert.py` to aggressively delete every standalone-digit line. Both flags stop `convert.py` if a cached `input.md` or `chunk*.md` already exists — convert under another `--temp-root` so the flag takes effect. |
+| Remove page numbers from PDF text | Full PDF translation with Calibre automatically drops increasing page-number sequences and keeps isolated numbers such as years. EPUB and DOCX keep standalone numbers by default. For full translations with Calibre, `--detect-page-numbers` enables detection on EPUB or DOCX and `--strip-page-numbers` removes every digits-only line, including years and chapter numbers. Use a new `--temp-root` for either flag. Selective translation rejects both flags and keeps standalone numbers present after extraction. Calibre may already have removed some. |
 | `output.md exists but manifest invalid` | Stale output — the script auto-deletes and re-merges |
 | `Glossary upgrade rejected: duplicate source` | v2 disallows two terms sharing a source/alias surface form. Edit `glossary.json` to disambiguate (e.g., rename one source from `Apple` to `Apple (Inc.)`) and reload. |
 | PDF export in the Codex sandbox on macOS | The build keeps Calibre settings in its working directory unless you supplied them. For text books it can print with the same installation’s `calibre-debug` and offscreen Qt. Pagination can change and there are no chapter bookmarks. Images, tables and MathML still need WebEngine. If the build reports `.pdf: FAILED (macOS sandbox)`, rerun the build in a permitted desktop session with the same temp directory to reuse your translations. |

@@ -12,7 +12,7 @@ import secrets
 RULES_VERSION = 3
 CATEGORIES = ('cover', 'titlepage', 'copyright', 'contents', 'preface', 'acknowledgments', 'index')
 
-# DOCX and Markdown use the same vocabulary for named headings.
+# DOCX, Markdown and PDF use the same vocabulary for named headings.
 CHAPTER_START = re.compile(r"chapter\s|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*章", re.I)
 HEADING_LABELS = {
     "preface": {"preface", "foreword", "前言", "序", "序言", "序文"},
@@ -71,11 +71,12 @@ class _Element:
         return " ".join(c if isinstance(c, str) else c.text() for c in self.children).strip()
 
 
-class _Book(HTMLParser):
+class HtmlBook(HTMLParser):
     """Use offsets into the original HTML. Do not reserialize the rest of the book."""
 
-    def __init__(self, html):
+    def __init__(self, html, format_name="EPUB"):
         super().__init__()
+        self.format_name = format_name
         self.html = html
         self.lines = [0] + [m.end() for m in re.finditer("\n", html)]
         self.ids = {}
@@ -84,7 +85,7 @@ class _Book(HTMLParser):
         self.feed(html)
         self.close()
         if len(self.stack) != 1:
-            raise ValueError("Unclosed HTML element while finding EPUB sections")
+            raise ValueError(f"Unclosed HTML element while finding {self.format_name} sections")
 
     def _offset(self):
         row, col = self.getpos()
@@ -97,7 +98,7 @@ class _Book(HTMLParser):
     def handle_starttag(self, tag, attrs):
         el = _Element(tag, attrs, self._offset())
         if len(el.attrs) != len(attrs):
-            raise ValueError("Duplicate HTML attribute while finding EPUB sections")
+            raise ValueError(f"Duplicate HTML attribute while finding {self.format_name} sections")
         el.open_end = el.end = el.start + len(self.get_starttag_text())
         self.stack[-1].children.append(el)
         name = el.attrs.get('id')
@@ -115,7 +116,7 @@ class _Book(HTMLParser):
         if tag in _VOID:
             return
         if self.stack[-1].tag != tag:
-            raise ValueError("Unbalanced HTML while finding EPUB sections")
+            raise ValueError(f"Unbalanced HTML while finding {self.format_name} sections")
         self.stack.pop().end = self.html.index(">", self._offset()) + 1
 
 
@@ -338,21 +339,14 @@ def _annotate(html, selected, *, legacy=False):
     if not selected and "titlepage" not in html.lower():
         return html, None
     try:
-        book = _Book(html)
+        book = HtmlBook(html)
     except ValueError:
         if selected:
             raise
         # Full translation can still use Pandoc's tolerant reader.
         return html, None
     regions = list(_regions(book.root, book.ids, selected)) if selected else []
-    nonce = "TBSECTION" + secrets.token_hex(16).upper() if regions else None
-    if nonce and nonce in html:
-        raise ValueError("EPUB section marker collision")
     edits = []
-    for n, (a, b, _, _) in enumerate(regions):
-        if a >= b or n and a < regions[n - 1][1]:
-            raise ValueError("Overlapping EPUB sections")
-        edits.extend([(a, a, f"<p>{nonce}{2 * n}X</p>"), (b, b, f"<p>{nonce}{2 * n + 1}X</p>")])
     covers = {start for start, _, kind, _ in regions if kind == "cover"}
     for el in book.root.descendants():
         if el.start in covers:
@@ -361,6 +355,20 @@ def _annotate(html, selected, *, legacy=False):
                 edits.append(image)
         if _needs_protection(el, legacy):
             edits.append((el.start, el.open_end, _protect_title(el)))
+    return mark_html(html, regions, "EPUB", edits)
+
+
+def mark_html(html, regions, format_name, replacements=()):
+    """Carry source ranges through one whole-book Pandoc pass."""
+    nonce = "TBSECTION" + secrets.token_hex(16).upper() if regions else None
+    if nonce and nonce in html:
+        raise ValueError(f"{format_name} section marker collision")
+    edits = []
+    for n, (a, b, _, _) in enumerate(regions):
+        if a >= b or n and a < regions[n - 1][1]:
+            raise ValueError(f"Overlapping {format_name} sections")
+        edits.extend([(a, a, f"<p>{nonce}{2 * n}X</p>"), (b, b, f"<p>{nonce}{2 * n + 1}X</p>")])
+    edits.extend(replacements)
     parts = []
     pos = 0
     for start, end, replacement in sorted(edits, key=lambda edit: edit[:2]):
