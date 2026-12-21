@@ -7,3 +7,4 @@ tests/baselines/**/*.epub
 /CLAUDE.md
 /assets/
 /tests/
+/.github/

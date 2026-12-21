@@ -1,0 +1,74 @@
+name: Website releases
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-releases
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'deusyu/translate-book' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DATA_BRANCH: codex/site-releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          sparse-checkout: .github
+
+      - name: Build the bilingual index from all stable releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/heads/$DATA_BRANCH"
+          git show FETCH_HEAD:notes.json > "$RUNNER_TEMP/notes.json"
+          for delay in 0 10 30; do
+            sleep "$delay"
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              python3 .github/site_releases.py "$RUNNER_TEMP/notes.json" > "$RUNNER_TEMP/releases.json"; then
+              exit 0
+            fi
+          done
+          exit 1
+
+      - name: Publish only the generated JSON on the data branch
+        run: |
+          set -euo pipefail
+          git read-tree FETCH_HEAD
+          blob=$(git hash-object -w "$RUNNER_TEMP/releases.json")
+          git update-index --add --cacheinfo "100644,$blob,releases.json"
+          tree=$(git write-tree)
+          if [[ "$tree" == "$(git rev-parse FETCH_HEAD^{tree})" ]]; then
+            echo "Website index is already current."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(git commit-tree "$tree" -p FETCH_HEAD -m "Refresh website release history")
+          git push origin "$commit:refs/heads/$DATA_BRANCH"
+
+      - name: Check the public website feed
+        run: |
+          for delay in 0 5 15 30 60 120 120; do
+            sleep "$delay"
+            if curl -fsS --max-time 12 "https://translate.dyu.sh/updates/releases.json?run=$GITHUB_RUN_ID-$delay" |
+              cmp -s "$RUNNER_TEMP/releases.json" -; then
+              echo "Verified the release index on translate.dyu.sh" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          exit 1

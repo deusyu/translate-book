@@ -22,7 +22,15 @@ Then, still before step 1, prepare the release and confirm it with the user. Non
 - `git branch --show-current` must print `main`, and `git status --porcelain` must print nothing. Step 2 tags the current commit, but step 3 publishes the files on disk.
 - With your file-writing tool (not with `echo`, `printf` or a heredoc), write the changelog to a file outside the repository, such as `/tmp/translate-book-changelog.txt`, so that it neither dirties the worktree nor ends up in the package; `<changelog_file>` below stands for its path. The changelog is one or two plain-text sentences that tell people who install the skill what changed for them in this version, based on the pull requests merged since the previous tag. ClawHub shows it as the version's changelog, and the CLI cannot edit a changelog after publishing. Never publish while the file is missing, empty or holds only whitespace: ClawHub trims the changelog and generates its own from the changed files when nothing is left. The step 3 command does not run clawhub in those cases.
 - Run the step 3 command with `--dry-run --json` added at the end. It uploads nothing and needs no login. In its JSON output, `folder` must be the absolute path of the repository root, which is the current directory, and `fileCount` must equal the number of files `git ls-files SKILL.md LICENSE scripts` lists. Equal counts do not prove that the file sets are the same. The clean-worktree check separately prevents uncommitted content from being published, so treat `fileCount` only as a sanity check.
-- Show the user the version, `fileCount` and the output of `cat "<changelog_file>"`, and wait for the user to confirm.
+- In another file outside the repository, `<release_notes_file>`, write the website summaries in this format. Use plain text, a short headline (up to 100 characters) and one or two sentences (up to 600 characters) per language. Put Chinese first, then English, each on a single line. Only for a milestone, add a third paragraph containing exactly `<!-- milestone -->`.
+
+  ```markdown
+  **中文标题** 说明这次更新对读者的影响和限制。
+
+  **English headline** Explain the change and its limits for readers.
+  ```
+
+- Show the user the version, `fileCount`, the output of `cat "<changelog_file>"` and both website summaries, and wait for the user to confirm.
 
 Once the user confirms, release version `$1` by running these four steps in order. Stop and report immediately if any step fails — do not attempt to recover automatically.
 
@@ -57,7 +65,7 @@ Once the user confirms, release version `$1` by running these four steps in orde
 4. Create the GitHub Release:
 
    ```bash
-   gh release create v$1 --verify-tag --generate-notes
+   release_notes="$(cat "<release_notes_file>")" && test -n "$release_notes" && gh release create v$1 --verify-tag --generate-notes --notes "$release_notes"
    ```
 
    `--verify-tag` stops the command if the tag `v$1` is not on GitHub, instead of creating the tag from the default branch. `--generate-notes` has GitHub write the title, which is the tag name, and the notes, which list the pull requests merged since the previous release. This step comes last because creating the release notifies people who watch the repository; if step 3 fails, nothing has been announced yet.
@@ -68,4 +76,4 @@ If step 3 fails for any other reason after the tag is already pushed, fix the ca
 
 If step 4 fails, fix the cause and re-run only step 4. The tag is already on GitHub and the version is already on ClawHub, so do not repeat steps 1–3.
 
-When all four steps succeed, report the released version and the outcome of each step.
+When all four steps succeed, report the released version and the outcome of each step. Check the **Website releases** workflow for this publication and verify the new tag on https://translate.dyu.sh/updates/. The workflow reads the two summaries above, adds the publication date and updates `releases.json` on `codex/site-releases`. Its `notes.json` holds curated summaries for older releases. If the site check fails, investigate and re-run only that workflow from main. Never repeat a release to refresh the website.
