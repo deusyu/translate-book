@@ -11,24 +11,33 @@ from markdown_sections import heading_key
 from sections import CHAPTER_START, HtmlBook, mark_html
 
 
-RULES_VERSION = 3
+RULES_VERSION = 4
 _HEADING = re.compile(r"h[1-6]")
 _ANCHOR = re.compile(r"(?:calibre_link-|page_)\d+")
 _COVER = re.compile(r"images/[\w.-]+\.(?:jpe?g|png|gif|webp)", re.I)
 _NON_TEXT = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|<img\b[^>]*>|<!--.*?-->", re.I | re.S)
 _SECTION_START = re.compile(
     r"(?:introduction|prologue|epilogue|afterword|about the authors?|part\s+(?!of\b)\w+"
-    r"|dedication|appendix|appendices|(?:translator|editor|author)['’]s (?:preface|foreword))\b"
+    r"|dedication|appendix|appendices|(?:a\s+)?note\s+on\s+the\s+text"
+    r"|(?:(?:translator|editor|author)['’]s\s+)?(?:preface|foreword))\b"
     r"|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*(?:回|节|節|卷|部|篇)"
     r"|(?:引言|导论|導論|绪论|緒論|楔子|序章|序幕|后记|後記|正文|尾声|尾聲|作者简介|作者簡介"
     r"|[献獻题題][辞辭词詞]|附[录錄]|(?:[译譯编編]者?|推[荐薦]|作者|原|自|代)序)",
     re.I,
 )
 _SENTENCE_END = re.compile(r"""[.?!。？！…]["'”’」』）)\]]*$""")
-_SENTENCE_BREAK = re.compile(r"""(?:[。！？!?]|\.(?!\d))["'”’」』）)\]]*\s*""")
+_SENTENCE_BREAK = re.compile(r"""(?:[。！？!?…⋯]|\.(?!\d))["'”’」』）)\]]*\s*""")
 _PUBLICATION = re.compile(
     r"^(?:©|copyright\b|isbn\b|all rights reserved\b|(?:published|printed|translated|edited|written|by)\b"
     r"|版权所有|版權所有)|(?:\b(?:press|publishers?|edition|inc|ltd)|出版社)[.。]?$", re.I,
+)
+_IMPRINT_LINE = re.compile(
+    r"(?:first\s+published|reprinted|(?:text|illustrations?)\s+copyright"
+    r"|(?:library of congress )?catalogu?ing[- ]in[- ]publication|visit our website)\b"
+    r"|names:|(?:https?://|www\.)\S+$", re.I,
+)
+_GENRE_CREDIT = re.compile(
+    r"(?i:a\s+(?:novel|novella|memoir))(?:(?i:\s+by)(?:\s+(?:[A-Z]\.|[A-Z][\w’'-]*)){1,6})?\."
 )
 # A heading merged with the paragraph above (night.The Beginning), or
 # with the start of the sentence below (The Beginning At dawn ...).
@@ -142,13 +151,18 @@ def _lost_boundary(lines, category, title=""):
                 return True
             if _JOINED_TITLE.search(line):
                 return True
-        elif i + 1 < len(lines):
-            # Short lines are normal for titles and imprints. An unmarked
-            # heading followed by prose is different from a title and byline.
+        elif i + 1 < len(lines) and len(line) <= 72 and not _SENTENCE_END.search(line):
             following = lines[i + 1]
-            if (len(line) <= 72 and not _SENTENCE_END.search(line) and _SENTENCE_END.search(following)
-                    and not _PUBLICATION.search(line) and not _PUBLICATION.search(following)):
-                return True
+            if not _SENTENCE_END.search(following) or _PUBLICATION.search(line) or _PUBLICATION.search(following):
+                continue
+            # A URL or a reprint date alone cannot vouch for the next sentence.
+            if category == "copyright" and _IMPRINT_LINE.match(line) and _IMPRINT_LINE.match(following):
+                continue
+            # Even a confirmed title like "Dedication" can precede real prose.
+            if (book_title and _GENRE_CREDIT.fullmatch(following)
+                    and all(s.isdigit() or _PUBLICATION.search(s) for s in lines[2:])):
+                continue
+            return True
     return False
 
 

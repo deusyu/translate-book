@@ -15,20 +15,26 @@ import pdf_sections
 import run_state
 
 
-# Both readers preserved an introduction at 7a37d3c and a chapter opening
-# at 30d6c1a. Recreate their bilingual chunks and recorded digests.
+# Both readers included body text in the preface. Recreate the bilingual
+# chunks and digests recorded at 7a37d3c, 30d6c1a and b681b59 respectively.
+_OLD_PREFACE = {
+    1: ["# Preface", "Opening.", "Introduction", "Body text."],
+    2: ["# Preface", "One winter night. The Beginning The boy looked up."],
+    3: ["# Preface", "很久以前…第一章男孩抬头。"],
+}
 _OLD_DIGEST = {
     (1, None): "714f86046b1ed62c1f5a32047467ebcf7ff5215bf18caadc6c911b485c9d8f9c",
     (1, "docling"): "587c066bc67dca143c88dcdef786b1af18a64b7f1490a0e62686ac0b37d022b5",
     (2, None): "3944b5cc1d828a6c10df1e8023ef2c9ce27f1ed6ac32d66c3eba144de8312c97",
     (2, "docling"): "f6bb8b24ec6b706256303d06ad4c330e840eea8f1956fca8e7153ad0ae82b391",
+    (3, None): "04ae9592f24775567ca8bd2b34d755333fc0a933ea3c6c6bb4216e255149fff1",
+    (3, "docling"): "16de84734a04cff4936e6f919a002cf0130d293e42575346479145c33dec5cb4",
 }
 
 
 def write_old_selection(directory, book, parser, rules):
     directory.mkdir()
-    first = (["# Preface", "Opening.", "Introduction", "Body text."] if rules == 1 else
-             ["# Preface", "One winter night. The Beginning The boy looked up."])
+    first = _OLD_PREFACE[rules]
     second = ["# Chapter II", "Next."]
     (directory / "input.md").write_text("\n\n".join(first + second))
     for n, lines in enumerate((first, second), 1):
@@ -41,7 +47,7 @@ def write_old_selection(directory, book, parser, rules):
     reason = ("Markdown" if parser else "PDF") + " heading and bounded section"
     plan = {"version": 1, "categories": ["preface"],
             "chunks": {"chunk0001": {"category": "preface", "reason": reason}}}
-    if rules == 2:
+    if rules >= 2:
         plan["pdf_range_starts"] = ["chunk0001"]
     method = convert.MARKDOWN_CONVERSION_METHOD if parser else convert.CALIBRE_CONVERSION_METHOD
     with contextlib.redirect_stdout(io.StringIO()):
@@ -64,9 +70,10 @@ class PdfCacheTests(unittest.TestCase):
         path.write_text(json.dumps(old))
         with mock.patch.object(pdf_sections, "RULES_VERSION", rules):
             self.assertTrue(manifest.validate_for_merge(directory)[0])
+        relabeled = dict(old, section_rules=pdf_sections.RULES_VERSION)
         for scenario, identity in (("original", old), ("missing", None), ("replaced", full),
-                                   ("relabeled", dict(old, section_rules=pdf_sections.RULES_VERSION)),
-                                   ("after cleanup", old)):
+                                   ("relabeled", relabeled), ("after cleanup", old),
+                                   ("relabeled after cleanup", relabeled)):
             with self.subTest(scenario=scenario):
                 if identity is None:
                     path.unlink()
@@ -102,11 +109,20 @@ class PdfCacheTests(unittest.TestCase):
     def test_v2_parser_selection(self):
         self.check_old_selection(parsed.PdfParserPreservationTests(), "docling", 2)
 
+    @process_guard.needs("pandoc")
+    def test_v3_calibre_selection(self):
+        self.check_old_selection(calibre.PdfConversionTests(), None, 3)
+
+    def test_v3_parser_selection(self):
+        self.check_old_selection(parsed.PdfParserPreservationTests(), "docling", 3)
+
     def check_full(self, case, **options):
         self.addCleanup(case.doCleanups)
         case.setUp()
         with mock.patch.object(pdf_sections, "RULES_VERSION", 1):
             case.convert(**options)
+        identity = json.loads((case.temp / convert.SOURCE_FINGERPRINT_FILE).read_bytes())
+        self.assertNotIn("section_rules", identity)
         for chunk in case.temp.glob("chunk*.md"):
             (case.temp / ("output_" + chunk.name)).write_text("Translated: " + chunk.read_text())
         before = case.snapshot()

@@ -173,6 +173,21 @@ class PdfParserPreservationTests(unittest.TestCase):
             self.assertIn(phrase, pending)
             self.assertNotIn(phrase, copy)
 
+    def test_parser_keeps_the_yaml_title_and_credits_but_queues_a_note_and_chapter(self):
+        self.markdown = ("---\ntitle: The Beginning\n---\n\n# Title Page\n\nThe Beginning\n\nA novel.\n\n"
+                         "# Copyright\n\nText copyright Rowan Lee\n\nIllustrations copyright A. Doe.\n\n"
+                         "# Imprint\n\nAll rights reserved.\n\nA Note on the Text\n\nEdited by A. Lee.\n\n"
+                         "# Preface\n\nOne winter night… The Beginning The boy looked up.\n\n"
+                         "# Chapter II\n\nNext.")
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        title, credits = plan["preserved_chunk_ids"]
+        self.assertIn("A novel.", (self.temp / ("output_" + title + ".md")).read_text())
+        self.assertIn("Illustrations copyright A. Doe.", (self.temp / ("output_" + credits + ".md")).read_text())
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        self.assertIn("A Note on the Text", pending)
+        self.assertIn("The boy looked up.", pending)
+
     def test_damaged_parser_identity_cannot_be_merged(self):
         self.convert()
         path = self.temp / convert.SOURCE_FINGERPRINT_FILE

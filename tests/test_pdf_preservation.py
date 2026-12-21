@@ -229,6 +229,22 @@ class PdfConversionTests(unittest.TestCase):
             self.assertIn(phrase, pending)
             self.assertNotIn(phrase, copy)
 
+    def test_publication_credits_are_copied_but_run_in_headings_are_queued(self):
+        self.title = "Dedication"
+        self.body = ('<p id="page_1">Title Page</p><p>Dedication</p><p>A novel by Rowan Lee.</p>'
+                     '<p id="page_2">Copyright</p><p>First published in 2020</p><p>Reprinted 2021.</p>'
+                     '<p id="page_3"><b>Preface</b> 很久以前……第一章男孩抬头。</p>'
+                     '<h2>Chapter II</h2><p>More.</p>'
+                     '<h2>Acknowledgments</h2><p>One winter night. Foreword by A. Lee.</p>')
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        title, imprint = plan["preserved_chunk_ids"]
+        self.assertIn("A novel by Rowan Lee.", (self.temp / ("output_" + title + ".md")).read_text())
+        self.assertIn("Reprinted 2021.", (self.temp / ("output_" + imprint + ".md")).read_text())
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        self.assertIn("第一章男孩抬头。", pending)
+        self.assertIn("Foreword by A. Lee.", pending)
+
     def test_partial_selection_keeps_other_sections_and_images_in_the_queue(self):
         self.convert(sections=["contents"])
         plan = run_state.plan(str(self.temp))

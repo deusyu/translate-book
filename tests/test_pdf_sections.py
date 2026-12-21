@@ -61,6 +61,45 @@ class PdfSectionTests(unittest.TestCase):
         self.check_both_readers("版权页", ["山川出版社", "第一版", "版权所有。"], "copyright")
         self.check_both_readers("扉页", ["星空下", "林一 著", "山川出版社"], "titlepage")
 
+    def test_publication_and_cataloguing_lines_are_not_headings(self):
+        for lines in (["First published in 2020", "Reprinted 2021."],
+                      ["Text copyright Rowan Lee", "Illustrations copyright A. Doe."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Names: Lee, Rowan, author."],
+                      ["ISBN 978-1-234-56789-0", "www.example.com", "Visit our website."],
+                      ["https://example.org/books", "Visit our website."]):
+            self.check_both_readers("Copyright", lines, "copyright")
+            self.check_both_readers("Copyright", lines + ["The Beginning", "I was born here."])
+        for line in ("www.example.com", "First published in 2020", "Text copyright Rowan Lee"):
+            self.check_both_readers("Copyright", [line, "My life began here."])
+
+    def test_only_a_confirmed_title_can_be_followed_by_a_genre_credit(self):
+        for title, credit in (("Dedication", "A novel by Rowan Lee."), ("The Beginning", "A novel."),
+                              ("Foreword", "A Novel by A. Lee.")):
+            self.check_both_readers("Title Page", [title, credit], "titlepage", title=title)
+            self.check_both_readers("Title Page", [title, credit], title="Different")
+            self.check_both_readers("Title Page", [title, "For my parents."], title=title)
+            self.check_both_readers("Title Page", [title, "A novel changed my life."], title=title)
+            self.check_both_readers("Title Page", [title, credit, "For my parents."], title=title)
+        self.check_both_readers("Title Page", ["The Beginning", "A novel.", "ABC Press", "1"],
+                                "titlepage", title="The Beginning")
+
+    def test_ellipses_and_joined_forewords_cannot_hide_a_section(self):
+        for line in ("很久以前…第一章男孩抬头。", "很久以前……第一章男孩抬头。",
+                     "One winter night… The Beginning The boy looked up.",
+                     "One winter night. Foreword by A. Lee.", "Done…” Foreword by Jane.",
+                     "The end... Chapter II begins."):
+            for heading in ("Preface", "Acknowledgments"):
+                self.check_both_readers(heading, [line])
+        self.check_both_readers("Preface", ["I paused… then continued."], "preface")
+        self.check_both_readers("前言", ["我想了想……接着说。"], "preface")
+
+    def test_a_note_on_the_text_is_a_boundary_even_without_following_prose(self):
+        for lines in (["A Note on the Text"], ["A Note on the Text", "Edited by A. Lee."],
+                      ["All rights reserved. A Note on the Text"], ["A NOTE ON THE TEXT", "Our sources"]):
+            self.check_both_readers("Copyright", ["ISBN 978-1-234-56789-0"] + lines)
+        self.check_both_readers("Title Page", ["A Note on the Text", "Rowan Lee"],
+                                "titlepage", title="A Note on the Text")
+
     def test_run_in_headings_are_checked_at_each_sentence_boundary(self):
         for line in ("很久以前。第一章男孩抬头。", "感谢所有帮助过我的人。第一章 故事开始了，男孩抬头。",
                      "很久以前。序幕故事开始了。", "写在前面。 序幕故事开始了。", "序写完了！第一章故事开始。",
