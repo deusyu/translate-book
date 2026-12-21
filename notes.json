@@ -1,0 +1,135 @@
+{
+  "v2.3.1": {
+    "zh": [
+      "在 macOS 的 Codex 沙箱导出纯文字书 PDF",
+      "含图片、表格或数学公式的书仍可能需要在桌面环境导出。这个版本还修复了部分中文 PDF 的字体引用错误，调整了双语页的诗行缩进和手机端页边距。"
+    ],
+    "en": [
+      "Export text-only PDFs in the macOS Codex sandbox",
+      "Books with images, tables or equations may still need a desktop session for PDF export. This release also fixes broken font references in some Chinese PDFs and adjusts verse indentation and mobile margins on the bilingual page."
+    ]
+  },
+  "v2.3.0": {
+    "zh": [
+      "改了译名，只重译用到它的部分",
+      "比如改了一个角色的名字，没提到这个人或其别名的分块就不会因此重译。宽屏上打开双语页目录时，正文会自动让出位置，原文不再被挡住。"
+    ],
+    "en": [
+      "Name changes trigger fewer retranslations",
+      "Change a character’s name in the glossary and sections without that name or its aliases stay untouched. On wide screens, the bilingual page now makes room for the table of contents so it never covers the source text."
+    ]
+  },
+  "v2.2.0": {
+    "zh": [
+      "原文和译文，逐段对照",
+      "翻译前说一句“请给我双语对照版”，就会多生成一份 HTML。宽屏上左右并排，手机上每段原文下方紧跟译文。"
+    ],
+    "en": [
+      "Read the original and translation side by side",
+      "Ask for a bilingual edition before translation starts to get an extra HTML file. On wide screens, the two texts sit side by side. On a phone, each translation follows its source paragraph."
+    ],
+    "milestone": true
+  },
+  "v2.1.0": {
+    "zh": [
+      "拆书中断后，可以接着拆",
+      "重新运行时会核对已有分块，补齐缺失的内容。导出失败时也会标明哪个格式出了问题、原因是什么。"
+    ],
+    "en": [
+      "Resume an interrupted book split",
+      "Run the translation again to check existing sections and fill in any gaps. If an export fails, the report now tells you which format failed and why."
+    ]
+  },
+  "v2.0.0": {
+    "zh": [
+      "书名和路径里的特殊字符不再影响命令",
+      "书名、文件路径等信息改由文件传给翻译脚本。即使文件名里有美元符号或反引号，命令行也不会把它们当作指令。"
+    ],
+    "en": [
+      "Keep book titles and paths out of shell commands",
+      "The scripts now read titles and paths from files. The shell no longer interprets dollar signs or backticks in a book’s filename."
+    ]
+  },
+  "v1.2.5": {
+    "zh": [
+      "换封面、改书名，保留已有译文",
+      "重新导出前，可以用一条命令清理旧版成品和导出副本。原文分块、译文和中间文件都会保留。"
+    ],
+    "en": [
+      "Change a cover or title without translating again",
+      "One command clears previous exports and their named copies before you rebuild. It leaves your source sections, translations and intermediate files in place."
+    ]
+  },
+  "v1.2.4": {
+    "zh": [
+      "精简 ClawHub 安装包",
+      "安装包只保留技能说明、许可证和运行脚本。项目文档、海报和测试文件仍可在 GitHub 查看。"
+    ],
+    "en": [
+      "A smaller ClawHub download",
+      "The package now contains only the skill instructions, license and scripts. The project documentation, posters and tests are still on GitHub."
+    ]
+  },
+  "v1.2.3": {
+    "zh": [
+      "导出的书能正确标注语言和地区",
+      "繁体中文（zh-TW）、巴西葡萄牙语（pt-BR）等译本不再被误标为英语。繁体中文版的目录标题也会写作“目錄”。"
+    ],
+    "en": [
+      "Exports preserve language and region codes",
+      "Editions in Traditional Chinese (zh-TW), Brazilian Portuguese (pt-BR) and other languages no longer get mislabeled as English. The Traditional Chinese edition also uses 目錄 for its contents heading."
+    ]
+  },
+  "v1.2.2": {
+    "zh": [
+      "导出时保留完整的作者名和书名",
+      "作者名里的撇号、书名里的尖括号都能正确保留。比如在 DOCX、EPUB 和 PDF 的书籍信息里，Flann O'Brien 不会再被截成 Flann O。"
+    ],
+    "en": [
+      "Keep author names and titles intact on export",
+      "An apostrophe in Flann O'Brien used to cut the name short at Flann O. DOCX, EPUB and PDF metadata now preserve the full name and keep angle brackets in titles like List<T>."
+    ]
+  },
+  "v1.2.1": {
+    "zh": [
+      "限制 Markdown 导入时能复制的图片范围",
+      "只复制 Markdown 文件所在目录及子目录中的图片，遇到目录外的图片会提醒你。安装缺失的工具前，助手也会先征得你的同意。"
+    ],
+    "en": [
+      "Markdown imports keep images within the book folder",
+      "Only images in the Markdown file’s folder or its subfolders are copied. You’ll see a warning for images outside that folder, and the agent will ask before installing missing tools."
+    ]
+  },
+  "v1.2.0": {
+    "zh": [
+      "翻译前提醒你检查缺失的公式和图片",
+      "现在可以导入 Docling 生成的 Markdown。如果公式或图片只剩占位符，导入时会提醒你重新提取。含行内公式的书建议用 MinerU 或 Marker。"
+    ],
+    "en": [
+      "Catch missing formulas and images before translation",
+      "You can now import Markdown from Docling. If it contains placeholders for formulas or images, you’ll get a warning to extract them again. For inline equations, use MinerU or Marker."
+    ]
+  },
+  "v1.1.0": {
+    "zh": [
+      "翻译能参考前后文，改译名后可局部重译",
+      "翻到一段开头的“她”时，翻译助手能回看上一段末尾，判断指的是谁。修改术语表后，也能找出受影响的部分重新翻译。"
+    ],
+    "en": [
+      "More context for pronouns and selective retranslation",
+      "If a section starts with “she,” the translator can look back at the end of the previous section for clues. Change a glossary entry and the skill can identify which sections need another pass."
+    ],
+    "milestone": true
+  },
+  "v1.0.0": {
+    "zh": [
+      "整本书并行翻译，中断也能续跑",
+      "把 PDF、DOCX 或 EPUB 拆成小块，默认每批最多翻译八块。合并前会核对每块是否都有译文，再导出 HTML、DOCX、EPUB 和 PDF。"
+    ],
+    "en": [
+      "Translate a whole book and pick up where you left off",
+      "The skill splits a PDF, DOCX or EPUB and translates eight sections at a time by default. It checks that every section has a translation before exporting HTML, DOCX, EPUB and PDF."
+    ],
+    "milestone": true
+  }
+}
