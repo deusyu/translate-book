@@ -141,7 +141,7 @@ def blocks(text, parse):
         yield from parse("\n".join(lines[start:]))
 
 
-def regions(text, categories, *, title="", images=()):
+def regions(text, categories, *, title="", images=(), entry_check=valid_entries):
     """Return nonoverlapping (start, end, category, reason) spans in book order."""
     selected = set(categories)
     found = []
@@ -197,7 +197,7 @@ def regions(text, categories, *, title="", images=()):
         elif not has_body or category not in ("index", "acknowledgments"):
             continue
         if category in ("contents", "index"):
-            if not valid_entries(body, category, head.start, anchors):
+            if not entry_check(body, category, head.start, anchors):
                 continue
         elif any(CHAPTER_START.match(line.lstrip()) or _UNCERTAIN.match(line) for line in body.splitlines()):
             continue

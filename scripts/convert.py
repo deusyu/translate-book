@@ -32,7 +32,7 @@ from html.parser import HTMLParser
 
 from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION, SELECTION_FORMATS, chunk_file_name,
                       create_manifest, file_hash, list_chunk_files, missing_preserved_images, nth_chunk_id,
-                      preservation_digest, selection_rules)
+                      pdf_ranges, preservation_digest, selection_rules)
 import sections
 from bilingual import load_record, number_chunks, save_record
 
@@ -792,6 +792,17 @@ def check_source_cache(temp_dir, identity, input_file=None):
             f"{temp_dir}/{SOURCE_FINGERPRINT_FILE} cannot be read ({e}), so it is not known "
             f"which book and settings {temp_dir}/ holds."
         )
+    # A PDF selection caches no input.html. Refuse to adopt it as a full
+    # translation before Calibre writes files, even if its fingerprint was lost.
+    if (not identity.get("preserve_sections") and not (stored or {}).get("preserve_sections")
+            and os.path.splitext(input_file or identity["path"])[1].lower() == ".pdf"):
+        path = os.path.join(temp_dir, "manifest.json")
+        if os.path.lexists(path):
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                return 'unknown', f"{path} is not a regular file."
+            with open(path, "rb") as f:
+                if b'"preservation"' in f.read():
+                    return 'unknown', f"{path} holds a PDF selection without a matching fingerprint."
     if stored is None:
         if not _has_reusable_source_cache(temp_dir):
             if os.listdir(temp_dir):
@@ -2906,13 +2917,19 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
                 decisions[nth_chunk_id(len(chunks))] = {"category": category, "reason": reason}
 
     cursor = 0
+    starts = []
     for start, end, category, reason in spans:
         append(text[cursor:start])
+        first = len(chunks)
         append(text[start:end], category, reason)
+        if len(chunks) > first:
+            starts.append(nth_chunk_id(first + 1))
         cursor = end
     append(text[cursor:])
     files, marked = _encode_chunks(chunks, numbered)
     plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions, **extra}
+    if starts and selection["version"] == PDF_SELECTION and selection["section_rules"] >= 2:
+        plan["pdf_range_starts"] = starts
     digest = hashlib.sha256(data).hexdigest()
     if previous and (plan != previous["preservation"] or digest != previous["source_hash"]):
         raise ValueError(f"Rebuilt {format_name} selection differs. Use another temp_root.")
@@ -2940,6 +2957,34 @@ def _preserved_copies(temp_dir, plan, reference):
         else:
             missing.append((os.path.join(temp_dir, src), dst, reference[src]))
     return missing
+
+
+def _pdf_excerpt(text):
+    """A single line of bounded, printable text. Never echo a whole passage."""
+    text = re.sub(r"<!--.*?-->|<img\b[^>]*>|!\[[^\]]*\]\([^)]*\)", " ", text, flags=re.I | re.S)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^#{1,6}\s+|\*\*|__", "", text, flags=re.M)
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    length = len(text)
+    width = min(36, length // 3)
+    if width:
+        first = json.dumps(text[:width].rstrip(), ensure_ascii=False)
+        last = json.dumps(text[-width:].lstrip(), ensure_ascii=False)
+        sample = f"{first} … {last}"
+    else:
+        sample = "…" if length else "[image]"
+    return f"({length} characters): {sample}"
+
+
+def _print_pdf_ranges(temp_dir, manifest):
+    for ids in pdf_ranges(manifest):
+        category = manifest["preservation"]["chunks"][ids[0]]["category"]
+        label = ids[0] if len(ids) == 1 else f"{ids[0]}–{ids[-1]}"
+        texts = []
+        for key in ids:
+            with open(os.path.join(temp_dir, chunk_file_name(key)), encoding="utf-8") as f:
+                texts.append(f.read())
+        print(f"    {category} {label} {_pdf_excerpt(' '.join(texts))}")
 
 
 def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, selection=None, selection_source=None):
@@ -3135,6 +3180,8 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         for category in plan["categories"]:
             ids = [key for key, item in kept.items() if item["category"] == category]
             print(f"  {category}: " + (", ".join(ids) or "no reliable match; left for translation"))
+        if "pdf_range_starts" in plan:
+            _print_pdf_ranges(temp_dir, saved)
         for category in plan.get("ambiguous_page_breaks", []):
             print(f"  Warning: {category}: ambiguous page break. "
                   "Each affected section will be translated in full.")

@@ -7,6 +7,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import markdown_sections
 import pdf_sections
 from sections import CATEGORIES
 
@@ -20,6 +21,10 @@ def selected(body, **metadata):
     if marked.count(nonce) != 2 * len(spans):
         raise AssertionError(marked)
     return [(category, html[start:end]) for start, end, category, _ in spans]
+
+
+def parsed(text):
+    return [(category, text[a:b]) for a, b, category, _ in pdf_sections.parser_regions(text, CATEGORIES, "", ())]
 
 
 class PdfSectionTests(unittest.TestCase):
@@ -50,6 +55,45 @@ class PdfSectionTests(unittest.TestCase):
         index = '<p id="page_8">索引</p><p>河流，3–5</p><p>8</p>'
         self.assertEqual(selected(toc + main + index), [("contents", toc), ("index", index)])
         self.assertFalse(selected(toc.replace("正文……5", "Chapter 5") + main + index.replace("河流，3–5", "See 3.2")))
+
+    def test_title_folio_is_ignored_only_for_comparison(self):
+        chapter = '<h2>Chapter 1</h2><p>One.</p>'
+        title = '<p id="page_1">The Shore</p><p>Lee</p>'
+        numbered = title + '<p><span>1</span></p>'
+        self.assertEqual(selected(numbered + chapter, title="The Shore", creator="Lee"),
+                         [("titlepage", numbered)])
+        for extra in ('<p>12a</p>', '<p>2</p><p>3</p>', '<p>Volume 2</p>'):
+            self.assertFalse(selected(title + extra + chapter, title="The Shore", creator="Lee"))
+        self.assertFalse(selected('<h2>Title Page</h2><p>1</p>' + chapter))
+
+    def test_spaced_leaders_match_only_in_pdf_and_do_not_rewrite_the_source(self):
+        for leader, valid in ((". . . .", True), (".  .  .", True), (". .", False), (".", False),
+                              (" ", False), ("3.", False)):
+            with self.subTest(leader=leader):
+                lines = [f"{key} {leader} {i}" for i, key in enumerate(("One", "Two", "Three"), 5)]
+                toc = "<h2>Contents</h2>" + "".join(f"<p>{line}</p>" for line in lines)
+                self.assertEqual(selected(toc + "<h2>One</h2><p>Story.</p>"), [("contents", toc)] if valid else [])
+                printed = "# Contents\n\n" + "\n".join(lines) + "\n\n"
+                text = printed + "# One\n\nStory."
+                self.assertEqual(parsed(text), [("contents", printed)] if valid else [])
+                self.assertFalse(markdown_sections.regions(text, CATEGORIES))
+
+    def test_calibre_can_join_three_dot_leaders_on_one_line(self):
+        line = "Chapter 1 . . . . 2 Chapter 2 . . . . 3 Chapter 3 . . . . 4"
+        for entries, valid in ((line, True), (line + " Some prose.", False),
+                               (". . . 2 . . . 3 . . . 4", False),
+                               (line.replace(" . . . . 4", " 4"), False)):
+            toc = f"<h2>Contents</h2><p>{entries}</p>"
+            self.assertEqual(selected(toc + "<h2>One</h2>"), [("contents", toc)] if valid else [])
+            md = "# Contents\n\n" + entries + "\n\n"
+            self.assertEqual(parsed(md + "# One"), [("contents", md)] if valid else [])
+
+    def test_leader_split_does_not_cut_a_page_range_or_link(self):
+        index = '<h2>Index</h2><p>River . . . . 12 - 14</p>'
+        self.assertEqual(selected('<h2>Chapter I</h2><p>Story.</p>' + index), [("index", index)])
+        toc = "# Contents\n\n[One ... 1 entry](#a)\n[Two](#b)\n[Three](#c)\n\n"
+        main = "# One {#a}\n\n# Two {#b}\n\n# Three {#c}"
+        self.assertEqual(parsed(toc + main), [("contents", toc)])
 
     def test_linked_contents_need_distinct_later_targets(self):
         toc = '<h2>Contents</h2>' + ''.join(f'<p><a href="#p{i}">Chapter {i}</a></p>' for i in range(3))
@@ -84,6 +128,57 @@ class PdfSectionTests(unittest.TestCase):
                                   '<p>Two.</p><h2>Chapter II</h2>'))
         text = "# Preface\n\nOne.\n\n**Introduction**\n\nTwo.\n\n# Chapter II"
         self.assertFalse(list(pdf_sections.parser_regions(text, CATEGORIES, "", ())))
+
+    def test_plain_heading_in_a_preserved_section_keeps_the_body_in_the_queue(self):
+        for first, embedded in (("Copyright", "Preface"), ("扉页", "引言"), ("Preface", "Contents"),
+                                ("前言", "第一回"), ("Title Page", "Prologue"), ("版权页", "Part One"),
+                                ("Preface", "I"), ("Preface", "The Beginning"), ("前言", "楔子"),
+                                ("Preface", "Introduction"), ("Preface", "A strange journey")):
+            with self.subTest(first=first, embedded=embedded):
+                html = (f'<p id="page_1">{first}</p><p>Opening.</p><p>{embedded}</p>'
+                        '<p>Body.</p><h2 id="calibre_link-9">Chapter 2</h2>')
+                self.assertFalse(selected(html))
+                self.assertFalse(parsed(f"# {first}\n\nOpening.\n\n{embedded}\n\nBody.\n\n# Chapter 2"))
+
+    def test_reflow_splits_a_title_or_joins_it_to_an_adjacent_sentence(self):
+        for parts in (("One winter night.The Beginning", "At dawn the story began."),
+                      ("One winter night.I", "At dawn the story began."),
+                      ("One winter night.", "The Beginning At dawn the story began."),
+                      ("One winter night.", "I At dawn the story began."),
+                      ("One winter night.The Beginning At dawn the story began.",),
+                      ("One winter night.", "The", "Beginning", "At dawn the story began."),
+                      ("One winter night.", "Introduction This is the first chapter."),
+                      ("很久以前。", "导论男孩抬头望着高桥。"),
+                      ("很久以前。正文男孩抬头望着高桥。",),
+                      ("作者的话。", "後記他們又回到了故鄉。"),
+                      ("One winter night.", "第一回 顾客到来。")):
+            with self.subTest(parts=parts):
+                self.assertFalse(selected('<h2>Preface</h2>' + ''.join(f'<p>{p}</p>' for p in parts)
+                                          + '<h2>Chapter 2</h2>'))
+                self.assertFalse(parsed("# Preface\n\n" + "\n\n".join(parts) + "\n\n# Chapter 2"))
+        self.assertFalse(selected('<p id="page_1"><b>Preface</b> One winter night.The Beginning</p>'
+                                  '<p>Body.</p><h2>Chapter 2</h2>'))
+        self.assertFalse(selected('<h2>Preface</h2><p>Opening.</p><p><i>The</i></p>'
+                                  '<p><i>Beginning</i></p><p>Body.</p><h2>Chapter 2</h2>'))
+
+    def test_end_of_book_acknowledgments_do_not_swallow_an_afterword(self):
+        for end in ("Afterword", "About the Author", "后记", "作者簡介"):
+            self.assertFalse(selected('<h2>Chapter 1</h2><p>One.</p><h2>Acknowledgments</h2>'
+                                      f'<p>Thanks.</p><p>{end}</p><p>Body.</p>'))
+            self.assertFalse(parsed(f"# Chapter 1\n\nOne.\n\n# Acknowledgments\n\nThanks.\n\n{end}\n\nBody."))
+
+    def test_page_boundary_cannot_leave_half_a_sentence_untranslated(self):
+        for line in ("Written in the", "前言还没有写完，", "The river ran through " * 9):
+            for boundary in ('<p id="page_2">next page.</p>', '<div></div><p>next page.</p>'):
+                with self.subTest(line=line, boundary=boundary):
+                    section = f'<p id="page_1">Preface</p><p>{line}</p><p>1</p>'
+                    self.assertFalse(selected(section + boundary + "<h2>Next</h2>"))
+        for line in ("I wrote this in winter.", "He asked, “Why?”", "他说：“谢谢。”", "On page 3.2 we begin."):
+            with self.subTest(line=line):
+                part = f'<p id="page_1">Preface</p><p>{line}</p><p>1</p>'
+                self.assertEqual(selected(part + '<p id="page_2">Next</p>'), [("preface", part)])
+                text = f"Preface\n=======\n\n{line}\n\n"
+                self.assertEqual(parsed(text + "# Chapter 1"), [("preface", text)])
 
     def test_prose_and_nested_or_unbounded_headings_do_not_open_a_section(self):
         for body in ('<p>Preface</p><p>Story.</p><h2>Next</h2>',

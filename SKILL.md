@@ -103,7 +103,9 @@ For any section selection, report the conversion preview before translating:
 how many chunks will be translated, which sections are preserved and which
 had no reliable match. Unrecognized text, even in a matched category, still
 goes to translation. If the user only wants a preview, stop here. If they
-explicitly forbid sending a section to a model, stop until its full extent is confirmed locally.
+explicitly forbid sending a section to a model, stop until its full extent is
+confirmed locally. PDF previews print short excerpts of preserved text.
+In that case keep the preview local and out of model input.
 Preservation keeps the extracted content. It cannot guarantee the original
 page layout or recover pages missing from the conversion. Printed page
 numbers still refer to the source edition.
@@ -153,11 +155,15 @@ looks for English or Chinese headings and page anchors in that text. It
 recognizes an opening title page by its label or a match with the book's
 metadata. An isolated opening picture needs a cover label. If the alt text
 is empty, a confirmed title page must follow the picture immediately.
-Contents and index entries need evidence
-such as page references or links to distinct targets.
+The title comparison ignores one trailing page number on its own line.
+Contents and index entries can use spaced dot leaders before page numbers.
+Keep the printed numbers in the extracted text.
 
-Check the preview carefully. A section can stop at a page boundary, and
-headings lost during extraction can leave part of a section in the queue.
+For each preserved PDF range, check the chunk IDs, character count and
+opening and closing excerpts on the first run and on resume. Flag any
+body text in those excerpts before translating. A long preface may stop at
+a page break. An unfinished sentence there, a short signature or a heading
+that has merged into prose can leave the entire candidate in the queue.
 If the request specifies physical page numbers, explain that selection
 works by section. The original PDF bookmarks are not carried over.
 For a scan without readable text, discuss OCR with the user. With a PDF
@@ -190,8 +196,11 @@ another directory or leave `temp_root` out.
 
 Keep the same selection and PDF parser when resuming. If either changes, use another
 `temp_root` so earlier translations and preserved originals stay intact.
-Use a new directory if the selection rules changed, including for DOCX or
-Markdown selections made with the earlier experimental rules. Older full EPUB runs
+Use a new directory if the selection rules changed, including for PDF, DOCX or
+Markdown selections made with the earlier experimental rules. PDF rule 1
+could preserve body text along with a preface or acknowledgments. Do not
+reuse those chunks or edit their fingerprint. Full PDF runs can resume.
+Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier
 reader. After cleanup, a rebuild must match the recorded Markdown hash.
 To include previously omitted titles, start a fresh conversion in a new

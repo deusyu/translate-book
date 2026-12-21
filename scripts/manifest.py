@@ -205,6 +205,29 @@ def preservation_digest(manifest, version, *, parser=None):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def pdf_ranges(manifest):
+    """Group the chunks of each preserved PDF section, including adjacent sections of the same kind."""
+    plan = manifest["preservation"]
+    starts = plan.get("pdf_range_starts")
+    if not isinstance(starts, list) or not starts:
+        raise ValueError("manifest.json: missing or invalid PDF range starts")
+    groups = []
+    previous = None
+    for entry in manifest["chunks"]:
+        key = entry["id"]
+        decision = plan["chunks"].get(key)
+        if decision:
+            if len(groups) < len(starts) and key == starts[len(groups)]:
+                groups.append([])
+            elif decision != previous:
+                raise ValueError(f"manifest.json: missing PDF range start at {key}")
+            groups[-1].append(key)
+        previous = decision
+    if len(groups) != len(starts):
+        raise ValueError("manifest.json: unexpected PDF range starts")
+    return groups
+
+
 def _check_preservation(manifest, identity):
     """A selective run must never fall back to interpreting copies as translations."""
     if identity is not None:
@@ -220,7 +243,7 @@ def _check_preservation(manifest, identity):
     from sections import CATEGORIES
     plan = manifest["preservation"]
     keys = {"version", "categories", "chunks"}
-    optional = {"cover_image", "ambiguous_page_breaks", "markdown_images"}
+    optional = {"cover_image", "ambiguous_page_breaks", "markdown_images", "pdf_range_starts"}
     if (not isinstance(plan, dict) or not keys <= set(plan) <= keys | optional
             or type(plan["version"]) is not int or plan["version"] != 1
             or not isinstance(plan["chunks"], dict) or not plan["categories"]
@@ -241,6 +264,12 @@ def _check_preservation(manifest, identity):
                 or decision["category"] not in plan["categories"]
                 or not isinstance(decision["reason"], str) or not decision["reason"].strip()):
             raise ValueError(f"manifest.json: invalid preservation decision for {key!r}")
+    if "pdf_range_starts" in plan:
+        if identity is not None and (version != PDF_SELECTION or rules < 2):
+            raise ValueError("manifest.json: unexpected PDF range starts")
+        pdf_ranges(manifest)
+    elif identity is not None and version == PDF_SELECTION and rules >= 2 and plan["chunks"]:
+        raise ValueError("manifest.json: missing PDF range starts")
     if "cover_image" in plan:
         cover = plan["cover_image"]
         if (not isinstance(cover, dict) or set(cover) != {"name", "sha256"}
@@ -362,6 +391,17 @@ def _load_manifest(temp_dir, *, preservation_only):
             return None
         raise
     _check_preservation(manifest, identity)
+    if identity is None and "preservation" in manifest:
+        # A full-run fingerprint cannot validate a selection. For older PDF
+        # plans the original input path may be the only surviving format hint.
+        # Standalone manifests with no source still support manual workflows.
+        from convert import _config_values
+        config = os.path.join(temp_dir, "config.txt")
+        if os.path.lexists(config) and not stat.S_ISREG(os.lstat(config).st_mode):
+            raise ValueError(f"{config} is not a regular file")
+        if (fingerprint is not None or "pdf_range_starts" in manifest["preservation"]
+                or _config_values(temp_dir).get("input_file", "").lower().endswith(".pdf")):
+            raise ValueError("manifest.json: preservation requires a matching selection fingerprint")
     return manifest
 
 

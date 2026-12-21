@@ -1,6 +1,7 @@
 import process_guard  # noqa: F401  first, so it guards every process the tests below start
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,21 @@ BODY = """
 """
 
 
+class PdfPreviewTests(unittest.TestCase):
+    def test_preview_is_bounded_and_hides_markup_and_control_characters(self):
+        text = ("<!-- tb:0001.001 -->\n# Foreword\n\n"
+                "Look\x1b\u202e here. ![Map](images/private.jpg)\n"
+                '<img src="images/other.jpg"> [last](https://private.example)')
+        preview = convert._pdf_excerpt(text)
+        self.assertIn("Foreword", preview)
+        self.assertIn("last", preview)
+        self.assertIn(f"{len('Foreword Look here. last')} characters", preview)
+        for hidden in ("tb:", "\x1b", "\u202e", "\n", "images/", "private", "<img"):
+            self.assertNotIn(hidden, preview)
+        self.assertNotIn("Tiny", convert._pdf_excerpt("Tiny"))
+        self.assertIn("[image]", convert._pdf_excerpt("![](images/cover.png)"))
+
+
 @process_guard.needs("pandoc")
 class PdfConversionTests(unittest.TestCase):
     def setUp(self):
@@ -85,6 +101,60 @@ class PdfConversionTests(unittest.TestCase):
 
     def snapshot(self):
         return {p: p.read_bytes() for p in self.temp.rglob("*") if p.is_file()}
+
+    def test_preview_distinguishes_adjacent_prefaces_across_chunks_on_resume(self):
+        opening = "We began the long journey at dawn on a cold spring morning."
+        middle = "This passage should stay out of the preview."
+        ending = "The journey ended where the two rivers meet."
+        self.body = (f'<h2>Preface</h2><p>{opening}</p><p>{middle}</p><p>{ending}</p>'
+                     '<h2>Foreword</h2><p>These pages record our journey to the sea.</p>'
+                     '<h2>Chapter 1</h2><p>Send this to translation.</p>')
+
+        def previews():
+            log = self.convert("--chunk-size", "35", sections=["preface"])
+            return [line for line in log.splitlines() if " characters)" in line]
+
+        lines = previews()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("preface chunk0001", lines[0])
+        self.assertIn("chunk0004", lines[0])
+        self.assertIn(f"({len(' '.join(('Preface', opening, middle, ending)))} characters)", lines[0])
+        self.assertIn("Preface We began", lines[0])
+        self.assertIn("rivers meet.", lines[0])
+        self.assertNotIn(middle, lines[0])
+        self.assertIn("preface chunk0005", lines[1])
+        self.assertIn("Foreword", lines[1])
+        self.assertIn("to the sea.", lines[1])
+        self.assertEqual(previews(), lines)
+        self.calibre.assert_called_once()
+
+    def test_invalid_pdf_range_starts_block_resume(self):
+        self.convert()
+        path = self.temp / "manifest.json"
+        data = json.loads(path.read_bytes())
+        plan = data["preservation"]
+        starts = plan.pop("pdf_range_starts")
+        for broken in (None, [], "chunk0001", starts[1:], starts[::-1], starts + starts, ["chunk9999"]):
+            with self.subTest(starts=broken):
+                if broken is not None:
+                    plan["pdf_range_starts"] = broken
+                path.write_text(json.dumps(data))
+                before = self.snapshot()
+                self.assertIn("PDF range", self.convert(success=False))
+                self.assertEqual(self.snapshot(), before)
+
+    def test_full_run_cannot_adopt_a_selection_with_a_missing_or_replaced_fingerprint(self):
+        self.convert()
+        path = self.temp / convert.SOURCE_FINGERPRINT_FILE
+        path.unlink()
+        for replacement in (None, convert.run_identity(str(self.source), "zh")):
+            with self.subTest(replacement=replacement):
+                if replacement:
+                    path.write_text(json.dumps(replacement))
+                before = self.snapshot()
+                self.convert(sections=[], success=False)
+                self.assertEqual(self.snapshot(), before)
+        self.calibre.assert_called_once()
 
     def test_preview_exclusions_and_bilingual_merge(self):
         log = self.convert()
@@ -130,6 +200,16 @@ class PdfConversionTests(unittest.TestCase):
         page = (self.temp / "book_bilingual.html").read_text()
         for text in ("The old landing.", "A lantern rose.", "一盏灯升起。", "Thanks to the crew."):
             self.assertEqual(page.count(text), 1, text)
+
+    def test_reflowed_intro_is_queued_instead_of_copied_with_the_preface(self):
+        self.body = ('<h2>Preface</h2><p>One winter night.The Beginning</p>'
+                     '<p>At dawn the story began.</p><h2>Chapter 2</h2><p>More.</p>')
+        self.assertIn("preface: no reliable match", self.convert(sections=["preface"]))
+        self.assertFalse(list(self.temp.glob("output_chunk*.md")))
+        pending = run_state.plan(str(self.temp))["translation_chunk_ids"]
+        text = "".join((self.temp / (key + ".md")).read_text() for key in pending)
+        self.assertIn("One winter night.The Beginning", text)
+        self.assertIn("At dawn the story began.", text)
 
     def test_partial_selection_keeps_other_sections_and_images_in_the_queue(self):
         self.convert(sections=["contents"])

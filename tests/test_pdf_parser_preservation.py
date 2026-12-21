@@ -140,6 +140,24 @@ class PdfParserPreservationTests(unittest.TestCase):
         self.convert()
         self.assertFalse(list(self.temp.glob("output_chunk*.md")))
 
+    def test_parser_preview_excludes_suspect_prose_and_keeps_the_printed_contents(self):
+        self.markdown = ("# Contents\n\nOne . . . 1\nTwo . . . 2\nThree . . . 3\n\n"
+                         "# Preface\n\nOpening.\n\nIntroduction\n\nBody text.\n\n"
+                         "# Chapter II\n\nNext.\n\n# 致谢\n\n感谢帮助。\n\n后记\n\n故事。")
+        log = self.convert(categories=["contents", "preface", "acknowledgments"])
+        self.assertIn("preface: no reliable match", log)
+        self.assertIn("acknowledgments: no reliable match", log)
+        preview, = [line for line in log.splitlines() if " characters)" in line]
+        self.assertIn("contents chunk0001", preview)
+        self.assertIn("Contents", preview)
+        self.assertIn(". . . 3", preview)
+        kept, = self.temp.glob("output_chunk*.md")
+        self.assertIn("Two . . . 2", kept.read_text())
+        pending = run_state.plan(str(self.temp))["translation_chunk_ids"]
+        text = "".join((self.temp / (key + ".md")).read_text() for key in pending)
+        for phrase in ("Opening.", "Introduction", "Body text.", "后记", "故事。"):
+            self.assertIn(phrase, text)
+
     def test_damaged_parser_identity_cannot_be_merged(self):
         self.convert()
         path = self.temp / convert.SOURCE_FINGERPRINT_FILE

@@ -11,11 +11,21 @@ from markdown_sections import heading_key
 from sections import CHAPTER_START, HtmlBook, mark_html
 
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 _HEADING = re.compile(r"h[1-6]")
 _ANCHOR = re.compile(r"(?:calibre_link-|page_)\d+")
 _COVER = re.compile(r"images/[\w.-]+\.(?:jpe?g|png|gif|webp)", re.I)
 _NON_TEXT = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|<img\b[^>]*>|<!--.*?-->", re.I | re.S)
+_SECTION_START = re.compile(
+    r"(?:introduction|prologue|epilogue|afterword|about the authors?|part\s+\w+)\b"
+    r"|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*(?:回|节|節|卷|部|篇)"
+    r"|(?:引言|导论|導論|绪论|緒論|楔子|序章|后记|後記|正文|尾声|尾聲|作者简介|作者簡介)",
+    re.I,
+)
+_SENTENCE_END = re.compile(r"""[.?!。？！…]["'”’」』）)\]]*$""")
+# A heading merged with the paragraph above (night.The Beginning), or
+# with the start of the sentence below (The Beginning At dawn ...).
+_JOINED_TITLE = re.compile(r"[a-z]{2}[.!?][A-Z]|^(?:[A-Z][a-z]*\s+){2}[A-Z]|^[IVXLCDM]+\s+[A-Z]")
 
 
 def _require_text(text):
@@ -104,20 +114,57 @@ def _uncertain(group, *, entries=False):
     return any(el.text().isdigit() for el in group[:-1])
 
 
+def _lost_boundary(lines, category):
+    """When a heading loses its markup, translate the entire suspect range."""
+    prose = category in ("preface", "acknowledgments")
+    lines = [line for line in lines if line]
+    for i, line in enumerate(lines):
+        if (markdown_sections.heading_category(line) or CHAPTER_START.match(line)
+                or _SECTION_START.match(line) or re.fullmatch(r"[IVXLCDM]+\.?", line)):
+            return True
+        if prose:
+            # A short line without punctuation can be a heading or signature.
+            # Never keep a page ending mid-sentence, even after a long line.
+            if (len(line) <= 72 or i == len(lines) - 1) and not _SENTENCE_END.search(line):
+                return True
+            if _JOINED_TITLE.search(line) or any(_SECTION_START.match(s) for s in re.split("[。！？]", line)[1:]):
+                return True
+    return False
+
+
 def _title(group, metadata):
     if _uncertain(group):
         return False
     lines = [el.text() for el in group]
-    if any(CHAPTER_START.match(line) for line in lines):
+    if CHAPTER_START.match(lines[0]) or _lost_boundary(lines[1:], "titlepage"):
         return False
     if markdown_sections.heading_category(lines[0]) == "titlepage":
-        return len(lines) > 1
+        return any(not line.isdigit() for line in lines[1:])
     title = heading_key(metadata.get("title", ""))
     author = heading_key(metadata.get("creator", ""))
     if not title or markdown_sections.heading_category(lines[0]):
         return False
-    text = heading_key(" ".join(lines))
-    return text == title or (author not in ("", "unknown") and text in (title + author, title + "by" + author))
+    expected = {title}
+    if author not in ("", "unknown"):
+        expected.update((title + author, title + "by" + author))
+    # Disregard one separate folio only for the comparison, never in the book.
+    return (heading_key(" ".join(lines)) in expected
+            or lines[-1].isdigit() and heading_key(" ".join(lines[:-1])) in expected)
+
+
+def _printed_entries(body, category, start, targets):
+    # Calibre can put a whole row of TeX dot leaders in one paragraph.
+    # Split only after a strong leader and a page number in the validation
+    # copy. A single dot, two spaced dots and spaces alone stay ambiguous.
+    rows = []
+    for line in body.splitlines():
+        if "[" not in line:
+            line = re.sub(r"\.(?:[^\S\n]*\.){2,}", "...", line.replace("⋯", "…"))
+            line = re.sub(r"\.\.\. *(\d+(?: *[-–] *\d+)?) +(?=[^\s–-])", r"...\1\n", line)
+            if any(part.lstrip().startswith("...") for part in line.splitlines()):
+                return False
+        rows.append(line)
+    return markdown_sections.valid_entries("\n".join(rows), category, start, targets)
 
 
 def _entries(blocks, category, targets):
@@ -132,21 +179,26 @@ def _entries(blocks, category, targets):
             if len(links) != 1 or links[0].text() != text:
                 return False
             text = f"[{text}]({links[0].attrs['href']})"
-        items.append(text.replace("⋯", "…"))
-    return markdown_sections.valid_entries("\n".join(items), category, blocks[0].start, targets)
+        items.append(text)
+    return _printed_entries("\n".join(items), category, blocks[0].start, targets)
 
 
 def parser_regions(text, categories, title, assets):
     """Parser output can flatten a chapter into a bold line under a preface."""
     _require_text(_NON_TEXT.sub("", text))
-    spans = markdown_sections.regions(text, categories, title=title, images=assets)
+    spans = markdown_sections.regions(text, categories, title=title, images=assets, entry_check=_printed_entries)
     for start, end, category, reason in spans:
         if category in ("titlepage", "copyright", "preface", "acknowledgments"):
-            lines = [line.strip() for line in text[start:end].splitlines() if line.strip()]
-            if (any(line.isdigit() for line in lines[:-1])
-                    or any(CHAPTER_START.match(line.lstrip("*_ ")) or re.search(r"<br\b", line, re.I)
-                           or re.fullmatch(r"(\*\*|__).+\1", line)
-                           for line in lines[1:])):
+            lines = _NON_TEXT.sub("", text[start:end]).splitlines()[1:]
+            if lines and re.fullmatch(r"\s*(?:=+|-+)\s*", lines[0]):  # Setext underline
+                lines.pop(0)
+            lines = [line.strip() for line in lines if line.strip()]
+            if lines and lines[-1].isdigit():
+                lines.pop()
+            if any(line.isdigit() or re.search(r"<br\b", line, re.I)
+                   or re.fullmatch(r"(\*\*|__).+\1", line) for line in lines):
+                continue
+            if _lost_boundary([line.strip("*_ ") for line in lines], category):
                 continue
         yield start, end, category, reason
 
@@ -196,7 +248,7 @@ def annotate(html, categories, metadata):
             if category in ("index", "contents"):
                 if not _entries(body, category, targets):
                     continue
-            elif CHAPTER_START.match(inline) or any(CHAPTER_START.match(el.text()) for el in body):
+            elif _lost_boundary([inline] + [el.text() for el in body], category):
                 continue
         if category in categories:
             regions.append((head.start, group[-1].end, category, reason))

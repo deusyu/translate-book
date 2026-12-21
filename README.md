@@ -193,7 +193,11 @@ python3 scripts/convert.py book.md --olang zh --preserve-sections cover titlepag
 
 An opening image must stand alone and have `Cover` or `封面` as its alt text. If the alt text is empty, the image must occupy a separate page followed by a recognized title page. A title page needs a heading such as `Title Page` or `扉页` followed by credits, or a book title and any author credit that match the PDF metadata. The filename alone is insufficient.
 
-A page break can end the recognized portion of a longer preface. If another heading appears to have merged into the same section, the converter leaves that section for translation. Contents and index entries follow the page reference and link checks above. PDF selection keeps standalone numbers, including printed page numbers.
+Check the preview before translating. On the first run and on resume, each preserved range shows its chunk IDs, a character count and short excerpts from both ends. The count uses the displayed text after whitespace cleanup. An image on its own appears as `[image]`. The excerpts contain source text and appear in the console log.
+
+- A heading such as “Introduction” can lose its formatting or run into the previous or next sentence. If the converter detects a possible boundary inside a section, it queues the whole candidate for translation. A short signature without punctuation can have the same effect.
+- A long preface can still stop at a page break. If the last sentence appears unfinished, the converter queues the entire candidate so that a single sentence does not switch languages halfway through.
+- PDF contents and indexes also accept spaced dot leaders such as `Winter . . . . 5`. The heading and entries must still be identifiable. One trailing page number on its own line is ignored when comparing a title page with the metadata. The extracted numbers remain in the book.
 
 ```bash
 python3 scripts/convert.py guide.pdf --olang zh --preserve-sections cover titlepage contents preface
@@ -325,6 +329,8 @@ The skill never puts the book's path in a command. Its agent writes `translate-b
 For PDF, EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
 
 **Resuming a selection.** Use a new `temp_root` if you change the source, parser, target language, selection or chunk size, or switch between full and selective translation. With a complete cache, resuming a PDF needs no new extraction. Rerun conversion to restore missing copies, DOCX covers or local images in preserved PDF or Markdown sections from the original. After `--cleanup`, the rebuilt Markdown, selection plan and preserved images must match the saved records. Edits to preserved chunks, their copies or cached images stop conversion and merge without overwriting the edits.
+
+**Earlier PDF selections.** PDF selection rule 1 could include body text in a preserved preface or acknowledgments section. Rule 2 blocks resume, translation planning and merge for those old selections, including after `--cleanup`. Use a new `temp_root` and check the new preview. The original directory and translations stay intact. Existing full PDF translations can resume as before.
 
 **Earlier Markdown and DOCX selections.** Use a new `temp_root` to convert a book selected under the earlier experimental rules. The old Markdown rules could mistake a number at the end of a sentence for a page number and leave that text untranslated. Your previous translations stay in the original directory. Full translations and EPUB runs can reuse their caches.
 
