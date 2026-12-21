@@ -180,6 +180,7 @@ Word’s automatic table of contents and index retain only their saved, visible 
 - For a cover, start with a standalone image such as `![Cover](cover.jpg)`. The importer must be able to copy it locally. Use “Cover” or “封面” as the alt text or filename stem. An opening H1 that matches the YAML `title` preserves the heading alone. To include credits, put them under “Title Page” or “扉页” before the next heading of the same level.
 - Start English or Chinese headings at the left margin after a blank line. Use leading `#` marks or an underline of `=` or `-`. A single H1 book title can be followed by H2 sections. A preface, foreword or copyright notice needs a following heading at the same level. Acknowledgments and an index after the body can run to the end.
 - Use at least three distinct contents entries. Use plain list items or lines ending in page numbers, or link every entry to a different later heading with a unique, explicit ID. For example, `[Chapter 1](#chapter1)` points to `## Chapter 1 {#chapter1}`. Keep the IDs and link targets unchanged when translating. Index entries need page numbers or links to headings.
+- In a printed contents list or index, separate the page number from the label with a comma and a space, a tab, an ellipsis or a row of dots, as in `River, 12` or `Opening ... 3`. A space or a single period alone does not mark a page number. This keeps numbers such as `Chapter 3` and `3.2` from being mistaken for page references.
 - Headings inside code, display math, quotes, HTML blocks or indented text do not start sections. Check the preview for uncertain boundaries and sections with footnote definitions, which stay in the translation queue.
 
 To preview the same selection manually, run the converter from the repository root.
@@ -303,7 +304,7 @@ For EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright c
 
 **Resuming a selection.** Keep the same source, target language, selection and chunk size. Use a new `temp_root` to change any of these or switch between full and selective translation. Rerun conversion to restore missing copies. Editing either a preserved source chunk or its output copy stops conversion and leaves both files untouched. After `--cleanup`, the rebuilt Markdown and preservation plan must match the saved ones. If a preserved DOCX cover or a local image in a preserved Markdown section is missing, conversion can restore it from the original. Changes to these cached images stop conversion and merge.
 
-**Earlier DOCX selections.** Use a new `temp_root` for selections made with the earlier experimental DOCX rules. Full translations and EPUB runs are unaffected by this change.
+**Earlier Markdown and DOCX selections.** Use a new `temp_root` to convert a book selected under the earlier experimental rules. The old Markdown rules could mistake a number at the end of a sentence for a page number and leave that text untranslated. Your previous translations stay in the original directory. Full translations and EPUB runs can reuse their caches.
 
 **Older EPUB runs.** Full translations from v2.3.1 keep their existing chunks, even if the old reader omitted a title page. After `--cleanup`, the rebuilt Markdown must match the hash in `manifest.json`. Use a new `temp_root` to pick up missing titles or to switch from an earlier draft’s selection rules.
 

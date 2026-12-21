@@ -120,3 +120,26 @@ class MarkdownSectionTests(unittest.TestCase):
         self.assertFalse(kept("# Contents\n\nInside the box was a map.\n\n# Main"))
         self.assertFalse(kept("# Story\n\nMain.\n\n# Index\n\nIndex is a town."))
         self.assertFalse(kept("# Story\n\nMain.\n\n# Index\n\n- Map, 3\n\nBody continues."))
+
+    def test_unmarked_lines_ending_in_numbers_are_not_printed_contents(self):
+        for body in ("Chapter 1\nChapter 2\nChapter 3",
+                     "The box held 3\nWe counted 4\nThen we left 5",
+                     "第一节 1\n第二节 2\n第三节 3",
+                     "One ... 1\nTwo ... 2\nThree ... 3\nWe counted 4"):
+            with self.subTest(body=body):
+                self.assertFalse(kept("# Contents\n\n" + body + "\n\n# Main\n\nStory."))
+
+    def test_index_requires_more_than_a_trailing_number_or_decimal(self):
+        for line in ("See chapter 3", "See chapters 2–4", "See section 3.2", "The price was 19.99",
+                     "We counted 1,000", "Version. 2", "参见第 3", "- See chapter 3"):
+            with self.subTest(line=line):
+                self.assertFalse(kept("# Main\n\nStory.\n\n# Index\n\n" + line))
+
+    def test_page_separators_ranges_and_explicit_contents_lists(self):
+        index = "# 索引\n\n鸟，3\nRiver, 10–13\nChapter 1, 21\n山川…… 25"
+        for toc in ("# Contents\n\nOne ... 1\nTwo\t3-5\nThree···7",
+                    "# 目录\n\n开篇……1\n正文…… 3\n结语…… 9",
+                    "# Contents\n\n- Chapter 1\n- Chapter 2\n- Chapter 3"):
+            with self.subTest(toc=toc):
+                book = toc + "\n\n# Main\n\nStory.\n\n" + index
+                self.assertEqual(kept(book), [("contents", toc), ("index", index)])

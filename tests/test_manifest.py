@@ -240,7 +240,7 @@ class PreservedIdsTests(unittest.TestCase):
                     manifest.create_manifest(tmp, [src.name], src, preservation=dict(plan, ambiguous_page_breaks=invalid))
             identity = dict(self.FULL, version=3, section_rules=manifest.selection_rules(3),
                             preserve_sections=["preface"], chunk_size=6000,
-                            preservation_digest=manifest.preservation_digest(data))
+                            preservation_digest=manifest.preservation_digest(data, manifest.EPUB_SELECTION))
             Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
             with self.assertRaisesRegex(ValueError, "page break warnings"):
                 manifest.load_manifest(tmp)
@@ -253,13 +253,22 @@ class PreservedIdsTests(unittest.TestCase):
             plan = {"version": 1, "categories": ["copyright"],
                     "chunks": {"chunk0001": {"category": "copyright", "reason": "Copyright"}}}
             data = manifest.create_manifest(tmp, [src.name], src, preservation=plan)
+            # Digest recorded for this fixture before Markdown selection was added.
+            legacy = "8dbdbad7a29ea714158e931bc1d395e0ba87ba6c2aec71c0e4f9f994b3d1380d"
+            for reader in (manifest.EPUB_SELECTION, manifest.DOCX_SELECTION):
+                self.assertEqual(manifest.preservation_digest(data, reader), legacy)
             record = dict(self.FULL, version=5, path="/books/book.docx", section_rules=2,
                           preserve_sections=["copyright"], chunk_size=6000,
-                          preservation_digest=manifest.preservation_digest(data))
+                          preservation_digest=legacy)
             identity = Path(tmp, "source_fingerprint.json")
             identity.write_text(json.dumps(record))
             self.assertEqual(manifest.preserved_ids(tmp), {"chunk0001"})
             self.assertTrue(manifest.validate_for_merge(tmp)[0])
+            other = dict(record, version=manifest.MARKDOWN_SELECTION, path="/books/book.md",
+                         section_rules=manifest.selection_rules(manifest.MARKDOWN_SELECTION))
+            identity.write_text(json.dumps(other))
+            with self.assertRaisesRegex(ValueError, "Markdown preservation plan differs"):
+                manifest.validate_for_merge(tmp)
             for version in (True, 1, 3):
                 identity.write_text(json.dumps(dict(record, section_rules=version)))
                 with self.assertRaisesRegex(ValueError, "DOCX section rule version"):

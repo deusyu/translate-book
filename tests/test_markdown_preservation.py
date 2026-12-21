@@ -21,6 +21,7 @@ import convert
 import figure_text
 import glossary
 import manifest
+import markdown_sections
 import merge_and_build
 import run_state
 from sections import CATEGORIES
@@ -124,7 +125,7 @@ class MarkdownPreservationTests(unittest.TestCase):
         self.assertIn("creator=Jo Lake", (self.temp / "config.txt").read_text())
         self.assertNotIn("author:", (self.temp / "input.md").read_text())
         identity = json.loads(self.fingerprint.read_text())
-        self.assertEqual((identity["version"], identity["section_rules"]), (6, 1))
+        self.assertEqual((identity["version"], identity["section_rules"]), (6, 2))
         saved = manifest.load_manifest(str(self.temp))["preservation"]
         self.assertEqual(saved["cover_image"], {"name": "image.png", "sha256": hashlib.sha256(_PNG).hexdigest()})
         plan = run_state.plan(str(self.temp), retranslate_untracked=True)
@@ -194,6 +195,33 @@ class MarkdownPreservationTests(unittest.TestCase):
         self.assertIn("preface: no reliable match", self.convert("preface"))
         self.assertFalse(list(self.temp.glob("output_chunk*.md")))
         self.assertEqual(run_state.plan(str(self.temp))["translation_chunk_ids"], ["chunk0001"])
+
+    def test_numbered_prose_stays_in_the_queue_on_import_and_resume(self):
+        self.source.write_text("# Contents\n\nThe box held 3\nWe counted 4\nThen we left 5\n\n"
+                               "# Main\n\nStory.\n\n# Index\n\nSee chapter 3")
+        for run in ("import", "resume"):
+            with self.subTest(run=run):
+                preview = self.convert("contents", "index")
+                self.assertIn("contents: no reliable match", preview)
+                self.assertIn("index: no reliable match", preview)
+                self.assertFalse(list(self.temp.glob("output_chunk*.md")))
+                pending = run_state.plan(str(self.temp))["translation_chunk_ids"]
+                text = "".join((self.temp / (key + ".md")).read_text() for key in pending)
+                self.assertIn("We counted 4", text)
+                self.assertIn("See chapter 3", text)
+
+    def test_v1_selection_cannot_be_resumed_or_merged_over_existing_work(self):
+        with mock.patch.object(markdown_sections, "RULES_VERSION", 1):
+            self.convert("contents", "index")
+            plan = run_state.plan(str(self.temp))
+            self.assertEqual(len(plan["preserved_chunk_ids"]), 2)
+            for key in plan["translation_chunk_ids"]:
+                (self.temp / ("output_" + key + ".md")).write_text("Work in progress")
+        before = self.snapshot()
+        self.assertIn("another directory", self.convert("contents", "index", success=False))
+        with self.assertRaisesRegex(ValueError, "Markdown section rule version"):
+            manifest.validate_for_merge(str(self.temp))
+        self.assertEqual(self.snapshot(), before)
 
     def test_a_fallback_config_title_is_not_evidence_for_preserving_the_first_chapter(self):
         self.source.write_text("# Rising tide\n\nAt dawn.\n\n# Next\n\nAt noon.")
@@ -317,13 +345,15 @@ class MarkdownPreservationTests(unittest.TestCase):
     def test_selective_markdown_rejects_other_reader_rules_and_invalid_image_paths(self):
         self.convert("preface")
         original = json.loads(self.fingerprint.read_text())
-        for changed in (dict(section_rules=99), dict(version=manifest.DOCX_SELECTION)):
+        docx = dict(version=manifest.DOCX_SELECTION, section_rules=manifest.selection_rules(manifest.DOCX_SELECTION))
+        for changed in (dict(section_rules=99), docx):
             self.fingerprint.write_text(json.dumps(dict(original, **changed)))
             before = self.snapshot()
             self.convert("preface", success=False)
             self.assertEqual(self.snapshot(), before)
-            with self.assertRaises(ValueError):
-                manifest.preserved_ids(str(self.temp))
+            for check in (manifest.preserved_ids, manifest.validate_for_merge):
+                with self.assertRaises(ValueError):
+                    check(str(self.temp))
         self.fingerprint.write_text(json.dumps(original))
         data = manifest.load_manifest(str(self.temp))
         for name in ("..", "../book.md", "/image.png", "subdir/map.png", "foo\\bar.png"):

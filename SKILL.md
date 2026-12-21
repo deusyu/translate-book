@@ -146,6 +146,8 @@ acknowledgments and an index after the body may extend to the end. Index
 entries need page numbers or heading links. Contents need at least three
 distinct entries. Use plain list items or lines ending in page numbers,
 or link every entry to a different later heading with a unique, explicit ID.
+Separate page numbers from labels with a comma, tab, ellipsis or dot leader.
+Spaces alone and single periods do not mark page numbers.
 Check the preview for missed sections. Ambiguous passages and sections
 containing footnote definitions stay in the translation queue.
 
@@ -175,8 +177,8 @@ another directory or leave `temp_root` out.
 
 Keep the same selection when resuming. If the user changes it, use another
 `temp_root` so earlier translations and preserved originals stay intact.
-Use a new directory if the selection rules changed, including for DOCX
-selections made with the earlier experimental rules. Older full EPUB runs
+Use a new directory if the selection rules changed, including for DOCX or
+Markdown selections made with the earlier experimental rules. Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier
 reader. After cleanup, a rebuild must match the recorded Markdown hash.
 To include previously omitted titles, start a fresh conversion in a new

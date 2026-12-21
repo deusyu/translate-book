@@ -3063,7 +3063,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         _write_chunk(dst, data)
     saved = create_manifest(temp_dir, chunk_files, input_md, preservation=plan)
     if plan:
-        selection["preservation_digest"] = preservation_digest(saved)
+        selection["preservation_digest"] = preservation_digest(saved, selection["version"])
         kept = plan["chunks"]
         print(f"{format_name} selection: {len(chunk_files) - len(kept)} to translate, {len(kept)} preserved")
         print("Only the listed chunks are preserved. Unrecognized material, even in the same "

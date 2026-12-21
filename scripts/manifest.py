@@ -184,12 +184,17 @@ def save_manifest(temp_dir, manifest):
         raise
 
 
-def preservation_digest(manifest):
+def preservation_digest(manifest, version):
     """Bind the split to its decisions. Translatable chunks can still be edited."""
     plan = manifest["preservation"]
     order = [(c["id"], c["order"], c["source_hash"] if c["id"] in plan["chunks"] else None)
              for c in manifest["chunks"]]
-    data = json.dumps([plan, order, manifest["source_hash"]], sort_keys=True)
+    payload = [plan, order, manifest["source_hash"]]
+    # Rule numbers can coincide across readers. Bind the reader to new plans,
+    # keeping the original digest for existing EPUB and DOCX selections.
+    if version not in (EPUB_SELECTION, DOCX_SELECTION):
+        payload.append(version)
+    data = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
@@ -248,7 +253,7 @@ def _check_preservation(manifest, identity):
     if identity is not None and (
             plan["categories"] != identity.get("preserve_sections")
             or not manifest.get("source_hash")
-            or identity.get("preservation_digest") != preservation_digest(manifest)):
+            or identity.get("preservation_digest") != preservation_digest(manifest, version)):
         raise ValueError(f"manifest.json: {format_name} preservation plan differs from the source fingerprint")
 
 

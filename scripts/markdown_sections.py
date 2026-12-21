@@ -12,7 +12,7 @@ from bilingual import INSIDE, START, Scanner
 from sections import CHAPTER_START, HEADING_LABELS
 
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 _ATX = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
 _UNDERLINE = re.compile(r"(=+|-+)[ \t]*$")
 _ATTRS = re.compile(r"\s*\{([^{}]+)\}\s*$")
@@ -22,7 +22,9 @@ _UNCERTAIN = re.compile(r"\s+#{1,6}\s|\s*(?:</?(?:h[1-6]|article|section|div)(?:
 _COVER = re.compile(r'!\[([^\]\n]*)\]\(images/([^/\s()]+)(?:[ \t]+"[^"]*")?\)[ \t]*')
 _LIST = re.compile(r"(?:[-+*]|\d+[.)])[ \t]+")
 _LINK = re.compile(r"\[[^\]\n]+\]\(#([^\s()]+)\)")
-_PAGE = re.compile(r"[,，. …·\t]\s*\d+(?:\s*[-–]\s*\d+)?$")
+# Match the end of a dot leader, never an isolated dot or space (3.2, Chapter 3).
+# An ASCII comma between digits can be part of a number (1,000).
+_PAGE = re.compile(r"(?:[\t，…]|\.\.|··|(?<!\d),|,\s)[^\S\t]*\d+(?:\s*[-–]\s*\d+)?$")
 _NAMES = {name: category for category, names in HEADING_LABELS.items() for name in names}
 _NAMES.update(dict.fromkeys(("titlepage", "扉页", "扉頁", "书名页", "書名頁"), "titlepage"))
 
