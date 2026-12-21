@@ -4,6 +4,8 @@
 
 These are opt-in comparisons alongside the [three checked-in books](README.md). The [L9 matrix](TEST-STRATEGY.md#33-份样本如何配合-l9) lists which groups to try for each row. A comparison can isolate a single feature without covering the row's language pair, format and genre. Only the catalogue and observations belong in Git. CI does not download the inputs. See the rights notes below before choosing a group. Issue numbers identify related checks, including closed issues. They do not assert that the exact defect is present.
 
+Use **`tier=review`** in [editions.tsv](editions.tsv) to identify every input that must stay local pending a rights review. The `path` column only tells you where to store the file. This rule covers all three `forallx` PDFs at the root as well as the four files under `local/`.
+
 ## Choose a pair
 
 | Start with | What to inspect | Observed at `edf30bf` |
