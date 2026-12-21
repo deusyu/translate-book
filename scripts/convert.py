@@ -1693,6 +1693,28 @@ def _pandoc_json_to_markdown(json_text, md_file, extra_args):
     )
 
 
+def _fence_section_wrappers(blocks, nonce):
+    """Make Pandoc 3.1 write fences for plain divs around our section markers.
+
+    It otherwise emits raw <div> tags. The normal Calibre cleanup removes
+    fences, so the markers reach the top level without relaxing the checks
+    for raw HTML, lists, code or tables in sections.extract().
+    """
+    found = False
+    for block in blocks:
+        if block["t"] == "Div":
+            attr, inner = block["c"]
+            if _fence_section_wrappers(inner, nonce):
+                if attr == ["", [], []]:
+                    attr[1].append("calibre")
+                found = True
+        elif block["t"] == "Para" and len(block["c"]) == 1:
+            inline = block["c"][0]
+            if inline["t"] == "Str" and inline["c"].startswith(nonce):
+                found = True
+    return found
+
+
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
                              selection=None, epub=False, legacy_titles=False):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
@@ -1712,6 +1734,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             html = sections.protect_legacy_titles(html)
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
         footnotes = clean_calibre_ast(doc)
+        if selection is not None and state:
+            _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
             print(f"Converted {footnotes} footnote(s) to Markdown footnotes")
         _pandoc_json_to_markdown(

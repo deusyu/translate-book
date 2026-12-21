@@ -236,13 +236,15 @@ class PandocSectionTests(unittest.TestCase):
         enter_context(self, process_guard.library_processes("pandoc"))
 
     def convert(self, body, selected=sections.CATEGORIES):
-        marked, state = sections.annotate("<html><body>" + body + "</body></html>", selected)
+        spans = []
         with tempfile.TemporaryDirectory() as tmp:
             html, md = Path(tmp) / "input.html", Path(tmp) / "input.md"
-            html.write_text(marked, encoding="utf-8")
+            html.write_text("<html><body>" + body + "</body></html>", encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertTrue(convert.convert_html_to_markdown(str(html), str(md), detect_page_numbers=False))
-            clean, spans = sections.extract(md.read_text(encoding="utf-8"), state)
+                self.assertTrue(convert.convert_html_to_markdown(
+                    str(html), str(md), detect_page_numbers=False, epub=not selected,
+                    selection=(selected, spans) if selected else None))
+            clean = md.read_text(encoding="utf-8")
         self.assertNotIn("TBSECTION", clean)
         return clean, [(cat, clean[start:end]) for start, end, cat, _ in spans]
 
@@ -302,6 +304,14 @@ class PandocSectionTests(unittest.TestCase):
                     self.assertEqual(clean.count(text), 1)
         _, kept = self.convert('<section type="index">' + _PREFACE + '</section>')
         self.assertEqual([category for category, _ in kept], ["preface"])
+
+    def test_markers_inside_plain_divs_survive_older_pandoc(self):
+        body = ('<div type="titlepage"><p>Title</p><div class=""><div>'
+                '<section type="copyright-page"><p>Rights.</p></section>'
+                '</div></div><p>Body.</p></div>')
+        clean, kept = self.convert(body, ["copyright"])
+        self.assertEqual(kept, [("copyright", "Rights.")])
+        self.assertEqual(clean, "Title\n\nRights.\n\nBody.")
 
     def test_chinese_contents_stop_before_the_body(self):
         for toc in (_CHINESE_CONTENTS,
