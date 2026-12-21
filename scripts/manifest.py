@@ -110,7 +110,7 @@ def read_output_text(filepath):
         return None
 
 
-def create_manifest(temp_dir, chunk_files, source_md_path):
+def create_manifest(temp_dir, chunk_files, source_md_path, preservation=None):
     """Create manifest.json after splitting.
 
     Args:
@@ -139,6 +139,9 @@ def create_manifest(temp_dir, chunk_files, source_md_path):
         "source_hash": source_hash,
         "chunks": chunks,
     }
+    if preservation is not None:
+        manifest["preservation"] = preservation
+        _check_preservation(manifest, None)
     save_manifest(temp_dir, manifest)
 
     print(f"Created manifest.json ({len(chunks)} chunks)")
@@ -165,6 +168,63 @@ def save_manifest(temp_dir, manifest):
         raise
 
 
+def preservation_digest(manifest):
+    """Bind the split to its decisions. Translatable chunks can still be edited."""
+    plan = manifest["preservation"]
+    order = [(c["id"], c["order"], c["source_hash"] if c["id"] in plan["chunks"] else None)
+             for c in manifest["chunks"]]
+    data = json.dumps([plan, order, manifest["source_hash"]], sort_keys=True)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _check_preservation(manifest, identity):
+    """A selective run must never fall back to interpreting copies as translations."""
+    if "preservation" not in manifest:
+        if identity is not None:
+            raise ValueError("manifest.json lacks the EPUB preservation plan")
+        return
+    from sections import CATEGORIES
+    plan = manifest["preservation"]
+    if (not isinstance(plan, dict) or set(plan) != {"version", "categories", "chunks"}
+            or type(plan["version"]) is not int or plan["version"] != 1
+            or not isinstance(plan["chunks"], dict) or not plan["categories"]
+            or not isinstance(plan["categories"], list)
+            or plan["categories"] != [k for k in CATEGORIES if k in plan["categories"]]):
+        raise ValueError("manifest.json: invalid EPUB preservation plan")
+    hashes = {entry["id"]: entry["source_hash"] for entry in manifest["chunks"]}
+    for key, decision in plan["chunks"].items():
+        if (not hashes.get(key) or not isinstance(decision, dict)
+                or set(decision) != {"category", "reason"}
+                or decision["category"] not in plan["categories"]
+                or not isinstance(decision["reason"], str) or not decision["reason"].strip()):
+            raise ValueError(f"manifest.json: invalid preservation decision for {key!r}")
+    if identity is not None and (
+            plan["categories"] != identity.get("preserve_sections")
+            or not manifest.get("source_hash")
+            or identity.get("preservation_digest") != preservation_digest(manifest)):
+        raise ValueError("manifest.json: EPUB preservation plan differs from the source fingerprint")
+
+
+def preserved_ids(temp_dir):
+    manifest = load_manifest(temp_dir) or {}
+    return frozenset(manifest.get("preservation", {}).get("chunks", {}))
+
+
+def _selection_identity(temp_dir):
+    path = os.path.join(temp_dir, "source_fingerprint.json")
+    if not os.path.lexists(path):
+        return None
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise ValueError(f"{path} is not a regular file")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a source fingerprint")
+    if data.get("version") == 3 or "preserve_sections" in data:
+        return data
+    return None
+
+
 def load_manifest(temp_dir):
     """Load manifest.json from temp_dir. Returns None if not found.
 
@@ -175,8 +235,13 @@ def load_manifest(temp_dir):
     unchanged.
     """
     manifest_path = os.path.join(temp_dir, "manifest.json")
-    if not os.path.exists(manifest_path):
+    identity = _selection_identity(temp_dir)
+    if not os.path.lexists(manifest_path):
+        if identity is not None:
+            raise ValueError("EPUB preservation requires manifest.json. Run convert.py again.")
         return None
+    if not stat.S_ISREG(os.lstat(manifest_path).st_mode):
+        raise ValueError(f"{manifest_path} is not a regular file")
     with open(manifest_path, 'r', encoding='utf-8') as f:
         manifest = json.load(f)
     chunks = manifest.get("chunks") if isinstance(manifest, dict) else None
@@ -203,6 +268,7 @@ def load_manifest(temp_dir):
             raise ValueError(f"manifest.json: {chunk_id} or its order {order} is listed twice")
         ids.add(chunk_id)
         orders.add(order)
+    _check_preservation(manifest, identity)
     return manifest
 
 
@@ -226,6 +292,14 @@ def validate_for_merge(temp_dir):
     for chunk in sorted(manifest["chunks"], key=lambda c: c["order"]):
         output_path = os.path.join(temp_dir, chunk["output_file"])
         source_path = os.path.join(temp_dir, chunk["source_file"])
+
+        if chunk["id"] in manifest.get("preservation", {}).get("chunks", {}):
+            for path in (source_path, output_path):
+                if (not os.path.lexists(path) or not stat.S_ISREG(os.lstat(path).st_mode)
+                        or file_hash(path) != chunk["source_hash"]):
+                    raise ValueError(f"Missing or changed preserved original: {path}. "
+                                     "Re-run convert.py to restore missing copies; "
+                                     "conflicting files will not be overwritten.")
 
         # Check source file exists — reject outputs without source chunks
         if not os.path.exists(source_path):

@@ -10,6 +10,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `.claude-plugin/marketplace.json` — Plugin-marketplace manifest for Claude Code / GitHub Copilot CLI / Cursor (single plugin, source `./`)
 - `scripts/convert.py` — PDF/DOCX/EPUB → Markdown chunks (via Calibre HTMLZ); Markdown input (e.g. from MinerU/Marker) skips Calibre
 - `scripts/manifest.py` — SHA-256 chunk tracking and merge validation
+- `scripts/sections.py` — Optional EPUB section detection. Keep decisions in the manifest so preserved originals never enter translation or glossary work.
 - `scripts/glossary.py` — Term-consistency glossary; per-chunk term tables injected into sub-agent prompts
 - `scripts/chunk_context.py` — Read-only previous/next chunk excerpts injected into sub-agent prompts
 - `scripts/meta.py` — Per-chunk sub-agent observation file schema

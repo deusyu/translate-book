@@ -148,6 +148,14 @@ OpenCode では、依頼文に `@translate-book` を含めます。
 
 変換、分割、並列翻訳、検証、マージ、全出力フォーマットの生成まで、スキルがパイプライン全体を自動で処理します。
 
+#### EPUB の一部を原文のまま残す
+
+> この本を日本語に訳して。表紙、扉、著作権表示、索引は原文のままにして、序文は訳してほしい。まず翻訳範囲を見せて。
+
+既定では全文を翻訳します。EPUB では個別に指定するほか、「書誌情報は原文のまま」と頼むと、表紙、扉、出版情報を残せます。プレビューには翻訳するチャンク数、ローカルでコピーする範囲と数、確実に識別できなかった項目が表示されます。境界が不明な部分は翻訳します。紙面の目次と索引には原版のページ番号が残ることがあります。リーダーの目次は完成後の見出しから生成します。
+
+原文を残すチャンクは抽出した画像と一緒に元の位置に入り、翻訳、用語の抽出、隣接チャンクの抜粋、図中文字の認識から除外されます。対訳ページではリンクや脚注に影響がなければ原文を一度だけ表示します。変換でレイアウトが変わったり、ページが抜けたりする場合があります。出力 EPUB の表紙画像を別途指定する場合は従来の表紙オプションを使います。
+
 ### 3. 出力を確認する
 
 すべてのファイルは一時ディレクトリ `{book_name}_temp/` にあります。`{book_name}` は書籍のファイル名から英字、数字、`.`、`_`、`-` だけを残したものです（`《三体》（刘慈欣）.epub` なら `三体_刘慈欣_temp/`）:
@@ -257,7 +265,9 @@ HTML → Markdown の段階では、Calibre のマークアップも構造的に
 
 デフォルトの作業ディレクトリは、カレントディレクトリの下の `{book_name}_temp/` です。`{book_name}` はファイル名の英字、数字、`.`、`_`、`-` だけを残したものなので、このパスはシェルのコマンドに入れても安全です。`--temp-root /path/to/work` を使うと、同じ名前のディレクトリを別の親ディレクトリの下に作れます。このパスに使えるのは英字、数字、`.`、`_`、`-`、`/` だけです。2 つのファイル名が同じ一時ディレクトリ名になる場合は、ディレクトリを作った直後に書き込まれる `source_fingerprint.json` で書籍を見分け、2 冊目は拒否されます。別の `--temp-root` を使ってください。何も変換しないうちに失敗した実行はこのフィンガープリントを取り消すので、設定を直して再実行しても拒否されません。以前のバージョンが元のファイル名のまま付けた一時ディレクトリは、同じ書籍のものと確認できた場合に新しい名前へ変更され、そうでなければそのまま残ります。
 
-スキルは書籍のパスをコマンドに入れません。エージェントが `translate-book-request.json`（キーは `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`）を書き、`python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json` を実行します。変換に成功すると、`convert.py` はコピーを `<temp_dir>/request.json` に残し（`bilingual` は true のときだけ書き、このフィールドがなければ false です）、リクエストファイルの内容が読み込んだときのままならそれを削除します。手動で実行する場合は、上の位置引数の形がこれまでどおり使えます。
+スキルは書籍のパスをコマンドに入れません。エージェントが `translate-book-request.json`（キーは `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`）を書き、`python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json` を実行します。変換に成功すると、`convert.py` はコピーを `<temp_dir>/request.json` に残し（`bilingual` は true のときだけ書き、このフィールドがなければ false です）、リクエストファイルの内容が読み込んだときのままならそれを削除します。手動で実行する場合は、上の位置引数の形がこれまでどおり使えます。
+
+手動で実行する場合は EPUB のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。順に、表紙（明示された裏表紙を含む）、扉（中扉を含む）、著作権表示（出版情報とライセンスを含む）、紙面の目次、序文（推薦の辞を含み、導入章を除く）、謝辞、索引です。再開時は選択とチャンクサイズを維持し、変更する場合は別の `temp_root` を使ってください。原文のコピーがない場合は再変換で復元できます。編集されたコピーは上書きしません。選択翻訳ではページ番号を削除するオプションを併用できません。
 
 #### 数式や表の多い PDF：代わりに Markdown を変換する（任意）
 
@@ -373,6 +383,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | `scripts/meta.py` | チャンクごとのサブエージェント観察ファイル（`output_chunkNNNN.meta.json`）のスキーマ |
 | `scripts/merge_meta.py` | バッチ境界でのマージ: サブエージェントの観察結果 → 正規の用語集 |
 | `scripts/run_state.py` | 選択的再翻訳のプランナーと `run_state.json` の記録 |
+| `scripts/sections.py` | Markdown の分割前に EPUB で原文を残す範囲を検出 |
 | `scripts/bilingual.py` | 対訳ページ用の段落マーカーと、それによる原文と訳文の組み合わせ |
 | `scripts/merge_and_build.py` | チャンクのマージ → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | フォーマット変換用の Calibre ラッパー |

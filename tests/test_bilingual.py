@@ -22,6 +22,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import bilingual  # noqa: E402
 import chunk_context  # noqa: E402
 import convert  # noqa: E402
+import manifest  # noqa: E402
 import merge_and_build  # noqa: E402
 
 
@@ -105,6 +106,18 @@ def merge(temp):
     with contextlib.redirect_stdout(out):
         ok = merge_and_build.merge_markdown_files(str(temp))
     return ok, out.getvalue()
+
+
+def preserve_first(temp, book):
+    """The first section has a local copy, the others have model outputs."""
+    names = write_temp(temp, book)
+    (temp / f"output_{names[0]}").write_bytes((temp / names[0]).read_bytes())
+    with contextlib.redirect_stdout(io.StringIO()):
+        manifest.create_manifest(str(temp), names, str(temp / "input.md"), preservation={
+            "version": 1,
+            "categories": ["copyright"],
+            "chunks": {"chunk0001": {"category": "copyright", "reason": "test"}},
+        })
 
 
 def pandoc_blocks(text):
@@ -328,6 +341,27 @@ class ChunkContextTests(unittest.TestCase):
 
 class MergeTests(unittest.TestCase):
     """Invariant 1, and the merge side of 2: output.md is the same with and without markers."""
+
+    def test_preserved_headings_are_private_to_the_book_and_a_conflict_keeps_the_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp) / "book_temp"
+            preserve_first(temp, "# Original edition\n\nCredits\n\n# Chapter\n\nBody.\n")
+            self.assertEqual(merge_and_build.heading_outline(str(temp)), [
+                "output_chunk0001.md: [preserved original, do not edit]",
+                "output_chunk0002.md:2: # CHAPTER",
+            ])
+            ok, out = merge(temp)
+            self.assertTrue(ok, out)
+            previous = (temp / "output.md").read_text(encoding="utf-8")
+            self.assertIn("# Original edition\n\nCredits", previous)
+            self.assertIn("# CHAPTER\n\nBODY.", previous)
+            copy = temp / "output_chunk0001.md"
+            copy.write_text("My edit", encoding="utf-8")
+            ok, out = merge(temp)
+            self.assertFalse(ok)
+            self.assertIn("output_chunk0001.md", out)
+            self.assertEqual((temp / "output.md").read_text(encoding="utf-8"), previous)
+            self.assertEqual(copy.read_text(encoding="utf-8"), "My edit")
 
     def test_a_temp_dir_without_a_record_merges_every_byte(self):
         for book in (TRICKY, STANDALONE, TRICKY + "\n" + STANDALONE):
@@ -870,6 +904,8 @@ class PageCase(unittest.TestCase):
         self.assertEqual(page.unclosed, [])
         for row in page.rows:
             expected = ["tgt"] if "figure" in row["classes"] else ["src", "tgt"]
+            if "preserved" in row["classes"]:
+                expected = ["src"]
             self.assertEqual(row["children"], expected, row["id"])
         sources = [(self.temp / p.name).read_text(encoding="utf-8")
                    for p in sorted(self.temp.glob("chunk*.md"))]
@@ -878,11 +914,51 @@ class PageCase(unittest.TestCase):
         source_md = "\n\n".join(s.strip() for s in bilingual.strip_book(sources, marked))
         self.assertEqual(words("".join(r["src"] for r in page.rows)), self.render(source_md, "src"))
         target_md = (self.temp / "output.md").read_text(encoding="utf-8")
-        self.assertEqual(words("".join(r["tgt"] for r in page.rows)), self.render(target_md, "tgt"))
+        target = "".join(r["src"] if "preserved" in r["classes"] else r["tgt"] for r in page.rows)
+        self.assertEqual(words(target), self.render(target_md, "tgt"))
 
 
 @process_guard.needs("pandoc")
 class BilingualPageTests(PageCase):
+    def test_preserved_rows_share_the_source_and_keep_toc_and_language(self):
+        preserve_first(self.temp, "# Title\n\nOriginal credits.\n\n![a figure](images/a.png)\n\n"
+                                  "# Chapter\n\nNORMAL.\n")
+        ok, out = merge(self.temp)
+        self.assertTrue(ok, out)
+        status, _, out, page = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        self.assertWholeBook(page)
+        self.assertEqual(page.toc, ["#p1", "#p4"])
+        self.assertEqual([r["lang"] for r in page.rows[:3]], [{"src": "en-GB"}] * 3)
+        self.assertEqual(page.rows[-1]["children"], ["src", "tgt"])  # same text, still translated
+        html = (self.temp / "book_bilingual.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('class="original-label">原文'), 1)
+        self.assertEqual(html.count("Original credits."), 1)
+        self.assertEqual(html.count('src="images/a.png"'), 1)
+
+    def test_links_and_footnotes_still_have_both_targets_in_preserved_rows(self):
+        preserve_first(self.temp, "# License\n\nRead this.[^1]\n\n[^1]: Original note.\n\n"
+                                  "# Chapter\n\n[See license](#license)\n")
+        ok, out = merge(self.temp)
+        self.assertTrue(ok, out)
+        status, _, out, page = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        self.assertWholeBook(page)
+        self.assertTrue({"src-license", "tgt-license", "src-fn1", "tgt-fn1"} <= page.ids)
+        self.assertEqual(page.rows[0]["lang"], {"src": "en-GB", "tgt": "en-GB"})
+        self.assertEqual(page.rows[1]["children"], ["src", "tgt"])
+
+    def test_a_row_spanning_preserved_and_translated_chunks_stays_in_two_columns(self):
+        preserve_first(self.temp, "# Title\n\n<section>\n\nOriginal.\n\n# Body\n\nEnd.\n\n</section>\n")
+        # A translation identical to the source must not make the whole section preserved.
+        (self.temp / "output_chunk0002.md").write_bytes((self.temp / "chunk0002.md").read_bytes())
+        ok, out = merge(self.temp)
+        self.assertTrue(ok, out)
+        status, _, out, page = self.build()
+        self.assertEqual(status, merge_and_build.FORMAT_OK, out)
+        self.assertWholeBook(page)
+        self.assertEqual([r["children"] for r in page.rows], [["src", "tgt"]])
+
     def test_the_page_holds_the_whole_book_in_pairs(self):
         """Invariants 3 and 4, at sizes that split inside code blocks, lists and divs."""
         for size in SIZES:

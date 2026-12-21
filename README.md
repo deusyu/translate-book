@@ -148,6 +148,14 @@ In OpenCode, mention `@translate-book` in the request.
 
 The skill handles the full pipeline automatically — convert, chunk, translate in parallel, validate, merge, and build all output formats.
 
+#### Keep parts of an EPUB in the original language
+
+> Translate the book into Chinese. Keep the cover, title page, copyright page and index in English. Translate the preface too. Show me the selection first.
+
+The default is still a full translation. For EPUB input, ask for specific sections or keep the book information (cover, title page and publication notices). The preview reports how many chunks will be translated, which will be copied locally, and any categories without a reliable match. Unrecognized text stays in the translation queue. A printed contents page and an index may retain the original page numbers. The reader's navigation is rebuilt from the final headings.
+
+Preserved chunks stay in order, with their extracted images. They bypass translation, glossary sampling, neighboring excerpts and figure recognition. The bilingual page shows shared originals once where links and footnotes allow it. Conversion can reflow the layout or omit pages. A separate cover image for EPUB export still uses the cover option.
+
 ### 3. Find your outputs
 
 All files are in the temp directory `{book_name}_temp/`, where `{book_name}` is the book's file name with only letters, digits, `.`, `_` and `-` kept: `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/`.
@@ -257,7 +265,9 @@ The HTML → Markdown step also cleans Calibre's markup structurally. EPUB footn
 
 By default the working directory is `{book_name}_temp/` under the current directory, where `{book_name}` keeps only the letters, digits, `.`, `_` and `-` of the file name, so the path is safe in a shell command. Use `--temp-root /path/to/work` to keep the same leaf directory name under a different parent; that path may contain only letters, digits, `.`, `_`, `-` and `/`. When two file names reduce to the same temp dir name, `source_fingerprint.json`, written as soon as the directory is created, tells the books apart: the second is refused and needs another `--temp-root`. A run that fails before converting anything removes the fingerprint again, so a re-run with corrected settings is not refused. A temp dir that an earlier version named after the raw file name is renamed to the new name when it verifiably holds the same book, and left alone otherwise.
 
-The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
+The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
+
+To keep sections from an EPUB, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. A marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Keep your selection and chunk size when resuming. To change them use a different `temp_root`. Rerun conversion to restore missing copies. Existing edits are never overwritten by a copy. Preservation cannot be combined with page-number removal flags.
 
 #### Formula- and table-heavy PDFs: convert Markdown instead (optional)
 
@@ -373,6 +383,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | `scripts/meta.py` | Per-chunk sub-agent observation file schema (`output_chunkNNNN.meta.json`) |
 | `scripts/merge_meta.py` | Batch-boundary merge: sub-agent observations → canonical glossary |
 | `scripts/run_state.py` | Selective re-translation planner and `run_state.json` recorder |
+| `scripts/sections.py` | EPUB section detection before Markdown splitting |
 | `scripts/bilingual.py` | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | `scripts/merge_and_build.py` | Merge chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre wrapper for format conversion |

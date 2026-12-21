@@ -15,6 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import glossary  # noqa: E402
+from manifest import create_manifest  # noqa: E402
 
 
 @contextmanager
@@ -66,6 +67,25 @@ def make_glossary(*pairs, top_n=20):
 
 
 class CountFrequenciesTests(unittest.TestCase):
+    def test_preserved_text_does_not_contribute_frequencies_or_receive_a_term_table(self):
+        chunks = {"chunk0001.md": "Tai Tai Tai", "chunk0002.md": "Tai went home."}
+        with temp_book_dir(chunks, make_glossary(("Tai", "太一"))) as (tmp, gpath):
+            Path(tmp, "input.md").write_text("\n\n".join(chunks.values()), encoding="utf-8")
+            create_manifest(tmp, list(chunks), Path(tmp, "input.md"), preservation={
+                "version": 1, "categories": ["cover"],
+                "chunks": {"chunk0001": {"category": "cover", "reason": "test"}},
+            })
+            glossary.count_frequencies(gpath, tmp)
+            self.assertEqual(glossary.load_glossary(gpath)["terms"][0]["frequency"], 1)
+            cover, chapter = [
+                process_guard.run_script("glossary.py", "print-terms-for-chunk", tmp, name)
+                for name in chunks
+            ]
+            self.assertEqual(cover.returncode, 0, cover.stderr)
+            self.assertEqual(cover.stdout, "")
+            self.assertEqual(chapter.returncode, 0, chapter.stderr)
+            self.assertIn("太一", chapter.stdout)
+
     def test_counts_frequencies_across_multiple_chunks(self):
         chunks = {
             'chunk0001.md': "Manhattan is busy. Manhattan in spring.",

@@ -148,6 +148,14 @@ translate /path/to/book.pdf to Chinese
 
 Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合并、生成所有输出格式。
 
+#### EPUB 选择性翻译
+
+> 翻成中文，封面、扉页、版权页和索引留原文，前言照翻。先让我看一下范围。
+
+默认仍然全译。输入 EPUB 时，可以点名要保留的部分，也可以说“书籍信息留原文”，包含封面、扉页和出版说明。预览会列出待译和本地复制的块数、保留范围以及未可靠识别的类别。边界不清的内容仍会翻译。印刷目录和索引里的页码可能仍对应原版，阅读器的导航目录会按成品标题重建。
+
+保留块按原顺序进入成品，保留提取到的图片，不参与翻译、术语采样、相邻上下文和图中文字识别。双语页在不影响链接和脚注时只显示一次原文。转换过程可能重排版式或遗漏页面。给导出的 EPUB 单独指定封面图仍用原有的封面选项。
+
 ### 3. 查看输出
 
 所有文件在 temp 目录 `{book_name}_temp/` 下，其中 `{book_name}` 是书的文件名只保留字母、数字、`.`、`_` 和 `-` 后的结果：`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/`。
@@ -257,7 +265,9 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 
 默认工作目录是当前目录下的 `{book_name}_temp/`，其中 `{book_name}` 只保留文件名里的字母、数字、`.`、`_` 和 `-`，因此这个路径放进 shell 命令也安全。如果要换父目录，可使用 `--temp-root /path/to/work`；叶子目录名仍保持 `{book_name}_temp/`，父目录路径只能含字母、数字、`.`、`_`、`-` 和 `/`。两个文件名化简后得到同一个 temp 目录名时，靠目录一创建就写入的 `source_fingerprint.json` 区分两本书：后一本会被拒绝，需要换一个 `--temp-root`。还没转换出任何东西就失败的运行会撤回这份指纹，所以改正设置后重跑不会被拒绝。旧版本按原始文件名命名的 temp 目录，能确认是同一本书时会改名为新名称，否则原样保留。
 
-Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
+Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
+
+手动运行时，在 EPUB 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。这些类别依次为封面（含有标记的封底）、扉页（含半扉页）、版权页（含出版及许可说明）、印刷目录、前言（含序言，不含导论）、致谢、索引。续跑保留原来的选择和分块大小。更改范围或分块大小时换一个 `temp_root`。保留副本缺失时重跑转换即可恢复，脚本不会覆盖已改动的副本。选择性翻译不能与删除页码的选项同时使用。
 
 #### 公式、表格密集的 PDF：改为转换 Markdown（可选）
 
@@ -373,6 +383,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `scripts/meta.py` | 子 agent 单 chunk 观察文件 schema（`output_chunkNNNN.meta.json`） |
 | `scripts/merge_meta.py` | 批次边界合并：子 agent 观察 → canonical 术语表 |
 | `scripts/run_state.py` | 精确重译规划器和 `run_state.json` 记录器 |
+| `scripts/sections.py` | 在 Markdown 分块前识别 EPUB 中应保留原文的区域 |
 | `scripts/bilingual.py` | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | `scripts/merge_and_build.py` | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre 格式转换封装 |

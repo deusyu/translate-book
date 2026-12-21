@@ -22,9 +22,10 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 from bilingual import load_record, pair_book, strip_book
-from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest,
+from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, preserved_ids,
                       read_output_text, validate_for_merge)
 from calibre_html_publish import EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE, calibre_timeout
 from calibre_runner import TERMINATING_SIGNALS, CalibreProblem, find_calibre_convert, run_tree
@@ -321,6 +322,7 @@ LANG_CONFIG = {
         'font_family': "'FangSong', '仿宋', 'STFangSong', '华文仿宋', serif",
         'font_family_ebook': '"FangSong", "FangSong_GB2312", "仿宋", "仿宋_GB2312", "STFangSong", "SimSun", serif',
         'toc_label': '目录',
+        'original_label': '原文',
         'pdf_font': 'FangSong',
     },
     'en': {
@@ -328,6 +330,7 @@ LANG_CONFIG = {
         'font_family': "Georgia, 'Times New Roman', Times, serif",
         'font_family_ebook': 'Georgia, "Times New Roman", Times, serif',
         'toc_label': 'Contents',
+        'original_label': 'Original',
         'pdf_font': 'Georgia',
     },
     'ja': {
@@ -335,6 +338,7 @@ LANG_CONFIG = {
         'font_family': "'Hiragino Mincho ProN', 'Yu Mincho', 'MS Mincho', serif",
         'font_family_ebook': '"Hiragino Mincho ProN", "Yu Mincho", "MS Mincho", serif',
         'toc_label': '目次',
+        'original_label': '原文',
         'pdf_font': 'Hiragino Mincho ProN',
     },
     'ko': {
@@ -342,6 +346,7 @@ LANG_CONFIG = {
         'font_family': "'Nanum Myeongjo', 'Batang', serif",
         'font_family_ebook': '"Nanum Myeongjo", "Batang", serif',
         'toc_label': '목차',
+        'original_label': '원문',
         'pdf_font': 'Nanum Myeongjo',
     },
     'fr': {
@@ -349,6 +354,7 @@ LANG_CONFIG = {
         'font_family': "Georgia, 'Times New Roman', Times, serif",
         'font_family_ebook': 'Georgia, "Times New Roman", Times, serif',
         'toc_label': 'Table des matières',
+        'original_label': 'Texte original',
         'pdf_font': 'Georgia',
     },
     'de': {
@@ -356,6 +362,7 @@ LANG_CONFIG = {
         'font_family': "Georgia, 'Times New Roman', Times, serif",
         'font_family_ebook': 'Georgia, "Times New Roman", Times, serif',
         'toc_label': 'Inhaltsverzeichnis',
+        'original_label': 'Original',
         'pdf_font': 'Georgia',
     },
     'es': {
@@ -363,6 +370,7 @@ LANG_CONFIG = {
         'font_family': "Georgia, 'Times New Roman', Times, serif",
         'font_family_ebook': 'Georgia, "Times New Roman", Times, serif',
         'toc_label': 'Índice',
+        'original_label': 'Original',
         'pdf_font': 'Georgia',
     },
 }
@@ -373,6 +381,7 @@ _DEFAULT_LANG_CONFIG = {
     'font_family': "Georgia, 'Times New Roman', Times, serif",
     'font_family_ebook': 'Georgia, "Times New Roman", Times, serif',
     'toc_label': 'Contents',
+    'original_label': 'Original',
     'pdf_font': 'Georgia',
 }
 
@@ -485,17 +494,20 @@ _ATX_HEADING_RE = re.compile(r'^#+(?:[ \t]|$)')
 def heading_outline(temp_dir):
     """List the headings of the output chunks in book order, as `file:line: heading`.
 
-    Lines in fenced code are skipped: a `# comment` there is code, not a heading.
+    Skip fenced code and mark preserved chunks without showing their text:
+    the agent reviewing the outline must leave the original headings alone.
     """
     rows = []
-    paths = [os.path.join(temp_dir, name) for name in list_chunk_files(temp_dir, 'output')]
-    for path in paths:
-        text = read_output_text(path)
+    preserved = preserved_ids(temp_dir)
+    for name in list_chunk_files(temp_dir, 'output'):
+        if chunk_id_from_file_name(name, 'output') in preserved:
+            rows.append(f"{name}: [preserved original, do not edit]")
+            continue
+        text = read_output_text(os.path.join(temp_dir, name))
         if text is None:
             continue
         lines = text.split('\n')
         code = _fenced_code_line_indices(lines)
-        name = os.path.basename(path)
         rows.extend(f"{name}:{i + 1}: {line.rstrip()}"
                     for i, line in enumerate(lines)
                     if i not in code and _ATX_HEADING_RE.match(line))
@@ -522,7 +534,13 @@ def merge_markdown_files(temp_dir):
     output_md = os.path.join(temp_dir, 'output.md')
 
     # Always validate manifest, even if output.md exists (catch stale/corrupt outputs)
-    ok, ordered_files, warnings = validate_for_merge(temp_dir)
+    try:
+        ok, ordered_files, warnings = validate_for_merge(temp_dir)
+    except (OSError, ValueError) as e:
+        # A conflicting preserved copy may be a user edit. Leave all files,
+        # including a previous successful merge, for inspection.
+        print(f"Error: {e}")
+        return False
 
     # Image, footnote and figure-text validation run unconditionally — bad chunks invalidate any cached output.md
     images_ok = _validate_chunk_images(temp_dir)
@@ -1241,8 +1259,16 @@ _BILINGUAL_CSS = """
             text-indent: 0;
         }
 
-        .pair.figure {
+        .pair.figure, .pair.preserved {
             grid-template-columns: minmax(0, 1fr);
+        }
+
+        .pair .original-label {
+            color: #526880;
+            font-size: 0.85rem;
+            justify-self: start;
+            border-bottom: 1px solid currentColor;
+            margin-bottom: 0.5rem;
         }
 
         .pair.notes {
@@ -1610,6 +1636,46 @@ def _lang_attribute(tag):
     return f' lang="{tag}"' if tag else ''
 
 
+class _LocalLinks(HTMLParser):
+    """The anchors and links of a row, including its two column prefixes."""
+
+    def __init__(self, source, translation):
+        super().__init__()
+        self.ids = set()
+        self.targets = set()
+        self.feed(source)
+        self.feed(translation)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key == 'id' and value:
+                self.ids.add(value)
+            elif key in ('href', 'xlink:href') and value and value.startswith('#'):
+                self.targets.add(unquote(value[1:]))
+
+
+def _shared_original_rows(rendered, kept_units, source_notes, target_notes):
+    """Share identical rows only when neither side needs a separate link.
+
+    Pandoc prefixes even plain headings' ids by side. Keep both renderings
+    for incoming links to a target id, outgoing internal links, or differences
+    in the rendered text (for example, separately numbered footnotes).
+    """
+    if not kept_units:
+        return set()
+    targets = _LocalLinks(source_notes, target_notes).targets
+    candidates = {}
+    for i, (u, src, tgt) in enumerate(rendered):
+        if not src and not tgt:
+            continue
+        links = _LocalLinks(src, tgt)
+        targets.update(links.targets)
+        if u in kept_units and not links.targets and src.replace(' id="src-', ' id="tgt-') == tgt:
+            candidates[i] = links.ids
+    return {i for i, ids in candidates.items() if ids.isdisjoint(targets)}
+
+
 def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=None):
     """Write book_bilingual.html: source and translation side by side, paragraph by paragraph.
 
@@ -1636,6 +1702,10 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
         paired = pair_book(chunks)
         _check_complete(temp_dir, chunks, paired)
         units, rendered, source_notes, target_notes, whole = _render_pairs(paired)
+        preserved = preserved_ids(temp_dir)
+        kept = {i for i, chunk in enumerate(paired) if chunk_id_from_file_name(chunk.name) in preserved}
+        kept_units = {u for u, unit in enumerate(units) if kept.issuperset(unit)}
+        shared = _shared_original_rows(rendered, kept_units, source_notes, target_notes)
 
         # Empty when the source language is unknown, so the source column does
         # not take the translation's language from <html>.
@@ -1643,7 +1713,7 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
         src_lang = f' lang="{src_tag}"'
         tgt_lang = _lang_attribute(tgt_tag)
         rows, toc_data, number = [], [], 0
-        for u, src_html, tgt_html in rendered:
+        for row, (u, src_html, tgt_html) in enumerate(rendered):
             if not src_html and not tgt_html:
                 continue  # footnote definitions only: they are with the notes below
             number += 1
@@ -1653,13 +1723,21 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
                 if text:
                     toc_data.append({'level': int(level), 'text': text, 'id': row_id})
             classes = 'pair' + (' whole' if any(i in whole for i in units[u]) else '')
-            images = _image_sources(src_html)
-            if images and images == _image_sources(tgt_html):
+            # A preserved image follows the same link and language rules as
+            # preserved text. Never collapse mixed source/translation units.
+            images = _image_sources(src_html) if kept.isdisjoint(units[u]) else None
+            if row in shared:
+                label = ('' if row - 1 in shared else
+                         f'<span class="original-label">{lang_cfg["original_label"]}</span>')
+                rows.append(f'<div class="{classes} preserved" id="{row_id}">\n{label}\n'
+                            f'<div class="src"{src_lang}>\n{src_html}\n</div>\n</div>')
+            elif images and images == _image_sources(tgt_html):
                 rows.append(f'<div class="{classes} figure" id="{row_id}">\n'
                             f'<div class="tgt"{tgt_lang}>\n{tgt_html}\n</div>\n</div>')
             else:
+                row_lang = src_lang if u in kept_units else tgt_lang
                 rows.append(f'<div class="{classes}" id="{row_id}">\n<div class="src"{src_lang}>\n{src_html}\n'
-                            f'</div>\n<div class="tgt"{tgt_lang}>\n{tgt_html}\n</div>\n</div>')
+                            f'</div>\n<div class="tgt"{row_lang}>\n{tgt_html}\n</div>\n</div>')
         if not number:
             raise ValueError("no pair shows anything")
         if source_notes or target_notes:
@@ -2360,15 +2438,17 @@ def main():
 
     if not args.delete_outputs:
         try:
-            load_manifest(temp_dir)
             list_chunk_files(temp_dir)
-            list_chunk_files(temp_dir, 'output')
+            if args.headings:
+                rows = heading_outline(temp_dir)
+            else:
+                load_manifest(temp_dir)
+                list_chunk_files(temp_dir, 'output')
         except (OSError, ValueError) as e:
             print(f"Error: {e}")
             sys.exit(1)
 
     if args.headings:
-        rows = heading_outline(temp_dir)
         print('\n'.join(rows) if rows else "No headings in output_chunk*.md")
         return
 

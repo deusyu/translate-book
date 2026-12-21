@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from bilingual import load_record, strip_book
-from manifest import chunk_id_from_file_name, list_chunk_files
+from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -32,11 +32,11 @@ def parse_chunk_name(chunk_name):
     return chunk_id, int(digits), len(digits)
 
 
-def _neighbor_path(temp_dir, number, width):
+def _neighbor_path(temp_dir, number, width, preserved):
     if number < 1:
         return None
     path = Path(temp_dir) / f"chunk{number:0{width}d}.md"
-    return path if path.exists() else None
+    return path if path.stem not in preserved and path.exists() else None
 
 
 def _read_excerpt(path, chars, marked, tail=False):
@@ -57,7 +57,8 @@ def get_neighbor_context(temp_dir, chunk_name, chars=300):
     """Return neighbor context dict for a chunk.
 
     `prev_excerpt` is the tail of the previous source chunk; `next_excerpt` is
-    the head of the next source chunk. Missing neighbors produce empty strings.
+    the head of the next source chunk. Stop at preserved material: it neither
+    receives context nor supplies excerpts to the adjacent translations.
     """
     if chars < 0:
         raise ValueError("chars must be non-negative")
@@ -68,8 +69,11 @@ def get_neighbor_context(temp_dir, chunk_name, chars=300):
     if not source_path.exists():
         raise FileNotFoundError(f"Source chunk not found: {source_path}")
 
-    prev_path = _neighbor_path(temp_path, number - 1, width)
-    next_path = _neighbor_path(temp_path, number + 1, width)
+    preserved = preserved_ids(temp_dir)
+    prev_path = next_path = None
+    if chunk_id not in preserved:
+        prev_path = _neighbor_path(temp_path, number - 1, width, preserved)
+        next_path = _neighbor_path(temp_path, number + 1, width, preserved)
     marked = load_record(temp_path)
 
     return {

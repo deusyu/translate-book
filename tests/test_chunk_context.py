@@ -11,6 +11,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import chunk_context  # noqa: E402
+from manifest import create_manifest  # noqa: E402
 
 
 class ChunkContextTests(unittest.TestCase):
@@ -43,6 +44,27 @@ class ChunkContextTests(unittest.TestCase):
             self.assertEqual(first["next_excerpt"], "second")
             self.assertEqual(last["prev_excerpt"], "first")
             self.assertEqual(last["next_excerpt"], "")
+
+    def test_context_stops_at_a_preserved_chunk_in_either_direction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            names = ["chunk0001.md", "chunk0002.md", "chunk0003.md", "chunk0004.md"]
+            texts = ["Before", "Original", "Chapter", "After"]
+            for name, text in zip(names, texts):
+                self._write(Path(temp_dir, name), text)
+            self._write(Path(temp_dir, "input.md"), "\n\n".join(texts))
+            create_manifest(temp_dir, names, Path(temp_dir, "input.md"), preservation={
+                "version": 1, "categories": ["cover"],
+                "chunks": {"chunk0002": {"category": "cover", "reason": "test"}},
+            })
+            before, original, chapter = [
+                chunk_context.get_neighbor_context(temp_dir, name) for name in names[:3]
+            ]
+            self.assertIsNone(before["next_chunk"])
+            self.assertEqual(before["next_excerpt"], "")
+            self.assertEqual(chunk_context.format_for_prompt(original), "")
+            self.assertIsNone(chapter["prev_chunk"])
+            self.assertEqual(chapter["prev_excerpt"], "")
+            self.assertEqual(chapter["next_excerpt"], "After")
 
     def test_prompt_format_is_empty_without_neighbors(self):
         ctx = {

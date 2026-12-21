@@ -17,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import glossary as glossary_mod  # noqa: E402
 import meta as meta_mod  # noqa: E402
 import merge_meta  # noqa: E402
+from manifest import create_manifest  # noqa: E402
 
 
 def make_term(source, target, category='', aliases=None,
@@ -1865,6 +1866,48 @@ class AliasChainTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
+    def test_preserved_chunks_neither_require_nor_supply_meta(self):
+        with temp_workspace(glossary=make_glossary(), metas={'chunk0002': empty_meta()}) as tmp:
+            names = ['chunk0001.md', 'chunk0002.md']
+            for name in names:
+                Path(tmp, name).write_text('Tai', encoding='utf-8')
+                Path(tmp, 'output_' + name).write_text('Tai' if name == names[0] else '太一', encoding='utf-8')
+            Path(tmp, 'input.md').write_text('Tai\n\nTai', encoding='utf-8')
+            create_manifest(tmp, names, Path(tmp, 'input.md'), preservation={
+                'version': 1, 'categories': ['cover'],
+                'chunks': {'chunk0001': {'category': 'cover', 'reason': 'test'}},
+            })
+            status = run_status(tmp)
+            self.assertEqual(status['translated_chunks'], 1)
+            self.assertEqual(status['preserved_chunks'], 1)
+            self.assertEqual(status['missing_meta_chunk_ids'], [])
+
+            # A stale observation must not feed either automatic or manual merges.
+            meta_mod.save_meta(os.path.join(tmp, 'output_chunk0001.meta.json'), empty_meta(
+                new_entities=[{'source': 'Tai', 'target_proposal': '泰',
+                               'category': 'person', 'evidence': 'Tai'}]))
+            self.assertEqual(run_status(tmp), status)
+            proposal, _ = run_prepare_merge(tmp)
+            self.assertEqual(proposal['consumed_chunk_ids'], ['chunk0002'])
+            self.assertEqual(proposal['auto_apply'], [])
+            before = Path(tmp, 'glossary.json').read_bytes()
+            _, err, code = run_apply_merge(tmp, {'consumed_chunk_ids': ['chunk0002', 'chunk0001']})
+            self.assertEqual(code, 2)
+            self.assertIn('chunk0001 is preserved', err)
+            self.assertEqual(Path(tmp, 'glossary.json').read_bytes(), before)
+
+            stale = {'target_proposal': '泰', 'evidence_chunks': ['chunk0001']}
+            for payload in (
+                {'auto_apply': [{'action': 'add_entity', 'entity': {'source': 'Tai', 'target_proposal': '泰'},
+                                 'evidence_chunks': ['chunk0001']}]},
+                {'decisions': [{'kind': 'conflicting_new_entity_proposals', 'source': 'Tai',
+                                'variants': [stale], 'choice': 'use_variant_0'}]},
+            ):
+                _, err, code = run_apply_merge(tmp, dict(payload, consumed_chunk_ids=['chunk0002']))
+                self.assertEqual(code, 2)
+                self.assertIn('chunk0001 is preserved', err)
+                self.assertEqual(Path(tmp, 'glossary.json').read_bytes(), before)
+
     def test_reports_translated_meta_consumed_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             # 5 translated chunks

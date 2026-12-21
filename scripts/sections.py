@@ -1,0 +1,326 @@
+"""Find closed EPUB sections in Calibre HTML, before Pandoc drops their structure.
+
+Keep the whole book together for the existing note/link conversion. Only markers
+created for this conversion can turn into offsets in the resulting Markdown.
+"""
+from html import escape
+from html.parser import HTMLParser
+import re
+import secrets
+
+
+CATEGORIES = ('cover', 'titlepage', 'copyright', 'contents', 'preface', 'acknowledgments', 'index')
+
+_TYPES = {
+    "cover": "cover", "frontcover": "cover", "backcover": "cover", "back-cover": "cover",
+    "titlepage": "titlepage", "halftitlepage": "titlepage",
+    "copyright-page": "copyright", "imprint": "copyright", "colophon": "copyright",
+    "license": "copyright", "toc": "contents", "preface": "preface", "foreword": "preface",
+    "acknowledgments": "acknowledgments", "acknowledgements": "acknowledgments", "index": "index",
+}
+_BODY = {"chapter", "part", "introduction", "prologue", "epilogue", "appendix", "epigraph",
+         "endnotes", "footnote", "endnote", "rearnote", "noteref", "bibliography", "glossary", "loi"}
+_CONTAINERS = {"body", "main", "article", "section", "div"}
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+         "meta", "param", "source", "track", "wbr"}
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+
+class _Element:
+    def __init__(self, tag, attrs, start):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.start = start
+        self.children = []
+        self.types = set()
+        for name, value in attrs:
+            for word in (value or "").lower().split():
+                if name in ("type", "epub:type"):
+                    self.types.add(word)
+                elif name == "role" and word.startswith("doc-"):
+                    self.types.add(word[4:])
+
+    def descendants(self):
+        for child in self.children:
+            if isinstance(child, _Element):
+                yield child
+                yield from child.descendants()
+
+    def text(self):
+        return " ".join(c if isinstance(c, str) else c.text() for c in self.children).strip()
+
+
+class _Book(HTMLParser):
+    """Use offsets into the original HTML. Do not reserialize the rest of the book."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.html = html
+        self.lines = [0] + [m.end() for m in re.finditer("\n", html)]
+        self.ids = {}
+        self.root = _Element("", [], 0)
+        self.stack = [self.root]
+        self.feed(html)
+        self.close()
+        if len(self.stack) != 1:
+            raise ValueError("Unclosed HTML element while finding EPUB sections")
+
+    def _offset(self):
+        row, col = self.getpos()
+        return self.lines[row - 1] + col
+
+    def handle_data(self, data):
+        if data.strip():
+            self.stack[-1].children.append(data.strip())
+
+    def handle_starttag(self, tag, attrs):
+        el = _Element(tag, attrs, self._offset())
+        if len(el.attrs) != len(attrs):
+            raise ValueError("Duplicate HTML attribute while finding EPUB sections")
+        el.open_end = el.end = el.start + len(self.get_starttag_text())
+        self.stack[-1].children.append(el)
+        name = el.attrs.get('id')
+        if name:
+            self.ids[name] = el.start if name not in self.ids else -1
+        if tag not in _VOID:
+            self.stack.append(el)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        if tag in _VOID:
+            return
+        if self.stack[-1].tag != tag:
+            raise ValueError("Unbalanced HTML while finding EPUB sections")
+        self.stack.pop().end = self.html.index(">", self._offset()) + 1
+
+
+def _cover_image(el):
+    """Unwrap just the single-raster cover produced by ebookmaker.
+
+    Pandoc's data-URI SVG loses its base URL, so the nested relative href
+    breaks in a browser and in Calibre. Never flatten a drawing, a crop or a
+    transformation. Match only a full viewBox with one plain local image.
+    """
+    while el.tag in _CONTAINERS and len(el.children) == 1 and isinstance(el.children[0], _Element):
+        el = el.children[0]
+    if el.tag != "svg":
+        return None
+    svg = el.attrs
+    common = {"width", "height", "preserveaspectratio", "aria-label", "alt", "title"}
+    if (svg.keys() - common - {"version", "viewbox", "class", "xmlns", "xmlns:xlink"} or
+            svg.get("class") not in (None, "calibre") or
+            svg.get("xmlns", "http://www.w3.org/2000/svg") != "http://www.w3.org/2000/svg" or
+            svg.get("xmlns:xlink", "http://www.w3.org/1999/xlink") != "http://www.w3.org/1999/xlink"):
+        return None
+    images, labels = [], []
+    for child in el.children:
+        if not isinstance(child, _Element):
+            return None
+        if child.tag == "image" and not child.children:
+            images.append(child.attrs)
+        elif (child.tag in ("title", "desc") and not child.attrs
+              and all(isinstance(c, str) for c in child.children)):
+            labels.append(child.text())
+        else:
+            return None
+    if len(images) != 1:
+        return None
+    image = images[0]
+    if (image.keys() - common - {"href", "xlink:href", "x", "y"}
+            or ("href" in image) == ("xlink:href" in image)):
+        return None
+    path = image.get("href") or image.get("xlink:href") or ""
+    if not re.fullmatch(r"images/[A-Za-z0-9_-]+\.(?i:jpe?g|png|gif|webp)", path, re.ASCII):
+        return None
+    width, height = image.get("width"), image.get("height")
+    if (not all(re.fullmatch(r"[1-9][0-9]*", v or "") for v in (width, height)) or
+            (svg.get("viewbox") or "").split() != ["0", "0", width, height] or
+            (svg.get("width"), svg.get("height")) not in ((None, None), ("100%", "100%"), (width, height)) or
+            image.get("x", "0") != "0" or image.get("y", "0") != "0"):
+        return None
+    for attrs in (svg, image):
+        if attrs.get("preserveaspectratio", "xMidYMid meet") != "xMidYMid meet":
+            return None
+        labels.extend(attrs.get(key) for key in ("alt", "aria-label", "title"))
+    alt = " ".join(dict.fromkeys(label for label in labels if label))
+    return el.start, el.end, f'<img src="{path}" alt="{escape(alt, quote=True)}" />'
+
+
+def _kind(el):
+    """Class names are not EPUB semantics. Two known generator wrappers have
+    independent evidence: an image-only cover, or a delimited license notice.
+    """
+    kinds = {_TYPES[t] for t in el.types if t in _TYPES}
+    if kinds:
+        if len(kinds) == 1:
+            return kinds.pop(), "EPUB " + sorted(el.types.intersection(_TYPES))[0]
+        return None
+    classes = (el.attrs.get("class") or "").split()
+    if "x-ebookmaker-coverpage" in classes:
+        images = [c for c in el.descendants() if c.tag in ("img", "svg")]
+        if len(images) == 1 and ((images[0].tag == "img" and images[0].attrs.get("src") and not el.text())
+                                 or _cover_image(el)):
+            return "cover", "image-only ebookmaker cover"
+    if "pg-boilerplate" in classes:
+        text = " ".join(el.text().upper().split())
+        if (text.startswith("THE PROJECT GUTENBERG EBOOK OF ") and
+                re.search(r"\*\*\* START OF THE PROJECT GUTENBERG EBOOK [^*]+\*\*\*$", text)):
+            return "copyright", "Gutenberg notice"
+        if (re.match(r"\*\*\* END OF THE PROJECT GUTENBERG EBOOK [^*]+\*\*\*", text) and
+                re.search(r"THE FULL PROJECT GUTENBERG™? LICENSE\b", text)):
+            return "copyright", "Gutenberg license"
+    return None
+
+
+def _printed_contents(children, index, ids):
+    """An untyped contents page must consist entirely of chapter links.
+    Close at a sibling heading/section and require distinct later targets.
+    """
+    heading = children[index]
+    if heading.text().lower().rstrip(".") not in ("contents", "table of contents", "目录", "目次"):
+        return None
+    links = []
+
+    def is_entry(node):
+        if isinstance(node, str):
+            return False
+        if node.tag == "a":
+            href = node.attrs.get("href") or ""
+            if (not href.startswith("#")
+                    or not re.match(r"chapter\s+(?:[ivxlcdm]+|\d+)\b", node.text(), re.I)):
+                return False
+            links.append(href[1:])
+            return True
+        return node.tag in ("p", "ol", "ul", "li", "br", "span") and all(is_entry(c) for c in node.children)
+
+    for i in range(index + 1, len(children)):
+        node = children[i]
+        if isinstance(node, _Element) and (node.tag in ("section", "article") or
+                                           node.tag in _HEADINGS and node.tag <= heading.tag):
+            if len(set(links)) >= 3 and all(ids.get(link, -1) >= node.start for link in links):
+                return heading.start, node.start, "contents", "printed TOC links"
+            break
+        if not is_entry(node):
+            break
+    return None
+
+
+def _regions(parent, ids, selected):
+    for i, el in enumerate(parent.children):
+        if isinstance(el, str):
+            continue
+        if el.tag in _HEADINGS and "contents" in selected:
+            region = _printed_contents(parent.children, i, ids)
+            if region:
+                yield region
+        if el.tag == "html":
+            yield from _regions(el, ids, selected)
+            continue
+        if el.tag not in _CONTAINERS:
+            continue
+        if el.types & _BODY:
+            continue
+        kind = _kind(el)
+        if kind:
+            # Ambiguous nesting cannot claim a whole chapter (or another
+            # independently selectable section) for the wrapper's category.
+            if kind[0] in selected and not any(
+                c.tag == "nav" or c.types & _BODY or
+                (c.tag in _CONTAINERS and c.types.intersection(_TYPES))
+                for c in el.descendants()
+            ):
+                yield el.start, el.end, *kind
+        elif not el.types.intersection(_TYPES):
+            yield from _regions(el, ids, selected)
+
+
+def _protect_title(el):
+    # Pandoc discards even the *contents* of a titlepage or halftitlepage.
+    # Retain all unrelated attributes, in particular any link target.
+    attrs = []
+    for key, value in el.attrs.items():
+        if key in ("type", "epub:type"):
+            value = " ".join(t for t in (value or "").split() if t.lower() not in {"titlepage", "halftitlepage"})
+            if not value:
+                continue
+        attrs.append(" " + key + ('="' + escape(value, quote=True) + '"' if value is not None else ''))
+    return "<" + el.tag + "".join(attrs) + ">"
+
+
+def annotate(html, categories):
+    """Return HTML for the ordinary conversion and private state for extract()."""
+    selected = set(categories)
+    if selected.difference(CATEGORIES):
+        raise ValueError("Unknown EPUB section category")
+    if not selected:
+        return html, None
+    book = _Book(html)
+    regions = list(_regions(book.root, book.ids, selected))
+    nonce = "TBSECTION" + secrets.token_hex(16).upper()
+    if nonce in html:
+        raise ValueError("EPUB section marker collision")
+    edits = []
+    for n, (a, b, _, _) in enumerate(regions):
+        if a >= b or n and a < regions[n - 1][1]:
+            raise ValueError("Overlapping EPUB sections")
+        edits.extend([(a, a, f"<p>{nonce}{2 * n}X</p>"), (b, b, f"<p>{nonce}{2 * n + 1}X</p>")])
+    covers = {start for start, _, kind, _ in regions if kind == "cover"}
+    for el in book.root.descendants():
+        if el.start in covers:
+            image = _cover_image(el)
+            if image:
+                edits.append(image)
+        if el.tag in _CONTAINERS and el.types & {"titlepage", "halftitlepage"} and el.end > el.open_end:
+            edits.append((el.start, el.open_end, _protect_title(el)))
+    parts = []
+    pos = 0
+    for start, end, replacement in sorted(edits, key=lambda edit: edit[:2]):
+        parts.extend([html[pos:start], replacement])
+        pos = end
+    parts.append(html[pos:])
+    return "".join(parts), (nonce, regions) if regions else None
+
+
+def extract(markdown, state):
+    """Return clean Markdown and nonoverlapping (start, end, category, reason)
+    spans. Offsets are Python character indices, with end exclusive.
+    """
+    if state is None:
+        return markdown, []
+    nonce, regions = state
+    markers = list(re.finditer(r"^" + nonce + r"[0-9]+X$", markdown, re.M))
+    if (len(markers) != 2 * len(regions) or markdown.count(nonce) != len(markers) or
+            any(m.group() != f"{nonce}{i}X" for i, m in enumerate(markers))):
+        raise ValueError("EPUB section markers are missing, repeated, out of order or not on separate lines")
+
+    # Being alone on a line is insufficient in a fenced block, table or raw HTML.
+    # Use the same top-level boundaries as the bilingual marker pass.
+    from bilingual import Scanner, START
+    kinds = Scanner().scan(markdown)
+    if any(kind != START for line, kind in zip(markdown.split("\n"), kinds) if line.startswith(nonce)):
+        raise ValueError("EPUB section boundary inside another Markdown block")
+
+    parts, spans = [], []
+    pos = length = 0
+    for i in range(len(markers) + 1):
+        end = markers[i].start() if i < len(markers) else len(markdown)
+        piece = markdown[pos:end].strip("\n")
+        if i % 2 and not piece.strip():
+            raise ValueError("EPUB section is empty after conversion")
+        if piece:
+            if parts:
+                parts.append("\n\n")
+                length += 2
+            # The whole-book footnote pass can pull a definition into this
+            # section from elsewhere, even from untyped numeric links. Its
+            # original boundary is then unknown. Keep the text translatable.
+            if i % 2 and not re.search(r"^\[\^\d+\]:", piece, re.M):
+                spans.append((length, length + len(piece), *regions[i // 2][2:]))
+            parts.append(piece)
+            length += len(piece)
+        pos = markers[i].end() if i < len(markers) else end
+    return "".join(parts), spans
