@@ -59,7 +59,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **Python 3.9 及以上**（macOS 上 Xcode 命令行工具自带的 `/usr/bin/python3`，即 3.9.6，就能用），需要：
   - `pypandoc` — 可选（`pip install pypandoc`）；没有时直接调用 `pandoc` 命令
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
-- **版面感知 PDF 解析器** — 可选，仅用于把公式、表格密集的 PDF 预先转成 Markdown；支持的解析器见[第一步](#第一步转换)中的表格
+- **版面感知 PDF 解析器** — 可选，可用于从公式、表格密集的 PDF 或扫描件中提取 Markdown。支持的解析器见[第一步](#第一步转换)中的表格。
 
 ## 快速开始
 
@@ -148,11 +148,11 @@ translate /path/to/book.pdf to Chinese
 
 Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合并、生成所有输出格式。
 
-#### EPUB、DOCX 和 Markdown 选择性翻译
+#### PDF、EPUB、DOCX 和 Markdown 选择性翻译
 
 > 把 `book.docx` 翻成中文，封面、扉页、版权页和索引留原文，前言照翻。先让我看一下范围。
 
-默认仍然全译。EPUB、DOCX 和 Markdown 支持选译。输入 PDF 时，即使指定了解析器，也只能全译。需要选译时，先把 PDF 提取为 Markdown，再用生成的文件作为输入。可以点名要保留的部分，也可以说“书籍信息留原文”，包含封面、扉页和出版说明。预览会列出待译和本地复制的块数、保留范围以及未可靠识别的类别。边界不清的内容仍会翻译。印刷目录和索引里的页码可能仍对应原版，阅读器的导航目录会按成品标题重建。
+默认仍然全译。可以点名要保留的部分，也可以说“书籍信息留原文”，包含封面、扉页和出版说明。预览会列出待译和本地复制的块数、保留范围以及未可靠识别的类别。边界不清的内容仍会翻译。印刷目录和索引里的页码可能仍对应原版，阅读器的导航目录会按成品标题重建。
 
 保留块按原顺序进入成品，保留提取到的图片，不参与翻译、术语采样、相邻上下文和图中文字识别。双语页在不影响链接和脚注时只显示一次原文。转换过程可能重排版式或遗漏页面。给导出的 EPUB 单独指定封面图仍用原有的封面选项。
 
@@ -187,6 +187,34 @@ Word 自动目录和索引只提取保存时可见的条目，不会自动更新
 
 ```bash
 python3 scripts/convert.py book.md --olang zh --preserve-sections cover titlepage contents preface
+```
+
+**PDF 的识别规则。** 默认根据 Calibre 转换成 HTMLZ 后仍保留的标题或页首锚点，识别中文和英文的短区段。请先看预览，边界不清的内容仍会送译。不能按物理页码选译，也无法保留原版排版。保留印刷目录不会复制 PDF 原生书签，成品导航取决于提取后仍是标题的内容。
+
+开篇的独立图片须有 `Cover` 或 `封面` 替代文本。替代文本为空时，图片须单独占一页且下一页能确认为扉页。扉页的识别依据是 `Title Page` 或 `扉页` 等标题及其后的署名等信息。没有这类标题时，书名须与 PDF 元数据相符，如有作者署名也须匹配。仅凭文件名无法确认扉页。
+
+翻译前请核对预览。首次转换和续跑都会逐段列出保留区段的分块编号、整理空白后的文本字符数，以及开头和结尾的短摘录。只有图片时显示 `[image]`。终端日志会包含这些原文片段。
+
+- 版权页上成对出现的版次或再版年份、文字与插图版权声明（含 ©）、编目资料、出版社网址和访问提示都可以保留。转换器会核对 “Reprinted” 后的年份，以及 “Names” 或 “Title” 字段是否符合编目格式，避免把普通正文误当成出版信息。
+- 扉页书名与元数据一致时，可以保留 “a novel by rowan lee.” 或 “A novel by 林一.” 这样的简短署名。若书名后跟着 “For my parents.” 这样的献辞，整段会送译。
+- 注意转换后失去格式的标题。普通句子中的 “Preface writers” 可以保留，遇到 “Foreword by A. Lee.”、“A Note on the Text”、附录或独立的“序”则可能已经进入下一节。转换器还会检查省略号后的标题，以及冒号、分号后的带编号章节。检测到这些边界时，整个候选区段都会送译。单独成行且末尾没有标点的短署名也可能触发这一保护。
+- 跨页长前言仍可能只保留到分页处。若分页处疑似有句子尚未结束，整个候选区段都会送译，避免一句话前后两种语言。
+- PDF 目录和索引也接受带空格的引导点，例如 `冬天 . . . . 5`，前提是标题和条目仍能可靠识别。比对扉页与元数据时，会忽略末尾独占一行的一个页码。成品仍保留提取到的数字。
+
+```bash
+python3 scripts/convert.py guide.pdf --olang zh --preserve-sections cover titlepage contents preface
+```
+
+如果 Calibre 提取不到可读文本，默认选译会报错并提示使用 OCR。纯图片扫描件需先做 OCR，或选用能提取文字的解析器。用 `--request` 时，可在 `preserve_sections` 之外指定 `parser` 为 `mineru`、`marker` 或 `docling`，对解析结果应用上面的 Markdown 规则。将以下示例保存为 `translate-book-request.json`，运行 `python3 scripts/convert.py --request translate-book-request.json`。
+
+```json
+{
+  "input": "guide.pdf",
+  "target_lang": "zh",
+  "temp_root": "marker-work",
+  "parser": "marker",
+  "preserve_sections": ["cover", "titlepage", "contents", "preface"]
+}
 ```
 
 ### 3. 查看输出
@@ -300,9 +328,11 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 
 Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
 
-手动运行时，在 EPUB、DOCX 或 Markdown 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。在 EPUB 中，封面包含有标记的封底，扉页包含半扉页，版权页包含出版及许可说明，前言包含序言，不含导论。选译不能与删除页码的选项同时使用。
+手动运行时，在 PDF、EPUB、DOCX 或 Markdown 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。在 EPUB 中，封面包含有标记的封底，扉页包含半扉页，版权页包含出版及许可说明，前言包含序言，不含导论。选译不能与删除页码的选项同时使用。
 
-**续跑选译。** 保持源文件、目标语言、保留范围和分块大小不变。如需更改，或在全译和选译之间切换，请换一个 `temp_root`。保留副本缺失时重跑转换即可恢复。手动修改保留块的源文件或输出副本都会让转换停止，两个文件均不会被覆盖。执行 `--cleanup` 后，重建的 Markdown 和保留计划都须与原记录一致。如果保留的 DOCX 封面图或 Markdown 保留区块中的本地图片丢失，可在原图仍可用时重跑转换补回。缓存中的这些图片被修改时，转换和合并都会停止。
+**续跑选译。** 更换源文件、解析器、目标语言、保留范围或分块大小，或在全译和选译之间切换时，请换一个 `temp_root`。缓存完整时，PDF 续跑无需重新解析。保留副本、DOCX 封面图或 PDF、Markdown 保留区段中的本地图片缺失时，可重跑转换从原件恢复。执行 `--cleanup` 后，重建的 Markdown、保留计划和保留图片须与原记录一致。手动修改保留块、输出副本或缓存中的保留图片会让转换和合并停止，修改不会被覆盖。
+
+**早期试用版 PDF 选译任务。** PDF 选译规则第 1 至 4 版可能漏译正文，或误将出版信息和原本要保留的段落送译。第 5 版会阻止这些旧选译任务续跑、生成翻译计划和合并，执行过 `--cleanup` 的任务也一样。请换一个新的 `temp_root` 重新转换并核对预览，保留原目录、译稿和指纹文件，不要改写。旧版 PDF 全译任务仍可正常续跑。
 
 **早期试用版 Markdown 和 DOCX 选译任务。** 使用旧识别规则的任务请换一个 `temp_root` 重新转换。旧版 Markdown 规则可能把句末数字误当成页码，导致正文漏译。原目录中的译稿会保留。全译和 EPUB 缓存仍可复用。
 
@@ -333,7 +363,7 @@ Skill 则通过 `convert.py` 运行解析器：请求文件里把 `parser` 设�
 
 这些解析器首次运行都会下载模型，命令行参数随版本变化（参数被拒时查看 `--help`），许可证也各不相同。如果 Markdown 里还留着解析器为丢弃的公式或图片写下的占位符（`<!-- formula-not-decoded -->`、`<!-- image -->`），`convert.py` 会给出警告：翻译前请按警告里的参数重新提取。有行内公式的文档请用 MinerU 或 Marker：docling 只保留独立成行的公式；Markdown 里有好几个独立成行的公式、却没有一个行内公式时，`convert.py` 也会给出警告。
 
-YAML front matter（`title`、`author`、`lang`）会写入 `config.txt`，不会送去翻译；没有 front matter 时，开头的 `#` 标题作为 `original_title`。temp 目录按 Markdown 文件名命名，`paper.md` 对应 `paper_temp/`；如果该目录之前由 `paper.pdf` 生成，`convert.py` 会因源文件指纹不一致而停下：换一个 `--temp-root` 转换，或者在不再需要时删除旧 temp 目录。`--strip-page-numbers` 和 `--detect-page-numbers` 只对 Calibre 输入生效。
+YAML front matter（`title`、`author`、`lang`）会写入 `config.txt`，不会送去翻译；没有 front matter 时，开头的 `#` 标题作为 `original_title`。temp 目录按 Markdown 文件名命名，`paper.md` 对应 `paper_temp/`；如果该目录之前由 `paper.pdf` 生成，`convert.py` 会因源文件指纹不一致而停下：换一个 `--temp-root` 转换，或者在不再需要时删除旧 temp 目录。`--strip-page-numbers` 和 `--detect-page-numbers` 仅可用于通过 Calibre 转换的全译任务。
 
 生成成品时，Pandoc 会把 `$...$` / `$$...$$` 渲染为 MathML，因此 `book.html`、`book.pdf` 中的公式会被正确排版，`book.epub` 在支持 MathML 的阅读器中同样如此。Calibre 生成的 DOCX 无法排版 MathML，其中的公式会显示为压平的文本加上对应的 TeX 源码。
 
@@ -415,7 +445,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 |------|------|
 | `SKILL.md` | Agent Skill 定义 — 编排完整流程 |
 | `.claude-plugin/marketplace.json` | Claude Code 和 GitHub Copilot CLI 的插件市场清单（单个插件，source 为 `./`） |
-| `scripts/convert.py` | PDF/DOCX/EPUB → Markdown chunks（经 Calibre HTMLZ）；Markdown 输入不经过 Calibre |
+| `scripts/convert.py` | 经 Calibre HTMLZ、PDF 解析器或直接导入 Markdown 生成 Markdown 分块 |
 | `scripts/manifest.py` | Chunk manifest：SHA-256 追踪与合并校验 |
 | `scripts/glossary.py` | 术语表管理：为每个 chunk 生成专属术语对照表，保证全书译名一致 |
 | `scripts/chunk_context.py` | 为 subagent prompt 提供上一/下一 chunk 的只读摘录 |
@@ -426,6 +456,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `scripts/docx_sections.py` | 根据 Word 样式、标题、分页符和分节符识别 DOCX 区块 |
 | `scripts/docx_input.py` | 在 DOCX 临时副本中标记区块边界，供 Calibre 转换 |
 | `scripts/markdown_sections.py` | 在导入的 Markdown 中识别封面、扉页、章节边界和目录链接 |
+| `scripts/pdf_sections.py` | 根据 Calibre HTMLZ 中的标题和页首锚点识别 PDF 区段 |
 | `scripts/bilingual.py` | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | `scripts/merge_and_build.py` | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre 格式转换封装 |
@@ -450,7 +481,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `unexpected file 'chunk1.md'`（或其他像 chunk 的文件名） | temp 目录里有个文件看着像 chunk，却不是 `chunk0001.md` 这样的名字。用文件管理器改名或移走它，不要用 shell 命令，因为它的名字里可能带有 shell 语法 |
 | `source_fingerprint.json cannot be read`，或 `... is not empty and holds no translate-book conversion` | temp 目录里有 `convert.py` 无法确认属于这本书的内容：解析不了或缺字段的指纹，或者不是它写的文件。它不会改动那里的任何东西；换一个 `--temp-root` 来转换 |
 | `... parsed already exists` | temp 目录里有一个不是本次运行创建的 `parsed/` 目录。`convert.py` 既不使用也不改动它；把它改名或移走后再运行 |
-| PDF 转换后公式、表格错乱 | 用[第一步](#第一步转换)表格中的解析器转出 Markdown，删除旧 temp 目录，再对 `.md` 运行 `convert.py` |
+| PDF 转换后公式、表格错乱 | 从[第一步](#第一步转换)的表格中选用解析器，换一个 `temp_root`。也可自行提取 Markdown，再用新的 `--temp-root` 转换 `.md` 文件。 |
 | `formula(s) were not decoded` / `image(s) were exported as placeholders` | 解析器丢弃了这些内容 — 按警告里的参数重新提取，删除 temp 目录，再运行 `convert.py` |
 | `display formula(s) but no inline math` | 解析器把行内公式压成了普通文字（docling 的标准流程就会这样）— 改用 MinerU 或 Marker 重新提取，删除 temp 目录，再运行 `convert.py`。如果文档本来就没有行内公式，忽略即可 |
 | `pandoc left N formula(s) as raw TeX` | pandoc 解析不了这段 LaTeX，公式会以 `$$...$$` 原文显示 — 用警告打印的片段找到对应的 `output_chunk*.md` 改正，再运行 `merge_and_build.py` |
@@ -465,7 +496,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | 构建后发现少量译文需要修改 | 改对应的 `output_chunkNNNN.md` 而不是 `output.md`，再重跑 `merge_and_build.py`（见[第三步](#第三步合并与构建)） |
 | 修改标题、模板或图片后输出未更新 | 先运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`，再重跑 `merge_and_build.py` |
 | `--delete-outputs` 留下了文件并以错误退出 | 它只删构建记录过、而且此后没改过的成品，留下的每个文件都会说明原因。请自己删除或移走这些文件，再运行一次 |
-| 想去掉 PDF 输出中的页码 | 对 PDF 输入，默认会自动识别单调递增的页码序列（如 `1, 2, 3, ...`）并删除，同时保留年份（`1984`）、章节编号、引用编号等离散的独立数字行。EPUB 和 DOCX 默认保留所有独立数字行，因为它们的页码不是正文文字（EPUB 是锚点，DOCX 在页脚）；如果某本 EPUB 确实把页码印成了正文，可加 `--detect-page-numbers`。若识别不到你的页码格式，可给 `convert.py` 加 `--strip-page-numbers`，强制删除所有独立数字行。这两个标志在检测到已缓存的 `input.md` 或 `chunk*.md` 时会让 `convert.py` 停下 — 换一个 `--temp-root` 转换，标志才会生效 |
+| 想去掉 PDF 正文中的页码 | 用 Calibre 全译 PDF 时，会自动删除递增的页码序列，保留年份等零散数字。EPUB 和 DOCX 默认保留独立数字行。用 Calibre 全译时，`--detect-page-numbers` 可为 EPUB 或 DOCX 开启页码检测，`--strip-page-numbers` 会删除所有纯数字行，包括年份和章节编号。使用任一参数时请换一个 `--temp-root`。选译禁用这两个参数，保留提取结果中的独立数字行。Calibre 在提取时可能已删去部分页码。 |
 | `output.md exists but manifest invalid` | 旧输出已过时 — 脚本会自动删除并重新合并 |
 | `Glossary upgrade rejected: duplicate source` | v2 不允许两个术语共用同一个 source/alias 表面词。手工编辑 `glossary.json` 消歧（例如把一个 source 从 `Apple` 改为 `Apple (Inc.)`）后重新加载。 |
 | 在 macOS 的 Codex 沙箱里导出 PDF | 构建默认把 Calibre 配置留在临时工作目录，保留你显式指定的路径。纯文字书可用同一套 Calibre 自带的 `calibre-debug` 和 Qt 离屏排版，分页可能不同，PDF 不带章节书签。含图片、表格或 MathML 的书仍需 WebEngine。如果看到 `.pdf: FAILED (macOS sandbox)`，在允许访问图形服务的桌面环境中沿用原临时目录重新构建即可，无需重新翻译。 |

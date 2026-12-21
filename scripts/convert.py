@@ -30,9 +30,9 @@ import urllib.parse
 from collections import namedtuple
 from html.parser import HTMLParser
 
-from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, SELECTION_FORMATS, chunk_file_name,
+from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION, SELECTION_FORMATS, chunk_file_name,
                       create_manifest, file_hash, list_chunk_files, missing_preserved_images, nth_chunk_id,
-                      preservation_digest, selection_rules)
+                      pdf_ranges, preservation_digest, selection_rules)
 import sections
 from bilingual import load_record, number_chunks, save_record
 
@@ -631,7 +631,7 @@ def _fingerprint_problem(data):
         return "a full EPUB fingerprint cannot specify a PDF parser"
     if data["version"] in SELECTION_FORMATS:
         digest = data["preservation_digest"]
-        if (data["parser"] is not None
+        if (data["parser"] is not None and data["version"] != PDF_SELECTION
                 or not data["preserve_sections"] or not isinstance(data["preserve_sections"], list)
                 or data["preserve_sections"] != [k for k in sections.CATEGORIES if k in data["preserve_sections"]]
                 or type(data["section_rules"]) is not int or type(data["chunk_size"]) is not int
@@ -792,6 +792,17 @@ def check_source_cache(temp_dir, identity, input_file=None):
             f"{temp_dir}/{SOURCE_FINGERPRINT_FILE} cannot be read ({e}), so it is not known "
             f"which book and settings {temp_dir}/ holds."
         )
+    # A PDF selection caches no input.html. Refuse to adopt it as a full
+    # translation before Calibre writes files, even if its fingerprint was lost.
+    if (not identity.get("preserve_sections") and not (stored or {}).get("preserve_sections")
+            and os.path.splitext(input_file or identity["path"])[1].lower() == ".pdf"):
+        path = os.path.join(temp_dir, "manifest.json")
+        if os.path.lexists(path):
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                return 'unknown', f"{path} is not a regular file."
+            with open(path, "rb") as f:
+                if b'"preservation"' in f.read():
+                    return 'unknown', f"{path} holds a PDF selection without a matching fingerprint."
     if stored is None:
         if not _has_reusable_source_cache(temp_dir):
             if os.listdir(temp_dir):
@@ -1728,7 +1739,7 @@ def _fence_section_wrappers(blocks, nonce):
 
 
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None, epub=False, legacy_titles=False, docx_markers=None):
+                             selection=None, epub=False, legacy_titles=False, docx_markers=None, pdf_selection=None):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1738,7 +1749,11 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         return False
     try:
         spans = None
-        if docx_markers is not None:
+        if pdf_selection is not None:
+            import pdf_sections
+            categories, metadata, spans = pdf_selection
+            html, state = pdf_sections.annotate(html, categories, metadata)
+        elif docx_markers is not None:
             state, spans = docx_markers
         elif selection is not None:
             categories, spans = selection
@@ -1776,7 +1791,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             )
 
             if spans is not None:
-                content, found = sections.extract(content, state, "DOCX" if docx_markers is not None else "EPUB")
+                reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
+                content, found = sections.extract(content, state, reader)
                 spans.extend(found)
             with open(md_file, 'w', encoding='utf-8') as f:
                 f.write(content)
@@ -1978,7 +1994,7 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 # =============================================================================
 
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
-_SELECTION_VERSIONS = {'.epub': EPUB_SELECTION, '.docx': DOCX_SELECTION,
+_SELECTION_VERSIONS = {'.epub': EPUB_SELECTION, '.docx': DOCX_SELECTION, '.pdf': PDF_SELECTION,
                        **dict.fromkeys(MARKDOWN_EXTENSIONS, MARKDOWN_SELECTION)}
 CALIBRE_CONVERSION_METHOD = "calibre_htmlz"
 MARKDOWN_CONVERSION_METHOD = "markdown"
@@ -2747,7 +2763,16 @@ def _markdown_selection(source, original, scratch, selection, title):
     text = import_markdown(source, work, os.path.dirname(original), assets=assets)
     if not text.strip():
         raise ValueError(f"{original} has no content to translate")
-    spans = markdown_sections.regions(text, selection["preserve_sections"], title=title, images=assets)
+    pdf = selection["version"] == PDF_SELECTION
+    if pdf:
+        import pdf_sections
+        spans = list(pdf_sections.parser_regions(text, selection["preserve_sections"], title, assets))
+    else:
+        spans = markdown_sections.regions(text, selection["preserve_sections"], title=title, images=assets)
+    return text, spans, os.path.join(work, "images") if assets else None, _image_plan(text, spans, assets, pdf=pdf)
+
+
+def _image_plan(text, spans, assets, *, pdf):
     # The Markdown hash alone cannot detect a replaced external image.
     extra = {}
     kept = {}
@@ -2758,6 +2783,8 @@ def _markdown_selection(source, original, scratch, selection, title):
         for ref in refs:
             name = ref.removeprefix("images/")
             if not ref.startswith("images/") or name not in assets:
+                if pdf and not (_URI_SCHEME_RE.match(ref) or ref.startswith("#")):
+                    raise ValueError(f"Missing local image in preserved PDF section: {ref}")
                 continue
             if category == "cover":
                 extra["cover_image"] = {"name": name, "sha256": assets[name]}
@@ -2765,7 +2792,55 @@ def _markdown_selection(source, original, scratch, selection, title):
                 kept[name] = assets[name]
     if kept:
         extra["markdown_images"] = kept
-    return text, spans, os.path.join(work, "images") if assets else None, extra
+    return extra
+
+
+def _pdf_selection(source, temp_dir, scratch, identity, metadata):
+    """Read the verified PDF only for a new split or to restore missing files."""
+    book = copy_source(source, scratch, identity)
+    parser = identity["parser"]
+    if parser:
+        path, parsed = run_parser(parser, book, temp_dir)
+        if not path:
+            raise ValueError("Cannot identify sections without the parser's Markdown.")
+        try:
+            with open(path, encoding="utf-8") as f:
+                info, title = _markdown_metadata_and_title(f.read())
+            metadata.update(info)
+            return _markdown_selection(path, path, scratch, identity, title)
+        finally:
+            parsed.remove()
+
+    work = scratch.make_dir("pdf")
+    htmlz = os.path.join(work, "input.htmlz")
+    if not convert_to_htmlz(book, htmlz, require_calibre()):
+        raise ValueError("Cannot convert selected PDF to HTMLZ.")
+    html, images = extract_htmlz(htmlz, work)
+    if not html:
+        raise ValueError("No HTML in the converted PDF.")
+    info = extract_metadata_from_htmlz(work)
+    metadata.update(info)
+    # Calibre falls back to the filename for PDFs with no title metadata.
+    if info.get("title") == os.path.splitext(os.path.basename(source))[0]:
+        info.pop("title")
+    spans = []
+    md = os.path.join(work, "book.md")
+    if not convert_html_to_markdown(html, md, detect_page_numbers=False,
+                                    pdf_selection=(identity["preserve_sections"], info, spans)):
+        raise ValueError("Cannot identify PDF sections. No chunks were written.")
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    assets = {}
+    if images:
+        for name in os.listdir(images):
+            path = os.path.join(images, name)
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise ValueError(f"Unexpected PDF image entry: {path}")
+            assets[name] = file_hash(path)
+    extra = _image_plan(text, spans, assets, pdf=True)
+    if any(category == "cover" for _, _, category, _ in spans) and "cover_image" not in extra:
+        raise ValueError("PDF cover image missing after conversion.")
+    return text, spans, images, extra
 
 
 def _save_selection_images(temp_dir, images, format_name):
@@ -2820,7 +2895,7 @@ def _html_selection(temp_dir, selection, source):
 def _split_selected(temp_dir, input_md, selection, numbered, previous=None, source=None):
     """Apply nonoverlapping section decisions before numbering the whole book."""
     format_name = SELECTION_FORMATS[selection["version"]]
-    if selection["version"] == MARKDOWN_SELECTION:
+    if selection["version"] in (MARKDOWN_SELECTION, PDF_SELECTION):
         text, spans, images, extra = source()
     else:
         text, spans, images, extra = _html_selection(temp_dir, selection, source)
@@ -2831,7 +2906,7 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
         if not piece.strip():
             return
         piece = piece.strip('\n')
-        if selection["version"] == MARKDOWN_SELECTION:
+        if selection["version"] in (MARKDOWN_SELECTION, PDF_SELECTION):
             import markdown_sections
             blocks = markdown_sections.blocks(piece, parse_structural_blocks)
         else:
@@ -2842,13 +2917,19 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
                 decisions[nth_chunk_id(len(chunks))] = {"category": category, "reason": reason}
 
     cursor = 0
+    starts = []
     for start, end, category, reason in spans:
         append(text[cursor:start])
+        first = len(chunks)
         append(text[start:end], category, reason)
+        if len(chunks) > first:
+            starts.append(nth_chunk_id(first + 1))
         cursor = end
     append(text[cursor:])
     files, marked = _encode_chunks(chunks, numbered)
     plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions, **extra}
+    if starts and selection["version"] == PDF_SELECTION and selection["section_rules"] >= 2:
+        plan["pdf_range_starts"] = starts
     digest = hashlib.sha256(data).hexdigest()
     if previous and (plan != previous["preservation"] or digest != previous["source_hash"]):
         raise ValueError(f"Rebuilt {format_name} selection differs. Use another temp_root.")
@@ -2876,6 +2957,34 @@ def _preserved_copies(temp_dir, plan, reference):
         else:
             missing.append((os.path.join(temp_dir, src), dst, reference[src]))
     return missing
+
+
+def _pdf_excerpt(text):
+    """A single line of bounded, printable text. Never echo a whole passage."""
+    text = re.sub(r"<!--.*?-->|<img\b[^>]*>|!\[[^\]]*\]\([^)]*\)", " ", text, flags=re.I | re.S)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^#{1,6}\s+|\*\*|__", "", text, flags=re.M)
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    length = len(text)
+    width = min(36, length // 3)
+    if width:
+        first = json.dumps(text[:width].rstrip(), ensure_ascii=False)
+        last = json.dumps(text[-width:].lstrip(), ensure_ascii=False)
+        sample = f"{first} … {last}"
+    else:
+        sample = "…" if length else "[image]"
+    return f"({length} characters): {sample}"
+
+
+def _print_pdf_ranges(temp_dir, manifest):
+    for ids in pdf_ranges(manifest):
+        category = manifest["preservation"]["chunks"][ids[0]]["category"]
+        label = ids[0] if len(ids) == 1 else f"{ids[0]}–{ids[-1]}"
+        texts = []
+        for key in ids:
+            with open(os.path.join(temp_dir, chunk_file_name(key)), encoding="utf-8") as f:
+                texts.append(f.read())
+        print(f"    {category} {label} {_pdf_excerpt(' '.join(texts))}")
 
 
 def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, selection=None, selection_source=None):
@@ -3063,7 +3172,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         _write_chunk(dst, data)
     saved = create_manifest(temp_dir, chunk_files, input_md, preservation=plan)
     if plan:
-        selection["preservation_digest"] = preservation_digest(saved, selection["version"])
+        selection["preservation_digest"] = preservation_digest(saved, selection["version"], parser=selection["parser"])
         kept = plan["chunks"]
         print(f"{format_name} selection: {len(chunk_files) - len(kept)} to translate, {len(kept)} preserved")
         print("Only the listed chunks are preserved. Unrecognized material, even in the same "
@@ -3071,6 +3180,8 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
         for category in plan["categories"]:
             ids = [key for key, item in kept.items() if item["category"] == category]
             print(f"  {category}: " + (", ".join(ids) or "no reliable match; left for translation"))
+        if "pdf_range_starts" in plan:
+            _print_pdf_ranges(temp_dir, saved)
         for category in plan.get("ambiguous_page_breaks", []):
             print(f"  Warning: {category}: ambiguous page break. "
                   "Each affected section will be translated in full.")
@@ -3244,7 +3355,7 @@ def _selection(input_file, categories):
     if not isinstance(categories, list) or any(key not in sections.CATEGORIES for key in categories):
         raise ValueError(f"preserve_sections must be an array of names from {', '.join(sections.CATEGORIES)}")
     if categories and os.path.splitext(input_file)[1].lower() not in _SELECTION_VERSIONS:
-        raise ValueError("preserve_sections only supports EPUB, DOCX and Markdown input")
+        raise ValueError("preserve_sections only supports PDF, EPUB, DOCX and Markdown input")
     return [key for key in sections.CATEGORIES if key in categories]
 
 
@@ -3320,7 +3431,8 @@ def check_stored_request(data):
         raise ValueError(f"its parser {data['parser']!r} is not one of {', '.join(PARSERS)} or null")
     if "preserve_sections" in data:
         selected = _selection(data["input"], data["preserve_sections"])
-        if not selected or selected != data["preserve_sections"] or data["parser"] is not None:
+        if (not selected or selected != data["preserve_sections"]
+                or data["parser"] is not None and not data["input"].lower().endswith(".pdf")):
             raise ValueError("invalid stored preserve_sections settings")
     return data
 
@@ -3492,8 +3604,8 @@ def main():
     parser.add_argument(
         "--detect-page-numbers",
         action="store_true",
-        help="Drop detected page-number lines from EPUB/DOCX too. By default only "
-             "PDF input is cleaned this way; EPUB/DOCX keep every standalone number.",
+        help="Drop detected page-number lines from full EPUB/DOCX translations too. "
+             "Only full PDF translation through Calibre does this by default.",
     )
 
     parser.add_argument(
@@ -3504,7 +3616,8 @@ def main():
     )
 
     parser.add_argument("--preserve-sections", nargs="+", choices=sections.CATEGORIES,
-                        help="EPUB, DOCX or Markdown: keep recognized sections in the original language")
+                        help="Keep recognized PDF, EPUB, DOCX or Markdown sections in the original "
+                             "language. Cannot be combined with page-number flags.")
     args = parser.parse_args()
     if args.request and (args.input_file or args.olang is not None or args.temp_root is not None
                          or args.bilingual or args.preserve_sections):
@@ -3539,6 +3652,7 @@ def main():
     page_number_flag = args.strip_page_numbers or args.detect_page_numbers
     selected = request.get("preserve_sections", [])
     selective_docx = bool(selected) and file_ext == ".docx"
+    selective_pdf = bool(selected) and file_ext == ".pdf"
     if selected and (args.chunk_size < 1 or page_number_flag):
         parser.error("Section preservation needs a positive chunk size and no page-number removal flags")
     if (is_markdown or parser_name) and page_number_flag:
@@ -3546,7 +3660,7 @@ def main():
         print(f"Error: {flag} only cleans Calibre output; it does not apply to Markdown input "
               f"or parser output.")
         sys.exit(1)
-    if parser_name and not shutil.which(PARSERS[parser_name]) and not os.path.exists(
+    if parser_name and not selective_pdf and not shutil.which(PARSERS[parser_name]) and not os.path.exists(
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
         print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
         sys.exit(1)
@@ -3566,7 +3680,8 @@ def main():
         print(f"Temp root: {request['temp_root']}")
 
     calibre_path = None
-    if not is_markdown and not parser_name and not selective_docx and not any(
+    use_cached_html = not (is_markdown or parser_name or selective_docx or selective_pdf)
+    if use_cached_html and not any(
             os.path.isfile(os.path.join(d, "input.html")) for d in (
                 build_temp_dir(input_file, request["temp_root"]),
                 legacy_temp_dir(input_file, request["temp_root"]))):
@@ -3610,6 +3725,14 @@ def main():
                 print("Skipping Markdown import - input.md already exists")
             elif not import_markdown_input(markdown_copy, input_md, temp_dir, original=input_file):
                 sys.exit(1)
+        elif selective_pdf:
+            metadata = _config_metadata(temp_dir)
+            if parser_name:
+                conversion_method = MARKDOWN_CONVERSION_METHOD
+
+            def selection_source():
+                return _pdf_selection(input_file, temp_dir, scratch, identity, metadata)
+
         elif parser_name:
             conversion_method = MARKDOWN_CONVERSION_METHOD
             if os.path.exists(input_md):
@@ -3671,7 +3794,7 @@ def main():
             # book's title and author in config.txt.
             create_config_file(temp_dir, input_file, args.ilang, target_lang, metadata)
 
-        if not is_markdown and not parser_name and not selective_docx:
+        if use_cached_html:
             _abort_on_strip_cache_conflict(
                 _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
                 temp_dir,

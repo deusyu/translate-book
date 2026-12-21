@@ -38,8 +38,12 @@ class _Heading(NamedTuple):
     anchor: str
 
 
-def _key(value):
+def heading_key(value):
     return "".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def heading_category(label):
+    return _NAMES.get(heading_key(label), "")
 
 
 def _headings(lines, kinds):
@@ -76,14 +80,14 @@ def _headings(lines, kinds):
         anchor = _ID.fullmatch(attrs[1].strip()) if attrs else None
         if attrs and not anchor and not re.fullmatch(r"(?:\.[\w-]+\s*)+|-", attrs[1].strip()):
             attrs = None
-        label = _key(label[:attrs.start()] if attrs else label)
+        label = heading_key(label[:attrs.start()] if attrs else label)
         # A heading-like line in a paragraph may stop a range, but cannot
         # start one or provide a reliable link target.
         category = _NAMES.get(label, "") if kinds[i] == START else ""
         yield _Heading(start, end, level, label, category, anchor[1] if anchor and kinds[i] == START else "")
 
 
-def _entries(body, category, start, anchors):
+def valid_entries(body, category, start, anchors):
     """Only accept lists of entries, never the paragraphs of a chapter.
 
     Translated headings can lose their implicit slugs. A printed link needs
@@ -137,7 +141,7 @@ def blocks(text, parse):
         yield from parse("\n".join(lines[start:]))
 
 
-def regions(text, categories, *, title="", images=()):
+def regions(text, categories, *, title="", images=(), entry_check=valid_entries):
     """Return nonoverlapping (start, end, category, reason) spans in book order."""
     selected = set(categories)
     found = []
@@ -149,7 +153,7 @@ def regions(text, categories, *, title="", images=()):
     first = len(text) - len(text.lstrip())
     picture = _COVER.fullmatch(lines[line])
     if (picture and picture[2] in images and (line + 1 == len(lines) or not lines[line + 1].strip())
-            and (_key(picture[1]) in ("cover", "封面") or _key(picture[2].rsplit(".", 1)[0]) in ("cover", "封面"))):
+            and (heading_key(picture[1]) in ("cover", "封面") or heading_key(picture[2].rsplit(".", 1)[0]) in ("cover", "封面"))):
         end = first + len(lines[line])
         if "cover" in selected:
             found.append((first, end, "cover", "Markdown opening cover image"))
@@ -165,10 +169,10 @@ def regions(text, categories, *, title="", images=()):
     if opening.start == first and opening.level == 1 and not CHAPTER_START.match(text[first:opening.end].lstrip("# ")):
         # The importer's fallback title is the first H1 itself. Only a title
         # supplied independently in the front matter corroborates that H1.
-        if title and opening.label == _key(title) and not opening.category and "titlepage" in selected:
+        if title and opening.label == heading_key(title) and not opening.category and "titlepage" in selected:
             found.append((opening.start, opening.end, "titlepage", "Markdown heading matches YAML title"))
         if (not opening.category and len(heads) > 1 and all(h.level >= 2 for h in heads[1:])
-                and (opening.label == _key(title) or not text[opening.end:heads[1].start].strip())):
+                and (opening.label == heading_key(title) or not text[opening.end:heads[1].start].strip())):
             level = 2
 
     has_body = False
@@ -180,7 +184,7 @@ def regions(text, categories, *, title="", images=()):
         body = text[head.end:end].strip("\n")
         category = head.category
         if not category:
-            if head.start != first or head.label != _key(title):
+            if head.start != first or head.label != heading_key(title):
                 has_body |= bool(body.strip())
             continue
         if category not in selected or not body.strip() or _NOTE.search(body):
@@ -193,7 +197,7 @@ def regions(text, categories, *, title="", images=()):
         elif not has_body or category not in ("index", "acknowledgments"):
             continue
         if category in ("contents", "index"):
-            if not _entries(body, category, head.start, anchors):
+            if not entry_check(body, category, head.start, anchors):
                 continue
         elif any(CHAPTER_START.match(line.lstrip()) or _UNCERTAIN.match(line) for line in body.splitlines()):
             continue

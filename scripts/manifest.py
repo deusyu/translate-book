@@ -24,7 +24,9 @@ _MANIFEST_ENTRY_KEYS = {"id", "order", "source_file", "source_hash", "output_fil
 EPUB_SELECTION = 3
 DOCX_SELECTION = 5
 MARKDOWN_SELECTION = 6
-SELECTION_FORMATS = {EPUB_SELECTION: "EPUB", DOCX_SELECTION: "DOCX", MARKDOWN_SELECTION: "Markdown"}
+PDF_SELECTION = 7
+SELECTION_FORMATS = {EPUB_SELECTION: "EPUB", DOCX_SELECTION: "DOCX", MARKDOWN_SELECTION: "Markdown",
+                     PDF_SELECTION: "PDF"}
 
 
 def selection_rules(version):
@@ -32,6 +34,8 @@ def selection_rules(version):
         from docx_sections import RULES_VERSION
     elif version == MARKDOWN_SELECTION:
         from markdown_sections import RULES_VERSION
+    elif version == PDF_SELECTION:
+        from pdf_sections import RULES_VERSION
     else:
         from sections import RULES_VERSION
     return RULES_VERSION
@@ -184,7 +188,7 @@ def save_manifest(temp_dir, manifest):
         raise
 
 
-def preservation_digest(manifest, version):
+def preservation_digest(manifest, version, *, parser=None):
     """Bind the split to its decisions. Translatable chunks can still be edited."""
     plan = manifest["preservation"]
     order = [(c["id"], c["order"], c["source_hash"] if c["id"] in plan["chunks"] else None)
@@ -194,8 +198,39 @@ def preservation_digest(manifest, version):
     # keeping the original digest for existing EPUB and DOCX selections.
     if version not in (EPUB_SELECTION, DOCX_SELECTION):
         payload.append(version)
+    if version == PDF_SELECTION:
+        # Both Calibre and the optional Markdown parsers read the same PDF.
+        payload.append(parser)
+        # A rule change can leave the plan schema unchanged. Relabeling an
+        # old fingerprint must not make its preserved copies safe to reuse.
+        rules = selection_rules(version)
+        if rules >= 3:
+            payload.append(rules)
     data = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def pdf_ranges(manifest):
+    """Group the chunks of each preserved PDF section, including adjacent sections of the same kind."""
+    plan = manifest["preservation"]
+    starts = plan.get("pdf_range_starts")
+    if not isinstance(starts, list) or not starts:
+        raise ValueError("manifest.json: missing or invalid PDF range starts")
+    groups = []
+    previous = None
+    for entry in manifest["chunks"]:
+        key = entry["id"]
+        decision = plan["chunks"].get(key)
+        if decision:
+            if len(groups) < len(starts) and key == starts[len(groups)]:
+                groups.append([])
+            elif decision != previous:
+                raise ValueError(f"manifest.json: missing PDF range start at {key}")
+            groups[-1].append(key)
+        previous = decision
+    if len(groups) != len(starts):
+        raise ValueError("manifest.json: unexpected PDF range starts")
+    return groups
 
 
 def _check_preservation(manifest, identity):
@@ -213,7 +248,7 @@ def _check_preservation(manifest, identity):
     from sections import CATEGORIES
     plan = manifest["preservation"]
     keys = {"version", "categories", "chunks"}
-    optional = {"cover_image", "ambiguous_page_breaks", "markdown_images"}
+    optional = {"cover_image", "ambiguous_page_breaks", "markdown_images", "pdf_range_starts"}
     if (not isinstance(plan, dict) or not keys <= set(plan) <= keys | optional
             or type(plan["version"]) is not int or plan["version"] != 1
             or not isinstance(plan["chunks"], dict) or not plan["categories"]
@@ -234,12 +269,18 @@ def _check_preservation(manifest, identity):
                 or decision["category"] not in plan["categories"]
                 or not isinstance(decision["reason"], str) or not decision["reason"].strip()):
             raise ValueError(f"manifest.json: invalid preservation decision for {key!r}")
+    if "pdf_range_starts" in plan:
+        if identity is not None and (version != PDF_SELECTION or rules < 2):
+            raise ValueError("manifest.json: unexpected PDF range starts")
+        pdf_ranges(manifest)
+    elif identity is not None and version == PDF_SELECTION and rules >= 2 and plan["chunks"]:
+        raise ValueError("manifest.json: missing PDF range starts")
     if "cover_image" in plan:
         cover = plan["cover_image"]
         if (not isinstance(cover, dict) or set(cover) != {"name", "sha256"}
                 or not _valid_image(cover["name"], cover["sha256"])
                 or not any(d["category"] == "cover" for d in plan["chunks"].values())
-                or identity is not None and identity["version"] not in (DOCX_SELECTION, MARKDOWN_SELECTION)
+                or identity is not None and version not in (DOCX_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION)
                 or (identity is not None and identity["version"] == DOCX_SELECTION
                     and not re.fullmatch(r"[\w-]+\.[\w-]+", cover["name"]))):
             raise ValueError("manifest.json: invalid preserved cover image")
@@ -248,12 +289,13 @@ def _check_preservation(manifest, identity):
         if (not isinstance(images, dict) or not images or not plan["chunks"]
                 or not all(_valid_image(name, digest) for name, digest in images.items())
                 or plan.get("cover_image", {}).get("name") in images
-                or identity is not None and identity["version"] != MARKDOWN_SELECTION):
+                or identity is not None and version not in (MARKDOWN_SELECTION, PDF_SELECTION)):
             raise ValueError("manifest.json: invalid preserved Markdown images")
     if identity is not None and (
             plan["categories"] != identity.get("preserve_sections")
             or not manifest.get("source_hash")
-            or identity.get("preservation_digest") != preservation_digest(manifest, version)):
+            or identity.get("preservation_digest") != preservation_digest(manifest, version,
+                                                                          parser=identity.get("parser"))):
         raise ValueError(f"manifest.json: {format_name} preservation plan differs from the source fingerprint")
 
 
@@ -354,6 +396,17 @@ def _load_manifest(temp_dir, *, preservation_only):
             return None
         raise
     _check_preservation(manifest, identity)
+    if identity is None and "preservation" in manifest:
+        # A full-run fingerprint cannot validate a selection. For older PDF
+        # plans the original input path may be the only surviving format hint.
+        # Standalone manifests with no source still support manual workflows.
+        from convert import _config_values
+        config = os.path.join(temp_dir, "config.txt")
+        if os.path.lexists(config) and not stat.S_ISREG(os.lstat(config).st_mode):
+            raise ValueError(f"{config} is not a regular file")
+        if (fingerprint is not None or "pdf_range_starts" in manifest["preservation"]
+                or _config_values(temp_dir).get("input_file", "").lower().endswith(".pdf")):
+            raise ValueError("manifest.json: preservation requires a matching selection fingerprint")
     return manifest
 
 

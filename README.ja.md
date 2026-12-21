@@ -59,7 +59,7 @@ Merge → Pandoc → HTML (with TOC) → Calibre → DOCX / EPUB / PDF
 - **Python 3.9 以上**（macOS の Xcode コマンドラインツールに付属する `/usr/bin/python3`（3.9.6）で動きます）と以下のパッケージ:
   - `pypandoc` — 任意（`pip install pypandoc`）。ない場合は `pandoc` コマンドを直接呼び出します
   - `beautifulsoup4` — 任意。目次生成の精度が上がります（`pip install beautifulsoup4`）
-- **レイアウトを理解する PDF パーサー** — 任意。数式や表の多い PDF を事前に Markdown へ抽出する場合のみ。対応パーサーは [ステップ 1](#ステップ-1変換) の表を参照
+- **レイアウトを解析する PDF パーサー** — 任意。数式や表の多い PDF やスキャン画像から Markdown を抽出する際に使えます。対応パーサーは [ステップ 1](#ステップ-1変換) の表を参照してください。
 
 ## クイックスタート
 
@@ -148,11 +148,11 @@ OpenCode では、依頼文に `@translate-book` を含めます。
 
 変換、分割、並列翻訳、検証、マージ、全出力フォーマットの生成まで、スキルがパイプライン全体を自動で処理します。
 
-#### EPUB、DOCX、Markdown の一部を原文のまま残す
+#### PDF、EPUB、DOCX、Markdown の一部を原文のまま残す
 
 > `book.docx` を日本語に訳して。表紙、扉、著作権表示、索引は原文のままにして、序文は訳してほしい。まず翻訳範囲を見せて。
 
-既定では全文を翻訳します。EPUB、DOCX、Markdown は選択翻訳に対応しています。PDF 入力では、パーサーを指定しても全文翻訳にのみ対応します。翻訳範囲を選ぶには、PDF からあらかじめ Markdown を抽出し、そのファイルを入力してください。個別に指定するほか、「書誌情報は原文のまま」と頼むと、表紙、扉、出版情報を残せます。プレビューには翻訳するチャンク数、ローカルでコピーする範囲と数、確実に識別できなかった項目が表示されます。境界が不明な部分は翻訳します。紙面の目次と索引には原版のページ番号が残ることがあります。リーダーの目次は完成後の見出しから生成します。
+既定では全文を翻訳します。個別に指定するほか、「書誌情報は原文のまま」と頼むと、表紙、扉、出版情報を残せます。プレビューには翻訳するチャンク数、ローカルでコピーする範囲と数、確実に識別できなかった項目が表示されます。境界が不明な部分は翻訳します。紙面の目次と索引には原版のページ番号が残ることがあります。リーダーの目次は完成後の見出しから生成します。
 
 原文を残すチャンクは抽出した画像と一緒に元の位置に入り、翻訳、用語の抽出、隣接チャンクの抜粋、図中文字の認識から除外されます。対訳ページではリンクや脚注に影響がなければ原文を一度だけ表示します。変換でレイアウトが変わったり、ページが抜けたりする場合があります。出力 EPUB の表紙画像を別途指定する場合は従来の表紙オプションを使います。
 
@@ -189,6 +189,34 @@ Word の自動目次と索引は、保存時に表示されていた項目のみ
 
 ```bash
 python3 scripts/convert.py book.md --olang ja --preserve-sections cover titlepage contents preface
+```
+
+**PDF での判定。** 既定では、Calibre で HTMLZ に変換した後も残る見出しやページ先頭のアンカーを手がかりに、英語または中国語の短い区画を識別します。境界が不明な部分は翻訳するので、プレビューで確認してください。物理ページ番号での範囲指定や元のレイアウトの維持はできません。紙面の目次を残しても PDF のしおりは引き継がれません。リーダーの目次には抽出後も見出しとして残った内容が使われます。
+
+冒頭の独立した画像は、代替テキストが `Cover` または `封面` の場合に表紙と判定します。代替テキストが空の場合は、画像だけのページの直後に扉と識別できるページが必要です。扉の目印は `Title Page` や `扉页` などの見出しとそれに続く著者名などの情報です。書名から判定する場合は、書名と、著者名がある場合はその名前も PDF のメタデータと一致する必要があります。ファイル名だけでは判定しません。
+
+翻訳前にプレビューを確認してください。初回変換時と再開時に、原文を残す範囲ごとにチャンク番号、空白を整理した後の文字数、冒頭と末尾の短い抜粋を表示します。画像だけの場合は `[image]` と表示します。端末のログには原文の抜粋が含まれます。
+
+- 奥付では、版や重版の発行年、本文と挿絵の著作権表示（© を含む）、図書目録のデータ、出版社の URL とサイトの案内など、対になった出版情報を原文のまま残せます。「Reprinted」の後に年が続くか、「Names」や「Title」の欄が目録の形式に合うかを確認し、本文との混同を防ぎます。
+- 扉の書名がメタデータと一致すれば、「a novel by rowan lee.」や「A novel by 林一.」のような短い著者表示を原文で残せます。書名の後に「For my parents.」のような献辞が続く場合は、範囲全体を翻訳します。
+- 変換時に書式を失った見出しに注意してください。文中の「Preface writers」は残せますが、「Foreword by A. Lee.」「A Note on the Text」、付録、単独の「序」などは次の節の始まりを示すことがあります。三点リーダーの後の見出しや、コロンやセミコロンの後の番号付きの章も確認します。節の境界を検出した場合は候補の範囲全体を翻訳します。句読点のない短い署名が単独の行にある場合も同様です。
+- 複数ページにわたる序文は、改ページまでしか原文で残せないことがあります。文の途中でページが変わったと判断した場合は、一文の途中で言語が切り替わらないよう、候補の範囲全体を翻訳します。
+- PDF の目次と索引では、`Winter . . . . 5` のように点の間に空白がある形式も認識します。見出しと各項目を識別できることが条件です。扉の書名をメタデータと照合するときは、末尾の独立したページ番号を一つだけ除外します。抽出した数字は出力に残ります。
+
+```bash
+python3 scripts/convert.py guide.pdf --olang ja --preserve-sections cover titlepage contents preface
+```
+
+Calibre で読み取れるテキストが得られない場合、既定の選択翻訳はエラーで停止し、OCR を勧めます。画像だけの PDF は先に OCR を行うか、文字を読み取れるパーサーを使ってください。`--request` では `preserve_sections` とともに `parser` に `mineru`、`marker`、`docling` のいずれかを指定できます。抽出結果には上記の Markdown の規則が適用されます。次の例を `translate-book-request.json` として保存し、`python3 scripts/convert.py --request translate-book-request.json` を実行してください。
+
+```json
+{
+  "input": "guide.pdf",
+  "target_lang": "ja",
+  "temp_root": "marker-work",
+  "parser": "marker",
+  "preserve_sections": ["cover", "titlepage", "contents", "preface"]
+}
 ```
 
 ### 3. 出力を確認する
@@ -302,9 +330,11 @@ HTML → Markdown の段階では、Calibre のマークアップも構造的に
 
 スキルは書籍のパスをコマンドに入れません。エージェントが `translate-book-request.json`（キーは `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`）を書き、`python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json` を実行します。変換に成功すると、`convert.py` はコピーを `<temp_dir>/request.json` に残し（`bilingual` は true のときだけ書き、このフィールドがなければ false です）、リクエストファイルの内容が読み込んだときのままならそれを削除します。手動で実行する場合は、上の位置引数の形がこれまでどおり使えます。
 
-手動で実行する場合は EPUB、DOCX または Markdown のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。EPUB では、表紙には裏表紙として明示された箇所、扉には中扉、著作権表示には出版情報とライセンス、序文には推薦の辞も含まれます。導入章は翻訳します。選択翻訳ではページ番号を削除するオプションを併用できません。
+手動で実行する場合は PDF、EPUB、DOCX または Markdown のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。EPUB では、表紙には裏表紙として明示された箇所、扉には中扉、著作権表示には出版情報とライセンス、序文には推薦の辞も含まれます。導入章は翻訳します。選択翻訳ではページ番号を削除するオプションを併用できません。
 
-**選択翻訳の再開。** 元のファイル、翻訳先の言語、選択範囲、チャンクサイズを維持してください。変更する場合や全文翻訳と選択翻訳を切り替える場合は、別の `temp_root` を使ってください。原文のコピーがない場合は再変換で復元できます。原文を残すチャンクのソースか出力コピーを編集すると変換は停止し、どちらのファイルも上書きしません。`--cleanup` 後は再生成した Markdown と原文を残す範囲が保存済みの記録と一致する必要があります。原文のまま残した DOCX の表紙画像や Markdown の区画内のローカル画像が欠けた場合は、元の画像があれば再変換で復元できます。キャッシュ内のこれらの画像が変更されていると、変換とマージは停止します。
+**選択翻訳の再開。** 元のファイル、パーサー、翻訳先の言語、選択範囲、チャンクサイズを変更する場合や、全文翻訳と選択翻訳を切り替える場合は、別の `temp_root` を使ってください。キャッシュが揃っていれば、PDF を再解析せずに再開できます。原文のコピー、DOCX の表紙画像、PDF や Markdown で原文を残した区画のローカル画像が欠けた場合は、再変換で元のファイルから復元できます。`--cleanup` 後は再生成した Markdown、選択範囲、保持した画像が保存済みの記録と一致する必要があります。原文を残すチャンク、出力コピー、キャッシュ内の保持画像を編集すると、変換とマージは停止し、編集内容は上書きされません。
+
+**試用版での PDF 選択翻訳。** PDF 選択ルール第 1～4 版では、本文が未翻訳のまま残ったり、出版情報や原文を残すはずの段落が誤って翻訳対象になったりすることがありました。第 5 版では、旧ルールで作成した選択翻訳の再開、翻訳計画の作成、マージを停止します。`--cleanup` の実行後も同様です。新しい `temp_root` で再変換し、プレビューを確認してください。元のディレクトリ、訳文、フィンガープリントは変更せずに残してください。以前の PDF 全文翻訳は引き続き再開できます。
 
 **試用版での Markdown・DOCX 選択翻訳。** 旧ルールで開始した場合は、新しい `temp_root` で再変換してください。Markdown の旧ルールでは、文末の数字をページ番号と誤認して本文を原文のまま残すことがありました。以前の作業ファイルはそのまま残ります。全文翻訳と EPUB のキャッシュは引き続き使えます。
 
@@ -335,7 +365,7 @@ python3 scripts/convert.py paper.md --olang zh
 
 どのパーサーも初回実行時に ML モデルをダウンロードし、CLI はバージョンによって変わり（フラグが拒否されたら `--help` を確認してください）、ライセンスもそれぞれ異なります。パーサーが落とした数式や画像のプレースホルダー（`<!-- formula-not-decoded -->`、`<!-- image -->`）が Markdown に残っていると、`convert.py` は警告を出します。翻訳の前に、警告が示すフラグを付けて抽出し直してください。インライン数式を含む文書には MinerU か Marker を使ってください。docling が残すのは独立した行の数式だけです。独立した行の数式がいくつもあるのにインライン数式が一つもない場合も、`convert.py` は警告を出します。
 
-YAML フロントマター（`title`、`author`、`lang`）は `config.txt` に反映され、翻訳には送られません。フロントマターがない場合は、先頭の `#` 見出しが `original_title` になります。一時ディレクトリは Markdown ファイル名にちなんで命名されるため、`paper.md` なら `paper_temp/` です。そのディレクトリが `paper.pdf` から作られたものであれば、`convert.py` はソースのフィンガープリント不一致で止まります。別の `--temp-root` で変換するか、不要になった古い一時ディレクトリを削除してください。`--strip-page-numbers` と `--detect-page-numbers` は Calibre 経由の入力にのみ適用されます。
+YAML フロントマター（`title`、`author`、`lang`）は `config.txt` に反映され、翻訳には送られません。フロントマターがない場合は、先頭の `#` 見出しが `original_title` になります。一時ディレクトリは Markdown ファイル名にちなんで命名されるため、`paper.md` なら `paper_temp/` です。そのディレクトリが `paper.pdf` から作られたものであれば、`convert.py` はソースのフィンガープリント不一致で止まります。別の `--temp-root` で変換するか、不要になった古い一時ディレクトリを削除してください。`--strip-page-numbers` と `--detect-page-numbers` は Calibre 経由で全文翻訳する場合のみ使えます。
 
 ビルド時、Pandoc は `$...$` / `$$...$$` を MathML としてレンダリングします。そのため数式は `book.html` と `book.pdf` で組版され、`book.epub` でも MathML に対応したリーダーなら組版されます。Calibre の DOCX 出力は MathML を組版できないため、DOCX では数式が平坦なテキストとして表示され、その後に TeX のソースが続きます。
 
@@ -417,7 +447,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 |------|---------|
 | `SKILL.md` | エージェントスキルの定義 — パイプライン全体をオーケストレーションします |
 | `.claude-plugin/marketplace.json` | Claude Code と GitHub Copilot CLI 向けのプラグインマーケットプレイス定義（単一プラグイン、source は `./`） |
-| `scripts/convert.py` | PDF/DOCX/EPUB → Calibre HTMLZ 経由で Markdown チャンクへ。Markdown 入力は Calibre をスキップ |
+| `scripts/convert.py` | Calibre の HTMLZ 変換、PDF パーサー、Markdown の直接取り込みで Markdown チャンクを作成 |
 | `scripts/manifest.py` | チャンクの manifest: SHA-256 の追跡とマージ時の検証 |
 | `scripts/glossary.py` | 用語集の管理: 用語を統一するためのチャンクごとの用語表 |
 | `scripts/chunk_context.py` | サブエージェントのプロンプト用の、前後チャンクの読み取り専用抜粋 |
@@ -428,6 +458,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | `scripts/docx_sections.py` | Word のスタイル、見出し、改ページ、セクション区切りを基に DOCX の区画を検出 |
 | `scripts/docx_input.py` | Calibre での変換用に DOCX の一時コピーに区画の境界を記入 |
 | `scripts/markdown_sections.py` | 取り込んだ Markdown から表紙、扉、章の境界、目次リンクを検出 |
+| `scripts/pdf_sections.py` | Calibre の HTMLZ に残る見出しとページ先頭のアンカーから PDF の区画を識別 |
 | `scripts/bilingual.py` | 対訳ページ用の段落マーカーと、それによる原文と訳文の組み合わせ |
 | `scripts/merge_and_build.py` | チャンクのマージ → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | フォーマット変換用の Calibre ラッパー |
@@ -452,7 +483,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | `unexpected file 'chunk1.md'`（または他のチャンクに似た名前） | 一時ディレクトリに、チャンクに見えるのに `chunk0001.md` の形の名前ではないファイルがあります。名前にシェルの構文が含まれている可能性があるため、シェルのコマンドではなくファイルマネージャーで名前を変えるか移動してください |
 | `source_fingerprint.json cannot be read`、または `... is not empty and holds no translate-book conversion` | 一時ディレクトリに、`convert.py` がこの本のものと確認できない内容があります。解析できないかフィールドが欠けたフィンガープリント、または `convert.py` が書いていないファイルです。そこは何も変更されません。別の `--temp-root` で変換してください |
 | `... parsed already exists` | 今回の実行が作成したのではない `parsed/` ディレクトリが一時ディレクトリにあります。`convert.py` はそれを使いも変更もしません。名前を変えるか移動してから、もう一度実行してください |
-| 変換後に PDF の数式や表が崩れる | [ステップ 1](#ステップ-1変換) の表にあるパーサーで PDF を抽出し、古い一時ディレクトリを削除してから、`.md` に対して `convert.py` を実行してください |
+| 変換後に PDF の数式や表が崩れる | [ステップ 1](#ステップ-1変換) の表からパーサーを選び、別の `temp_root` を使ってください。自分で Markdown を抽出し、新しい `--temp-root` で `.md` ファイルを変換することもできます。 |
 | `formula(s) were not decoded` / `image(s) were exported as placeholders` | パーサーがその内容を落としています — 警告が示すフラグを付けて抽出し直し、一時ディレクトリを削除してから `convert.py` を再実行してください |
 | `display formula(s) but no inline math` | パーサーがインライン数式をプレーンテキストにしています（docling の標準パイプラインはそうなります）— MinerU か Marker で抽出し直し、一時ディレクトリを削除してから `convert.py` を再実行してください。文書にもともとインライン数式がなければ無視してかまいません |
 | `pandoc left N formula(s) as raw TeX` | pandoc がその LaTeX を解析できず、数式が `$$...$$` のまま表示されます — 警告に表示された断片を含む `output_chunk*.md` を修正し、`merge_and_build.py` を再実行してください |
@@ -467,7 +498,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated titl
 | ビルド後に数か所だけ直したい | `output.md` ではなく該当する `output_chunkNNNN.md` を直し、`merge_and_build.py` を再実行してください（[ステップ 3](#ステップ-3マージとビルド) を参照） |
 | タイトル、テンプレート、アセットを変えたのに出力が更新されない | `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してから、`merge_and_build.py` を再実行してください |
 | `--delete-outputs` がファイルを残してエラーで終了した | ビルドが記録し、その後変更されていない成果物だけを削除します。残したファイルとその理由はすべて表示されます。それらを自分で削除または移動してから、もう一度実行してください |
-| PDF 出力からページ番号のフッターを取り除きたい | PDF 入力では、単調に増えるページ番号の並び（例: `1, 2, 3, ...`）を自動検出して削除し、年（`1984`）、章番号、引用番号のような外れ値は残します。EPUB と DOCX ではページ番号がテキストではない（EPUB はアンカー、DOCX はフッター）ため、単独の数字はすべて残します。ページ番号をテキストとして印字している EPUB には `--detect-page-numbers` を指定してください。検出がうまくいかない場合は、`convert.py` に `--strip-page-numbers` を指定すると、数字だけの行をすべて積極的に削除します。どちらのフラグも、キャッシュ済みの `input.md` や `chunk*.md` がすでにあると `convert.py` を止めます — フラグを有効にするには別の `--temp-root` で変換してください。 |
+| PDF 本文中のページ番号を取り除きたい | Calibre 経由の PDF 全文翻訳では、昇順に並ぶページ番号を自動で削除し、西暦などの単独の数字は残します。EPUB と DOCX では既定で数字だけの行を残します。Calibre 経由の全文翻訳では `--detect-page-numbers` で EPUB や DOCX のページ番号を検出でき、`--strip-page-numbers` で西暦や章番号も含めて数字だけの行をすべて削除できます。いずれも新しい `--temp-root` を使ってください。選択翻訳では両方の指定を禁止し、抽出後に残った数字だけの行を維持します。Calibre が抽出時に一部のページ番号を削除している場合があります。 |
 | `output.md exists but manifest invalid` | 古い出力です — スクリプトが自動で削除して再マージします |
 | `Glossary upgrade rejected: duplicate source` | v2 では、2 つの用語が同じ原語や別名の表記を共有できません。`glossary.json` を編集して曖昧さを解消し（例: 一方の原語を `Apple` から `Apple (Inc.)` に変える）、再読み込みしてください。 |
 | macOS の Codex サンドボックスで PDF を出力する | Calibre の設定先を指定していない場合は、作業ディレクトリを使います。テキスト中心の本は同じ Calibre に付属の `calibre-debug` と Qt でオフスクリーン出力できます。改ページ位置が変わる場合があり、章のしおりは付きません。画像、表、MathML を含む本には WebEngine が必要です。`.pdf: FAILED (macOS sandbox)` と表示されたら、グラフィックサービスへのアクセスが許可されたデスクトップ環境で、同じ一時ディレクトリを指定してビルドを再実行します。翻訳はそのまま使えます。 |
