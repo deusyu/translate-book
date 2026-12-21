@@ -27,11 +27,11 @@ class SelectionRequestTests(unittest.TestCase):
             self.assertIsNone(convert._fingerprint_problem(identity))
             if expected == 4:
                 self.assertIn("parser", convert._fingerprint_problem(dict(identity, parser="docling")))
-        self.assertIn("2, 3, 4", convert._fingerprint_problem({"version": 17}))
+        self.assertIn("2, 3, 4, 5", convert._fingerprint_problem({"version": 17}))
 
-    def test_only_epub_accepts_a_selection(self):
+    def test_only_epub_and_docx_accept_a_selection(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))
-        for extension in (".pdf", ".docx", ".md", ".markdown", ".EPUB"):
+        for extension in (".pdf", ".docx", ".DOCX", ".md", ".markdown", ".EPUB"):
             source = root / ("book" + extension)
             source.write_bytes(b"test")
             request = {"input": str(source)}
@@ -40,17 +40,63 @@ class SelectionRequestTests(unittest.TestCase):
             for bad in (None, "cover", {}, [None], [[]], ["chapter"], ["cover", 3]):
                 with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "preserve_sections"):
                     convert._check_request(dict(request, preserve_sections=bad))
-            chosen = dict(request, preserve_sections=["index", "cover", "index"])
-            if extension == ".EPUB":
+            categories = ["cover", "titlepage", "copyright", "contents", "preface", "acknowledgments", "index"]
+            chosen = dict(request, preserve_sections=categories[::-1] + ["index"])
+            if extension.lower() in (".epub", ".docx"):
                 result = convert._check_request(chosen)
-                self.assertEqual(result["preserve_sections"], ["cover", "index"])
+                self.assertEqual(result["preserve_sections"], categories)
                 self.assertEqual(convert.check_stored_request(result), result)
                 for bad in ([], ["cover", "cover"], ["other"], ["index", "cover"]):
                     with self.assertRaises(ValueError):
                         convert.check_stored_request(dict(result, preserve_sections=bad))
             else:
-                with self.assertRaisesRegex(ValueError, "EPUB"):
+                with self.assertRaisesRegex(ValueError, "EPUB.*DOCX"):
                     convert._check_request(chosen)
+
+    def test_docx_selection_has_an_independent_fingerprint(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        book = root / "book.DOCX"
+        book.write_bytes(b"Book")
+        identity = convert.run_identity(book, "zh", preserve_sections=["contents"], chunk_size=900)
+        self.assertEqual(identity["version"], 5)
+        self.assertEqual(identity["section_rules"], 2)
+        self.assertEqual(identity["chunk_size"], 900)
+        self.assertIsNone(convert._fingerprint_problem(identity))
+        for field, value in (("parser", "docling"), ("preserve_sections", []), ("section_rules", True),
+                             ("chunk_size", 0), ("preservation_digest", "invalid")):
+            with self.subTest(field=field):
+                self.assertIsNotNone(convert._fingerprint_problem(dict(identity, **{field: value})))
+                self.assertIsNotNone(convert._fingerprint_problem({k: v for k, v in identity.items() if k != field}))
+
+    def test_docx_selection_cannot_adopt_a_full_or_epub_split(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        book, other = root / "book.docx", root / "book.epub"
+        for path in (book, other):
+            path.write_bytes(b"same bytes")
+        work = root / "book_temp"
+        work.mkdir()
+        (work / "output_chunk0001.md").write_text("Do not replace")
+        (work / "config.txt").write_text("input_file=book.docx\noutput_lang=zh\n")
+        selected = convert.run_identity(book, "zh", preserve_sections=["copyright"])
+        full = convert.run_identity(book, "zh")
+        epub = convert.run_identity(other, "zh", preserve_sections=["copyright"])
+        self.assertEqual(epub["version"], 3)
+        self.assertEqual(convert.check_source_cache(work, selected, book)[0], "unknown")
+        # Even if the two readers have the same rules version one day, they
+        # still find sections differently.
+        epub["section_rules"] = selected["section_rules"]
+        fingerprint = work / convert.SOURCE_FINGERPRINT_FILE
+        for previous, current in ((full, selected), (selected, full), (selected, epub), (epub, selected),
+                                  (dict(selected, section_rules=99), selected),
+                                  (dict(selected, preserve_sections=["cover"]), selected),
+                                  (dict(selected, chunk_size=700), selected)):
+            with self.subTest(previous=previous["version"], current=current["version"]):
+                fingerprint.write_text(json.dumps(previous))
+                status, reason = convert.check_source_cache(work, current)
+                self.assertEqual(status, "mismatch")
+                self.assertIn("DOCX", reason)
+        fingerprint.write_text(json.dumps(selected))
+        self.assertEqual(convert.check_source_cache(work, selected), (None, None))
 
     def test_preservation_requires_valid_decisions(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))

@@ -205,7 +205,8 @@ class PreservedIdsTests(unittest.TestCase):
             path = Path(tmp, "manifest.json")
             selective = dict(self.FULL, version=3, preserve_sections=["cover"], section_rules=3,
                              chunk_size=6000, preservation_digest="cd" * 32)
-            for identity in (None, {"version": 2}, selective, dict(self.FULL, version=3),
+            docx = dict(selective, version=5, path="/books/book.docx", section_rules=2)
+            for identity in (None, {"version": 2}, selective, docx, dict(self.FULL, version=3),
                              dict(self.FULL, preserve_sections=["cover"]), dict(self.FULL, version=99)):
                 if identity is not None:
                     Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
@@ -227,6 +228,53 @@ class PreservedIdsTests(unittest.TestCase):
             path.symlink_to("chunk0001.md")
             with self.assertRaisesRegex(ValueError, "regular file"):
                 manifest.preserved_ids(tmp)
+
+    def test_page_break_warnings_are_limited_to_requested_docx_sections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "chunk0001.md")
+            src.write_text("Preface")
+            plan = {"version": 1, "categories": ["preface"], "chunks": {}, "ambiguous_page_breaks": ["preface"]}
+            data = manifest.create_manifest(tmp, [src.name], src, preservation=plan)
+            for invalid in (None, "preface", [], ["preface", "preface"], ["acknowledgments"], ["contents"]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "page break warnings"):
+                    manifest.create_manifest(tmp, [src.name], src, preservation=dict(plan, ambiguous_page_breaks=invalid))
+            identity = dict(self.FULL, version=3, section_rules=manifest.selection_rules(3),
+                            preserve_sections=["preface"], chunk_size=6000,
+                            preservation_digest=manifest.preservation_digest(data))
+            Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
+            with self.assertRaisesRegex(ValueError, "page break warnings"):
+                manifest.load_manifest(tmp)
+
+    def test_docx_plan_cannot_be_lost_changed_or_used_under_different_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "chunk0001.md")
+            src.write_text("Credits")
+            Path(tmp, "output_chunk0001.md").write_bytes(src.read_bytes())
+            plan = {"version": 1, "categories": ["copyright"],
+                    "chunks": {"chunk0001": {"category": "copyright", "reason": "Copyright"}}}
+            data = manifest.create_manifest(tmp, [src.name], src, preservation=plan)
+            record = dict(self.FULL, version=5, path="/books/book.docx", section_rules=2,
+                          preserve_sections=["copyright"], chunk_size=6000,
+                          preservation_digest=manifest.preservation_digest(data))
+            identity = Path(tmp, "source_fingerprint.json")
+            identity.write_text(json.dumps(record))
+            self.assertEqual(manifest.preserved_ids(tmp), {"chunk0001"})
+            self.assertTrue(manifest.validate_for_merge(tmp)[0])
+            for version in (True, 1, 3):
+                identity.write_text(json.dumps(dict(record, section_rules=version)))
+                with self.assertRaisesRegex(ValueError, "DOCX section rule version"):
+                    manifest.preserved_ids(tmp)
+            identity.write_text(json.dumps(record))
+            for invalid in (dict(data, preservation=dict(plan, chunks={})),
+                            {key: value for key, value in data.items() if key != "preservation"}, None):
+                if invalid is None:
+                    Path(tmp, "manifest.json").unlink()
+                else:
+                    manifest.save_manifest(tmp, invalid)
+                with self.subTest(manifest=invalid):
+                    for check in (manifest.preserved_ids, manifest.validate_for_merge):
+                        with self.assertRaisesRegex(ValueError, "DOCX preservation"):
+                            check(tmp)
 
 
 class LoadManifestValidationTests(unittest.TestCase):

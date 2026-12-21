@@ -358,7 +358,7 @@ def _annotate(html, selected, *, legacy=False):
     return "".join(parts), (nonce, regions) if regions else None
 
 
-def extract(markdown, state):
+def extract(markdown, state, format_name="EPUB"):
     """Return clean Markdown and nonoverlapping (start, end, category, reason)
     spans. Offsets are Python character indices, with end exclusive.
     """
@@ -368,14 +368,14 @@ def extract(markdown, state):
     markers = list(re.finditer(r"^" + nonce + r"[0-9]+X$", markdown, re.M))
     if (len(markers) != 2 * len(regions) or markdown.count(nonce) != len(markers) or
             any(m.group() != f"{nonce}{i}X" for i, m in enumerate(markers))):
-        raise ValueError("EPUB section markers are missing, repeated, out of order or not on separate lines")
+        raise ValueError(f"{format_name} section markers are missing, repeated, out of order or not on separate lines")
 
     # Being alone on a line is insufficient in a fenced block, table or raw HTML.
     # Use the same top-level boundaries as the bilingual marker pass.
     from bilingual import Scanner, START
     kinds = Scanner().scan(markdown)
     if any(kind != START for line, kind in zip(markdown.split("\n"), kinds) if line.startswith(nonce)):
-        raise ValueError("EPUB section boundary inside another Markdown block")
+        raise ValueError(f"{format_name} section boundary inside another Markdown block")
 
     parts, spans = [], []
     pos = length = 0
@@ -383,7 +383,7 @@ def extract(markdown, state):
         end = markers[i].start() if i < len(markers) else len(markdown)
         piece = markdown[pos:end].strip("\n")
         if i % 2 and not piece.strip():
-            raise ValueError("EPUB section is empty after conversion")
+            raise ValueError(f"{format_name} section is empty after conversion")
         if piece:
             if parts:
                 parts.append("\n\n")
