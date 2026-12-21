@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from manifest import chunk_id_from_file_name, list_chunk_files
+from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -436,7 +436,7 @@ def _term_appears_in_text(term, text):
 
 
 def count_frequencies(glossary_path, chunks_dir):
-    """Scan all source chunks and write per-term frequency back into the glossary.
+    """Count terms in the source chunks selected for translation.
 
     Frequency = sum of source-occurrences plus every alias-occurrence. Source
     chunk discovery excludes `output_chunk*.md` files so re-runs don't
@@ -445,9 +445,11 @@ def count_frequencies(glossary_path, chunks_dir):
     glossary = load_glossary(glossary_path)
     chunks_dir_path = Path(chunks_dir)
 
-    chunk_paths = [chunks_dir_path / name for name in list_chunk_files(chunks_dir)]
+    preserved = preserved_ids(chunks_dir)
+    chunk_paths = [chunks_dir_path / name for name in list_chunk_files(chunks_dir)
+                   if chunk_id_from_file_name(name) not in preserved]
 
-    if not chunk_paths:
+    if not chunk_paths and not preserved:
         print(f"Warning: no chunk*.md files found under {chunks_dir}", file=sys.stderr)
 
     all_text_parts = []
@@ -558,7 +560,8 @@ def main():
         if args.cmd == 'count-frequencies':
             count_frequencies(glossary_path, args.temp_dir)
         elif args.cmd == 'print-terms-for-chunk':
-            chunk_id_from_file_name(args.chunk_filename)
+            if chunk_id_from_file_name(args.chunk_filename) in preserved_ids(args.temp_dir):
+                return  # No translation prompt, even for book-wide top terms.
             glossary = load_glossary(glossary_path)
             chunk_path = os.path.join(args.temp_dir, args.chunk_filename)
             with open(chunk_path, 'r', encoding='utf-8') as f:

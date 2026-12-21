@@ -220,6 +220,27 @@ class WorkspaceMixin:
 
 
 class PlanTests(WorkspaceMixin, unittest.TestCase):
+    def test_preserved_figures_are_skipped_but_a_shared_image_still_works_in_the_body(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_dir = self.make_workspace(tmp)
+            create_manifest(tmp, ["chunk0001.md", "chunk0002.md"], temp_dir / "input.md", preservation={
+                "version": 1, "categories": ["cover"],
+                "chunks": {"chunk0002": {"category": "cover", "reason": "test"}},
+            })
+            result = figure_text.plan(tmp)
+            self.assertEqual(result["counts"], {"queue": 1, "done": 0, "svg": 0, "skipped": 1})
+            self.assertEqual(result["queue"][0]["paths"], ["images/flow.png"])
+            self.assertEqual(result["queue"][0]["chunks"], ["chunk0001.md"])
+            self.write_sidecar(temp_dir, self.FLOW)
+            photo = self.write_sidecar(temp_dir, self.PHOTO)
+            self.assertEqual(figure_text.validate(tmp)["unused"], [f"figure_text/{photo.name}"])
+            manifest = load_manifest(tmp)
+            self.assertEqual(figure_text.inject(tmp)["updated_chunks"], ["chunk0001.md"])
+            self.assertEqual((temp_dir / "chunk0002.md").read_bytes(), self.CHUNK2.encode("utf-8"))
+            updated = load_manifest(tmp)
+            self.assertEqual(updated["chunks"][1], manifest["chunks"][1])
+            self.assertEqual(updated["preservation"], manifest["preservation"])
+
     def test_sorts_images_by_what_they_still_need(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)

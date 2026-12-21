@@ -30,7 +30,9 @@ import urllib.parse
 from collections import namedtuple
 from html.parser import HTMLParser
 
-from manifest import chunk_file_name, create_manifest, file_hash, list_chunk_files, nth_chunk_id
+from manifest import (chunk_file_name, create_manifest, file_hash, list_chunk_files,
+                      nth_chunk_id, preservation_digest)
+import sections
 from bilingual import load_record, number_chunks, save_record
 
 if os.name == "nt":
@@ -330,13 +332,16 @@ def source_fingerprint(input_file):
 
 
 _FINGERPRINT_VERSION = 2
+_FULL_EPUB_VERSION = 4
+_SUPPORTED_VERSIONS = (_FINGERPRINT_VERSION, 3, _FULL_EPUB_VERSION)
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
+_SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
 # What versions before 2 wrote; they converted without a parser and kept the
 # target language in config.txt only.
 _OLDER_FINGERPRINT_KEYS = {"path", "size", "sha256"}
 
 
-def run_identity(input_file, target_lang, parser=None):
+def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chunk_size=6000):
     """What a temp dir's chunks and translations are derived from.
 
     The source bytes, the parser, which shapes the Markdown, and the target
@@ -345,6 +350,11 @@ def run_identity(input_file, target_lang, parser=None):
     identity = {"version": _FINGERPRINT_VERSION}
     identity.update(source_fingerprint(input_file))
     identity.update(parser=parser, target_lang=target_lang)
+    if preserve_sections:
+        identity.update(version=3, preserve_sections=list(preserve_sections), section_rules=sections.RULES_VERSION,
+                        chunk_size=chunk_size, preservation_digest=None)
+    elif parser is None and os.path.splitext(input_file)[1].lower() == ".epub":
+        identity["version"] = _FULL_EPUB_VERSION
     return identity
 
 
@@ -594,9 +604,11 @@ def _fingerprint_problem(data):
     if not isinstance(data, dict):
         return "it does not hold a JSON object"
     if "version" in data:
-        if type(data["version"]) is not int or data["version"] != _FINGERPRINT_VERSION:
-            return f"its version {data['version']!r} is not {_FINGERPRINT_VERSION}"
+        if type(data["version"]) is not int or data["version"] not in _SUPPORTED_VERSIONS:
+            return f"its version {data['version']!r} is unsupported (expected {', '.join(map(str, _SUPPORTED_VERSIONS))})"
         expected = _FINGERPRINT_KEYS
+        if data["version"] == 3:
+            expected = expected | _SELECTIVE_KEYS
     else:
         expected = _OLDER_FINGERPRINT_KEYS
     if set(data) != expected:
@@ -609,6 +621,16 @@ def _fingerprint_problem(data):
         return "its sha256 is not 64 lowercase hex digits"
     if expected is _OLDER_FINGERPRINT_KEYS:
         return None
+    if data["version"] == _FULL_EPUB_VERSION and data["parser"] is not None:
+        return "a full EPUB fingerprint cannot specify a PDF parser"
+    if data["version"] == 3:
+        digest = data["preservation_digest"]
+        if (not data["preserve_sections"] or not isinstance(data["preserve_sections"], list)
+                or data["preserve_sections"] != [k for k in sections.CATEGORIES if k in data["preserve_sections"]]
+                or type(data["section_rules"]) is not int or type(data["chunk_size"]) is not int
+                or data["chunk_size"] < 1
+                or digest is not None and not (isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest))):
+            return "its EPUB selection is invalid"
     if data["parser"] is not None and not (isinstance(data["parser"], str) and data["parser"] in PARSERS):
         return f"its parser {data['parser']!r} is not one of {', '.join(PARSERS)} or null"
     try:
@@ -681,7 +703,7 @@ def _config_metadata(temp_dir):
 def _stored_target_lang(temp_dir, stored):
     """The target language a temp dir was converted for, or None if unrecorded.
 
-    A version 2 fingerprint records it; for an older one, or none, only a
+    A versioned fingerprint records it; for an older one, or none, only a
     valid output_lang in config.txt does."""
     if "version" in stored:
         return stored["target_lang"]
@@ -770,6 +792,8 @@ def check_source_cache(temp_dir, identity, input_file=None):
                     f"{temp_dir}/ is not empty and holds no translate-book conversion, "
                     f"so it is not used.")
             return None, None
+        if identity.get("preserve_sections"):
+            return 'unknown', f"{temp_dir}/ has no fingerprint for this EPUB selection."
         return _check_unfingerprinted_cache(temp_dir, identity, input_file)
 
     if stored["sha256"] != identity["sha256"] or stored["size"] != identity["size"]:
@@ -782,6 +806,9 @@ def check_source_cache(temp_dir, identity, input_file=None):
         )
     if not _has_reusable_source_cache(temp_dir):
         return (None, None) if stored == identity else ('restart', None)
+    if any(stored.get(k) != identity.get(k) for k in ("preserve_sections", "section_rules", "chunk_size")):
+        return 'mismatch', (f"{temp_dir}/ used a different EPUB selection, rule version or chunk size. "
+                            "Reusing its chunks could mistake source text for a translation.")
     stored_parser = stored.get("parser")
     if stored_parser != identity["parser"]:
         return 'mismatch', (
@@ -905,11 +932,18 @@ def prepare_temp_dir(input_file, temp_root, identity):
         status, message = check_source_cache(temp_dir, identity, input_file)
         if status in ('mismatch', 'unknown'):
             _refuse(status, message, temp_dir)
+        stored = _load_source_fingerprint(temp_dir)
+        if (identity.get("version") == _FULL_EPUB_VERSION
+                and (stored or {}).get("version") != _FULL_EPUB_VERSION
+                and any(os.path.lexists(os.path.join(temp_dir, name)) for name in ("manifest.json", "input.md"))):
+            # Preserve the old reader on a warm resume and when adopting a
+            # pre-fingerprint cache. Cleanup can still require it later.
+            identity["version"] = _FINGERPRINT_VERSION
         if status in ('adopt', 'restart'):
             if status == 'adopt':
                 notes.append(f"Warning: {message}")
             return temp_dir, notes, TempDirClaim(directory, _write_source_fingerprint(temp_dir, identity))
-        if _load_source_fingerprint(temp_dir) is not None:
+        if stored is not None:
             return temp_dir, notes, TempDirClaim(directory, None)
         directory = directory or _make_temp_dir(temp_dir)
         fingerprint = _claim_temp_dir(temp_dir, identity)
@@ -1659,7 +1693,30 @@ def _pandoc_json_to_markdown(json_text, md_file, extra_args):
     )
 
 
-def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True):
+def _fence_section_wrappers(blocks, nonce):
+    """Make Pandoc 3.1 write fences for plain divs around our section markers.
+
+    It otherwise emits raw <div> tags. The normal Calibre cleanup removes
+    fences, so the markers reach the top level without relaxing the checks
+    for raw HTML, lists, code or tables in sections.extract().
+    """
+    found = False
+    for block in blocks:
+        if block["t"] == "Div":
+            attr, inner = block["c"]
+            if _fence_section_wrappers(inner, nonce):
+                if attr == ["", [], []]:
+                    attr[1].append("calibre")
+                found = True
+        elif block["t"] == "Para" and len(block["c"]) == 1:
+            inline = block["c"][0]
+            if inline["t"] == "Str" and inline["c"].startswith(nonce):
+                found = True
+    return found
+
+
+def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
+                             selection=None, epub=False, legacy_titles=False):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1668,8 +1725,17 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         print(f"Cannot read {html_file}: {e}")
         return False
     try:
+        if selection is not None:
+            categories, spans = selection
+            html, state = sections.annotate(html, categories)
+        elif epub:
+            html, _ = sections.annotate(html, ())
+        elif legacy_titles:
+            html = sections.protect_legacy_titles(html)
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
         footnotes = clean_calibre_ast(doc)
+        if selection is not None and state:
+            _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
             print(f"Converted {footnotes} footnote(s) to Markdown footnotes")
         _pandoc_json_to_markdown(
@@ -1694,6 +1760,9 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
                 detect_page_numbers=detect_page_numbers,
             )
 
+            if selection is not None:
+                content, found = sections.extract(content, state)
+                spans.extend(found)
             with open(md_file, 'w', encoding='utf-8') as f:
                 f.write(content)
 
@@ -2338,7 +2407,7 @@ def parse_structural_blocks(content):
     return blocks
 
 
-def merge_blocks_to_chunks(blocks, target_size=6000):
+def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
     """Merge structural blocks into chunks respecting target_size.
 
     Prefers to split at heading boundaries. Never splits within a single
@@ -2359,7 +2428,7 @@ def merge_blocks_to_chunks(blocks, target_size=6000):
         block_size = len(text)
 
         # If a single block is oversized, handle degradation
-        if block_size > target_size * 2:
+        if block_size > target_size * 2 and not preserve:
             flush()
             if btype == 'footnote':
                 # A continuation paragraph cut loose from its `[^N]:` line
@@ -2464,6 +2533,10 @@ def _split_chunks(md_file, target_size, numbered):
         content = f.read()
     blocks = parse_structural_blocks(content)
     chunk_texts = merge_blocks_to_chunks(blocks, target_size)
+    return _encode_chunks(chunk_texts, numbered)
+
+
+def _encode_chunks(chunk_texts, numbered):
     names = [chunk_file_name(nth_chunk_id(i)) for i in range(1, len(chunk_texts) + 1)]
     marked = []
     if numbered:
@@ -2582,7 +2655,95 @@ def _chunk_state(path, exists):
     return None if data.strip(b'\0') else 'all NUL bytes'
 
 
-def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
+def _restore_full_epub(temp_dir, input_md, legacy, **options):
+    """Recover a cleaned book only if its original Markdown can be reproduced.
+
+    Version 2 covered both the released reader and a draft that protected
+    title paragraphs. The manifest's whole-book hash distinguishes the two.
+    """
+    from manifest import load_manifest
+
+    previous = load_manifest(temp_dir)
+    if not previous or "preservation" in previous or not previous.get("source_hash"):
+        raise ValueError("No full EPUB source hash to restore. Use another temp_root.")
+    readers = ("current", "released", "draft") if legacy else ("current",)
+    with tempfile.TemporaryDirectory() as work:
+        for reader in readers:
+            candidate = os.path.join(work, reader + ".md")
+            if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), candidate,
+                                            epub=reader == "current", legacy_titles=reader == "draft",
+                                            **options):
+                raise ValueError("Cannot rebuild EPUB Markdown.")
+            with open(candidate, "rb") as f:
+                data = f.read()
+            if hashlib.sha256(data).hexdigest() == previous["source_hash"]:
+                _write_chunk(input_md, data)
+                return
+    raise ValueError("Rebuilt EPUB differs from manifest.json. Use another temp_root.")
+
+
+def _split_epub(temp_dir, input_md, selection, numbered, previous=None):
+    """Carry HTML decisions through one whole-book conversion, before numbering.
+
+    Only a fresh or incomplete split needs Pandoc. Never publish the intermediate
+    Markdown with placeholder text, even if conversion fails partway through.
+    """
+    spans = []
+    with tempfile.TemporaryDirectory() as work:
+        scratch = os.path.join(work, "book.md")
+        if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), scratch,
+                                        detect_page_numbers=False,
+                                        selection=(selection["preserve_sections"], spans)):
+            raise ValueError("Cannot identify EPUB sections. No chunks were written.")
+        with open(scratch, encoding="utf-8") as f:
+            text = f.read()
+    data = text.encode("utf-8")
+    chunks, decisions = [], {}
+
+    def append(piece, category=None, reason=None):
+        if not piece.strip():
+            return
+        blocks = parse_structural_blocks(piece.strip('\n'))
+        for chunk in merge_blocks_to_chunks(blocks, selection["chunk_size"], preserve=bool(category)):
+            chunks.append(chunk)
+            if category:
+                decisions[nth_chunk_id(len(chunks))] = {"category": category, "reason": reason}
+
+    cursor = 0
+    for start, end, category, reason in spans:
+        append(text[cursor:start])
+        append(text[start:end], category, reason)
+        cursor = end
+    append(text[cursor:])
+    files, marked = _encode_chunks(chunks, numbered)
+    # The manifest schema is stable across changes to section detection.
+    plan = {"version": 1, "categories": selection["preserve_sections"], "chunks": decisions}
+    digest = hashlib.sha256(data).hexdigest()
+    if previous and (plan != previous["preservation"] or digest != previous["source_hash"]):
+        raise ValueError("Rebuilt EPUB selection differs. Use another temp_root.")
+    if os.path.lexists(input_md):
+        if not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != digest:
+            raise ValueError("Cached input.md differs from this EPUB conversion. Use another temp_root.")
+    else:
+        _write_chunk(input_md, data)
+    return files, marked, plan
+
+
+def _preserved_copies(temp_dir, plan, reference):
+    """Preflight every conflict before writing anything. A copy is never an edit."""
+    missing = []
+    for key in plan["chunks"]:
+        src = chunk_file_name(key)
+        dst = os.path.join(temp_dir, chunk_file_name(key, "output"))
+        if os.path.lexists(dst):
+            if not stat.S_ISREG(os.lstat(dst).st_mode) or file_hash(dst) != reference[src]:
+                raise ValueError(f"Conflicting preserved original: {dst}. File left unchanged.")
+        else:
+            missing.append((os.path.join(temp_dir, src), dst, reference[src]))
+    return missing
+
+
+def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, selection=None):
     """Write the chunks of input_md that temp_dir lacks, then manifest.json. Returns chunk count or 0 on failure.
 
     bilingual asks for the bilingual page. A new split then puts paragraph
@@ -2618,8 +2779,15 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
                          f"Nothing was changed. Move it out of {temp_dir}/ and run again.")
     existing = _find_existing_chunk_files(temp_dir)
     try:
-        manifest = load_manifest(temp_dir)
+        # A new selective conversion has a claim but no completed split yet.
+        # A damaged completed plan cannot safely fall back to legacy globbing.
+        if selection and _load_source_fingerprint(temp_dir)["preservation_digest"] is None:
+            manifest = None
+        else:
+            manifest = load_manifest(temp_dir)
     except (OSError, ValueError) as e:
+        if selection:
+            raise
         print(f"Warning: {temp_dir}/manifest.json cannot be read ({e}); "
               f"checking the chunks against a new split of {input_md}")
         manifest = None
@@ -2652,7 +2820,21 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
             new_record = []
     else:
         numbered = bilingual
-    split, marked = (None, None) if manifest is not None else _split_chunks(input_md, chunk_size, numbered)
+    split, marked, plan = None, None, None
+    if manifest is None:
+        if selection:
+            split, marked, plan = _split_epub(temp_dir, input_md, selection, numbered)
+        else:
+            split, marked = _split_chunks(input_md, chunk_size, numbered)
+    elif selection:
+        plan = manifest["preservation"]
+        if not os.path.lexists(input_md):
+            # --cleanup removes input.md as well as both sets of chunk files.
+            split, _, _ = _split_epub(temp_dir, input_md, selection, numbered, manifest)
+        elif not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != manifest["source_hash"]:
+            raise ValueError("The selective EPUB split needs its original input.md. Use another temp_root.")
+    elif "preservation" in manifest:
+        raise ValueError("This EPUB used preserve_sections. Use another temp_root.")
     if numbered and record is None and new_record is None:
         new_record = marked
     if manifest is None:
@@ -2678,10 +2860,14 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
             f"earlier split of this book, set temp_root to another directory to convert it there."
         )
 
+    copies = _preserved_copies(temp_dir, plan, reference) if plan else []
+    preserved = {chunk_file_name(k) for k in plan["chunks"]} if plan else set()
     to_write = []
     for name, recorded_hash in reference.items():
         path = os.path.join(temp_dir, name)
         state = _chunk_state(path, name in existing)
+        if name in preserved and name in existing and file_hash(path) != recorded_hash:
+            raise ValueError(f"Changed preserved source: {name}. File left unchanged.")
         if state is None:
             if manifest is None:
                 with open(path, 'rb') as f:
@@ -2695,7 +2881,10 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
                         )
             continue
         if split is None:
-            split = split_markdown_structured(input_md, chunk_size, numbered)
+            if selection:
+                split, _, _ = _split_epub(temp_dir, input_md, selection, numbered, manifest)
+            else:
+                split = split_markdown_structured(input_md, chunk_size, numbered)
         data = split.get(name)
         if data is None or hashlib.sha256(data).hexdigest() != recorded_hash:
             given = (f"this run splits {input_md} into {len(split)} chunks, none named {name}"
@@ -2725,7 +2914,22 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False):
         print(f"Skipping markdown splitting - found {len(existing)} existing chunk files")
     if not chunk_files:
         return 0
-    create_manifest(temp_dir, chunk_files, input_md)
+    for src, dst, expected in copies:
+        with open(src, 'rb') as f:
+            data = f.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Preserved source changed while copying: {src}")
+        _write_chunk(dst, data)
+    saved = create_manifest(temp_dir, chunk_files, input_md, preservation=plan)
+    if plan:
+        selection["preservation_digest"] = preservation_digest(saved)
+        kept = plan["chunks"]
+        print(f"EPUB selection: {len(chunk_files) - len(kept)} to translate, {len(kept)} preserved")
+        print("Only the listed chunks are preserved. Unrecognized material, even in the same "
+              "category, stays in the translation queue.")
+        for category in plan["categories"]:
+            ids = [key for key, item in kept.items() if item["category"] == category]
+            print(f"  {category}: " + (", ".join(ids) or "no reliable match; left for translation"))
     return len(chunk_files)
 
 
@@ -2775,9 +2979,9 @@ def _abort_on_strip_cache_conflict(blockers, temp_dir):
 # script inside a JSON file the agent writes with its file-writing tool.
 REQUEST_FILE_NAME = "translate-book-request.json"
 STORED_REQUEST_FILE = "request.json"
-_REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser", "bilingual")
+_REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser", "bilingual", "preserve_sections")
 # Requests stored before "bilingual" existed lack it; it was false for them.
-_OLDER_REQUEST_KEYS = frozenset(_REQUEST_KEYS) - {"bilingual"}
+_REQUIRED_STORED_KEYS = frozenset(_REQUEST_KEYS) - {"bilingual", "preserve_sections"}
 _REQUEST_MAX_BYTES = 64 * 1024
 INPUT_EXTENSIONS = ('.pdf', '.docx', '.epub') + MARKDOWN_EXTENSIONS
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
@@ -2892,6 +3096,14 @@ def read_request(path):
         raise ValueError(f"{path}: {e}") from None
 
 
+def _selection(input_file, categories):
+    if not isinstance(categories, list) or any(key not in sections.CATEGORIES for key in categories):
+        raise ValueError(f"preserve_sections must be an array of names from {', '.join(sections.CATEGORIES)}")
+    if categories and not input_file.lower().endswith('.epub'):
+        raise ValueError("preserve_sections only supports EPUB input")
+    return [key for key in sections.CATEGORIES if key in categories]
+
+
 def _check_request(data):
     if not isinstance(data, dict):
         raise ValueError('it must hold a JSON object such as {"input": "/path/to/book.epub", "target_lang": "zh"}')
@@ -2921,6 +3133,7 @@ def _check_request(data):
         bilingual = False
     if not isinstance(bilingual, bool):
         raise ValueError(f"bilingual {bilingual!r} is not true, false or null")
+    categories = _selection(input_file, data.get('preserve_sections', []))
     return {
         "input": input_file,
         "target_lang": target_lang,
@@ -2928,17 +3141,16 @@ def _check_request(data):
         "cover": cover,
         "parser": parser,
         "bilingual": bilingual,
+        **({"preserve_sections": categories} if categories else {}),
     }
 
 
 def check_stored_request(data):
     """Return data if it is a request as store_request() writes it; raise ValueError otherwise.
 
-    Every key of _REQUEST_KEYS must be there, and nothing else, with the form
-    _check_request() gives it; a request stored before "bilingual" existed
-    may lack that key alone. The files it names need not exist any more.
+    Optional settings are omitted when off. The files need not exist any more.
     """
-    if not isinstance(data, dict) or set(data) not in (set(_REQUEST_KEYS), _OLDER_REQUEST_KEYS):
+    if not isinstance(data, dict) or not _REQUIRED_STORED_KEYS <= set(data) <= set(_REQUEST_KEYS):
         raise ValueError(f"it does not hold exactly the keys {', '.join(_REQUEST_KEYS)}")
     if not isinstance(data.get('bilingual', False), bool):
         raise ValueError(f"its bilingual {data['bilingual']!r} is not true or false")
@@ -2962,6 +3174,10 @@ def check_stored_request(data):
                          f"{data['temp_root']!r} is not in the form convert.py stores") from None
     if data['parser'] is not None and not (isinstance(data['parser'], str) and data['parser'] in PARSERS):
         raise ValueError(f"its parser {data['parser']!r} is not one of {', '.join(PARSERS)} or null")
+    if "preserve_sections" in data:
+        selected = _selection(data["input"], data["preserve_sections"])
+        if not selected or selected != data["preserve_sections"] or data["parser"] is not None:
+            raise ValueError("invalid stored preserve_sections settings")
     return data
 
 
@@ -3143,11 +3359,13 @@ def main():
              "block, and merge_and_build.py pairs source and translation by them.",
     )
 
+    parser.add_argument("--preserve-sections", nargs="+", choices=sections.CATEGORIES,
+                        help="EPUB only: keep recognized sections in the original language")
     args = parser.parse_args()
     if args.request and (args.input_file or args.olang is not None or args.temp_root is not None
-                         or args.bilingual):
+                         or args.bilingual or args.preserve_sections):
         parser.error("with --request, give the input file, the language, temp_root and bilingual "
-                     "in the request file")
+                     "in the request file, along with any preserve_sections")
     if not args.request and not args.input_file:
         parser.error("give an input file, or --request with a request file")
 
@@ -3163,6 +3381,8 @@ def main():
                 "parser": None,
                 "bilingual": args.bilingual,
             }
+            if args.preserve_sections:
+                request["preserve_sections"] = _selection(request["input"], args.preserve_sections)
     except ValueError as e:
         print(f"Error: {e}")
         sys.exit(1)
@@ -3173,6 +3393,9 @@ def main():
     file_ext = os.path.splitext(input_file)[1].lower()
     is_markdown = file_ext in MARKDOWN_EXTENSIONS
     page_number_flag = args.strip_page_numbers or args.detect_page_numbers
+    selected = request.get("preserve_sections", [])
+    if selected and (args.chunk_size < 1 or page_number_flag):
+        parser.error("EPUB preservation needs a positive chunk size and no page-number removal flags")
     if (is_markdown or parser_name) and page_number_flag:
         flag = "--strip-page-numbers" if args.strip_page_numbers else "--detect-page-numbers"
         print(f"Error: {flag} only cleans Calibre output; it does not apply to Markdown input "
@@ -3208,7 +3431,7 @@ def main():
     succeeded = False
     scratch = None
     try:
-        identity = run_identity(input_file, target_lang, parser_name)
+        identity = run_identity(input_file, target_lang, parser_name, selected, args.chunk_size)
         try:
             temp_dir, notes, claim = prepare_temp_dir(input_file, request["temp_root"], identity)
         except TempDirError as e:
@@ -3266,16 +3489,6 @@ def main():
                 if html_title:
                     metadata['title'] = html_title
 
-            _abort_on_strip_cache_conflict(
-                _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
-                temp_dir,
-            )
-            if os.path.exists(input_md):
-                print(f"Skipping HTML to Markdown conversion - input.md already exists")
-            elif not convert_html_to_markdown(input_html_path, input_md,
-                                              strip_page_numbers=args.strip_page_numbers,
-                                              detect_page_numbers=detect_page_numbers):
-                sys.exit(1)
         else:
             calibre_path = calibre_path or require_calibre()
 
@@ -3300,19 +3513,25 @@ def main():
             # book's title and author in config.txt.
             create_config_file(temp_dir, input_file, args.ilang, target_lang, metadata)
 
-            input_html = os.path.join(temp_dir, "input.html")
+        if not is_markdown and not parser_name:
             _abort_on_strip_cache_conflict(
                 _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
                 temp_dir,
             )
+            full_epub = file_ext == ".epub" and not selected
+            has_manifest = os.path.lexists(os.path.join(temp_dir, "manifest.json"))
+            options = dict(strip_page_numbers=args.strip_page_numbers, detect_page_numbers=detect_page_numbers)
             if os.path.exists(input_md):
-                print(f"Skipping HTML to Markdown conversion - input.md already exists")
-            elif not convert_html_to_markdown(input_html, input_md,
-                                              strip_page_numbers=args.strip_page_numbers,
-                                              detect_page_numbers=detect_page_numbers):
+                print("Skipping HTML to Markdown conversion - input.md already exists")
+            elif full_epub and has_manifest:
+                _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
+                                   **options)
+            elif not selected and not convert_html_to_markdown(
+                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, **options):
                 sys.exit(1)
 
-        chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"])
+        chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],
+                                             identity if selected else None)
         if chunk_count == 0:
             sys.exit(1)
 

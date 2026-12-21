@@ -77,9 +77,11 @@ def _chunk_entries_from_manifest(temp_dir):
     manifest = load_manifest(temp_dir)
     if manifest:
         entries = []
+        preserved = manifest.get("preservation", {}).get("chunks", {})
         for chunk in sorted(manifest.get("chunks", []), key=lambda c: c.get("order", 0)):
             entries.append({
                 "id": chunk["id"],
+                "preserved": chunk["id"] in preserved,
                 "source_file": chunk["source_file"],
                 "output_file": chunk["output_file"],
                 "manifest_source_hash": chunk.get("source_hash", ""),
@@ -339,6 +341,9 @@ def build_chunk_record(temp_dir, chunk_id):
         raise ValueError(f"Unknown chunk id {chunk_id!r}")
 
     entry = entries[chunk_id]
+    if entry.get("preserved"):
+        raise ValueError(f"{chunk_id} is preserved in the original language; "
+                         "it cannot be recorded as a translation")
     source_path = os.path.join(temp_dir, entry["source_file"])
     output_path = os.path.join(temp_dir, entry["output_file"])
     if not os.path.exists(source_path):
@@ -418,10 +423,12 @@ def plan(temp_dir, retranslate_untracked=False):
         "temp_dir": temp_dir,
         "glossary_hash": glossary_hash,
         "translation_chunk_ids": [],
+        "preserved_chunk_ids": [],
         "record_only_chunk_ids": [],
         "unchanged_chunk_ids": [],
         "chunks": [],
         "decision_rules": [
+            "preserved_original",
             "missing_output_or_empty_output",
             "blank_or_unreadable_output",
             "manifest_source_hash_changed",
@@ -455,6 +462,15 @@ def plan(temp_dir, retranslate_untracked=False):
             "action": "unchanged",
             "reasons": [],
         }
+        # Conversion restores missing original copies and build checks them.
+        # A read-only plan must never queue them for translation.
+        if entry.get("preserved"):
+            item["action"] = "preserve"
+            _reason(item, "preserved_original")
+            result["preserved_chunk_ids"].append(chunk_id)
+            result["chunks"].append(item)
+            continue
+
         output_text = None
 
         if not os.path.exists(output_path):
@@ -543,12 +559,13 @@ def plan(temp_dir, retranslate_untracked=False):
 
 def status(temp_dir):
     state = load_run_state(temp_dir)
-    entries = _chunk_entries_from_manifest(temp_dir)
     planned = plan(temp_dir)
+    preserved = planned["preserved_chunk_ids"]
     return {
         "temp_dir": temp_dir,
-        "tracked_chunks": len(state.get("chunks", {})),
-        "source_chunks": len(entries),
+        "tracked_chunks": len(set(state["chunks"]).difference(preserved)),
+        "source_chunks": len(planned["chunks"]),
+        "preserved_chunks": len(preserved),
         "translation_needed": len(planned["translation_chunk_ids"]),
         "record_only_needed": len(planned["record_only_chunk_ids"]),
         "unchanged": len(planned["unchanged_chunk_ids"]),

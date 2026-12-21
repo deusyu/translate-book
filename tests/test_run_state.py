@@ -43,21 +43,59 @@ class RunStateTests(unittest.TestCase):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(content, encoding="utf-8")
 
-    def _workspace(self):
+    def _workspace(self, preserve_first=False):
         tmp = tempfile.TemporaryDirectory()
         temp_dir = Path(tmp.name)
         self._write(temp_dir / "input.md", "Tai went home.\n")
         self._write(temp_dir / "chunk0001.md", "Tai went home.\n")
         self._write(temp_dir / "chunk0002.md", "No glossary hit.\n")
-        self._write(temp_dir / "output_chunk0001.md", "太一回家了。\n")
+        self._write(temp_dir / "output_chunk0001.md", "Tai went home.\n" if preserve_first else "太一回家了。\n")
         self._write(temp_dir / "output_chunk0002.md", "没有术语。\n")
         create_manifest(
             str(temp_dir),
             ["chunk0001.md", "chunk0002.md"],
             str(temp_dir / "input.md"),
+            preservation={"version": 1, "categories": ["cover"], "chunks": {
+                "chunk0001": {"category": "cover", "reason": "test"},
+            }} if preserve_first else None,
         )
         self._write(temp_dir / "glossary.json", json.dumps(glossary_doc(), ensure_ascii=False))
         return tmp, temp_dir
+
+    def test_preserved_copy_never_needs_a_translator_or_a_record(self):
+        tmp, temp_dir = self._workspace(preserve_first=True)
+        with tmp:
+            for force in (False, True):
+                plan = run_state.plan(str(temp_dir), retranslate_untracked=force)
+                self.assertEqual(plan["preserved_chunk_ids"], ["chunk0001"])
+                self.assertEqual(plan["chunks"][0]["action"], "preserve")
+                self.assertEqual(plan["translation_chunk_ids"], ["chunk0002"] if force else [])
+                self.assertEqual(plan["record_only_chunk_ids"], [] if force else ["chunk0002"])
+                self.assertEqual(plan["unchanged_chunk_ids"], [])
+
+            with self.assertRaisesRegex(ValueError, "chunk0001.*preserved"):
+                run_state.record_chunks(str(temp_dir), ["chunk0002", "chunk0001"])
+            self.assertFalse((temp_dir / "run_state.json").exists())
+            result = process_guard.run_script("run_state.py", "record-all", str(temp_dir))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["recorded_chunk_ids"], ["chunk0002"])
+            self._write(temp_dir / "glossary.json", json.dumps(glossary_doc(target="泰")))
+            status = run_state.status(str(temp_dir))
+            self.assertEqual(status["source_chunks"], 2)
+            self.assertEqual(status["tracked_chunks"], 1)
+            self.assertEqual(status["preserved_chunks"], 1)
+            self.assertEqual(status["translation_needed"], 0)
+            self.assertEqual(status["unchanged"], 1)
+
+    def test_read_only_plan_never_queues_or_writes_a_missing_original_copy(self):
+        tmp, temp_dir = self._workspace(preserve_first=True)
+        with tmp:
+            copy = temp_dir / "output_chunk0001.md"
+            copy.unlink()
+            plan = run_state.plan(str(temp_dir), retranslate_untracked=True)
+            self.assertEqual(plan["preserved_chunk_ids"], ["chunk0001"])
+            self.assertEqual(plan["translation_chunk_ids"], ["chunk0002"])
+            self.assertFalse(copy.exists())
 
     def test_untracked_outputs_are_record_only_by_default(self):
         tmp, temp_dir = self._workspace()

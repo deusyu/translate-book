@@ -464,7 +464,6 @@ PROSE_SPANS = frozenset({
     "![图1：数据流](media/image-001.png)",
     "Input file:",
     "Temp directory:",
-    "chunk_count < 5",
     "原文 | 别名 | 译文",
     "| ... |",
     '::: {.figure-text image="..."}',
@@ -497,7 +496,7 @@ PROSE_SPANS = frozenset({
 # renderer shows them as code, so each is one object whose fields are listed
 # here and whose strings pass the rules for inline code or are listed here.
 JSON_FIELDS = frozenset({
-    "input", "target_lang", "temp_root", "cover", "parser", "bilingual",
+    "input", "target_lang", "temp_root", "cover", "parser", "bilingual", "preserve_sections",
     "version", "terms", "id", "source", "target", "category", "aliases", "gender",
     "confidence", "frequency", "evidence_refs", "notes", "high_frequency_top_n",
     "applied_meta_hashes",

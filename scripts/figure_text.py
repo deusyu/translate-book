@@ -35,7 +35,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from manifest import file_hash, list_chunk_files, load_manifest, save_manifest
+from manifest import (chunk_id_from_file_name, file_hash, list_chunk_files, load_manifest,
+                      preserved_ids, save_manifest)
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -215,7 +216,11 @@ def _sidecar_rel(sha256):
 # =============================================================================
 
 def _chunk_files(temp_dir):
-    return [Path(temp_dir) / name for name in list_chunk_files(temp_dir)]
+    # Filter occurrences before deduplicating images. A cover image can also
+    # appear in a translated chapter and still needs recognition there.
+    preserved = preserved_ids(temp_dir)
+    return [Path(temp_dir) / name for name in list_chunk_files(temp_dir)
+            if chunk_id_from_file_name(name) not in preserved]
 
 
 def _line_image_refs(line):
@@ -290,7 +295,7 @@ def _add_by_hash(entries, sha256, path, chunks, **fields):
 
 
 def plan(temp_dir, min_side=DEFAULT_MIN_SIDE, min_area=DEFAULT_MIN_AREA):
-    """List the images referenced by chunk*.md by what they still need. Read-only.
+    """List images referenced by chunks selected for translation. Read-only.
 
     queue:   raster images without a valid sidecar, for a vision sub-agent
     done:    images with a valid sidecar
@@ -487,7 +492,7 @@ def _update_manifest(temp_dir, changed):
 
 
 def inject(temp_dir):
-    """Insert or refresh the figure-text blocks in every chunk*.md."""
+    """Insert or refresh figure-text blocks in chunks selected for translation."""
     cache, invalid = {}, {}
 
     def block_for(ref):
