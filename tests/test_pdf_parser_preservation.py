@@ -188,6 +188,23 @@ class PdfParserPreservationTests(unittest.TestCase):
         self.assertIn("A Note on the Text", pending)
         self.assertIn("The boy looked up.", pending)
 
+    def test_parser_distinguishes_publication_data_and_foreword_mentions_from_body_text(self):
+        self.markdown = ("---\ntitle: Dedication\n---\n\n# Title Page\n\nDedication\n\nA novel by 林一.\n\n"
+                         "# Copyright\n\nText © Rowan Lee 2020\n\nIllustrations © A. Doe.\n\n"
+                         "# Imprint\n\nReprinted 2021\n\nNames: For my parents.\n\n"
+                         "# Preface\n\nThanks to all. Foreword writers deserve credit too.\n\n"
+                         "# Chapter II\n\nNext.\n\n# 致谢\n\n感谢。序。故事开始了。")
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        kept = "".join((self.temp / ("output_" + k + ".md")).read_text() for k in plan["preserved_chunk_ids"])
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        for phrase in ("A novel by 林一.", "Illustrations © A. Doe.", "Foreword writers deserve credit"):
+            self.assertIn(phrase, kept)
+            self.assertNotIn(phrase, pending)
+        for phrase in ("Names: For my parents.", "感谢。序。故事开始了。"):
+            self.assertIn(phrase, pending)
+            self.assertNotIn(phrase, kept)
+
     def test_damaged_parser_identity_cannot_be_merged(self):
         self.convert()
         path = self.temp / convert.SOURCE_FINGERPRINT_FILE

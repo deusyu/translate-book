@@ -245,6 +245,22 @@ class PdfConversionTests(unittest.TestCase):
         self.assertIn("第一章男孩抬头。", pending)
         self.assertIn("Foreword by A. Lee.", pending)
 
+    def test_reprint_prose_and_a_chapter_stay_out_of_the_preserved_copies(self):
+        self.title = "Dedication"
+        self.body = ('<p id="page_1">Title Page</p><p>Dedication</p><p>a novel by rowan lee.</p>'
+                     '<p id="page_2">Copyright</p><p>Reprinted 2021</p><p>Reprinted stories begin here.</p>'
+                     '<p id="page_3"><b>Preface</b> One winter night: Chapter One begins.</p>'
+                     '<h2>Chapter II</h2><p>More.</p>'
+                     '<h2>Acknowledgments</h2><p>Thanks to my editor. Preface and notes were his idea.</p>')
+        self.convert()
+        plan = run_state.plan(str(self.temp))
+        title, thanks = plan["preserved_chunk_ids"]
+        self.assertIn("a novel by rowan lee.", (self.temp / ("output_" + title + ".md")).read_text())
+        self.assertIn("Preface and notes were his idea.", (self.temp / ("output_" + thanks + ".md")).read_text())
+        pending = "".join((self.temp / (key + ".md")).read_text() for key in plan["translation_chunk_ids"])
+        self.assertIn("Reprinted stories begin here.", pending)
+        self.assertIn("Chapter One begins.", pending)
+
     def test_partial_selection_keeps_other_sections_and_images_in_the_queue(self):
         self.convert(sections=["contents"])
         plan = run_state.plan(str(self.temp))

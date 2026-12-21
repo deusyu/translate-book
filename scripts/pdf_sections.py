@@ -11,7 +11,7 @@ from markdown_sections import heading_key
 from sections import CHAPTER_START, HtmlBook, mark_html
 
 
-RULES_VERSION = 4
+RULES_VERSION = 5
 _HEADING = re.compile(r"h[1-6]")
 _ANCHOR = re.compile(r"(?:calibre_link-|page_)\d+")
 _COVER = re.compile(r"images/[\w.-]+\.(?:jpe?g|png|gif|webp)", re.I)
@@ -19,7 +19,10 @@ _NON_TEXT = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|<img\b[^>]*>|<!--.*?-->", re.I
 _SECTION_START = re.compile(
     r"(?:introduction|prologue|epilogue|afterword|about the authors?|part\s+(?!of\b)\w+"
     r"|dedication|appendix|appendices|(?:a\s+)?note\s+on\s+the\s+text"
-    r"|(?:(?:translator|editor|author)['’]s\s+)?(?:preface|foreword))\b"
+    r"|(?:translator|editor|author)['’]s\s+(?:preface|foreword))\b"
+    # "Foreword by Lee" is a heading. "Foreword writers helped" is prose.
+    r"|(?:preface|foreword)\b(?=\s*(?:$|[.:：?!—–-]|(?:by|to|for)\b|(?-i:[A-Z])))"
+    r"|序(?=\s*(?:$|[。！？：]))"
     r"|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*(?:回|节|節|卷|部|篇)"
     r"|(?:引言|导论|導論|绪论|緒論|楔子|序章|序幕|后记|後記|正文|尾声|尾聲|作者简介|作者簡介"
     r"|[献獻题題][辞辭词詞]|附[录錄]|(?:[译譯编編]者?|推[荐薦]|作者|原|自|代)序)",
@@ -27,18 +30,32 @@ _SECTION_START = re.compile(
 )
 _SENTENCE_END = re.compile(r"""[.?!。？！…]["'”’」』）)\]]*$""")
 _SENTENCE_BREAK = re.compile(r"""(?:[。！？!?…⋯]|\.(?!\d))["'”’」』）)\]]*\s*""")
+_PAUSE = re.compile(r"""[:;：；]["'”’」』）)\]]*\s*""")
+_NUMBERED_CHAPTER = re.compile(
+    r"chapter\s+(?:\d+|[ivxlcdm]+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty"
+    r"|sixty|seventy|eighty|ninety)\b", re.I,
+)
 _PUBLICATION = re.compile(
     r"^(?:©|copyright\b|isbn\b|all rights reserved\b|(?:published|printed|translated|edited|written|by)\b"
     r"|版权所有|版權所有)|(?:\b(?:press|publishers?|edition|inc|ltd)|出版社)[.。]?$", re.I,
 )
-_IMPRINT_LINE = re.compile(
-    r"(?:first\s+published|reprinted|(?:text|illustrations?)\s+copyright"
-    r"|(?:library of congress )?catalogu?ing[- ]in[- ]publication|visit our website)\b"
-    r"|names:|(?:https?://|www\.)\S+$", re.I,
+_EDITION_DATE = re.compile(
+    r"(?:first\s+published|reprinted|[\w-]+\s+edition)(?:\s+in)?\s+\d{4}(?:\s*[,\-–]\s*\d{4})*\.?", re.I,
 )
-_GENRE_CREDIT = re.compile(
-    r"(?i:a\s+(?:novel|novella|memoir))(?:(?i:\s+by)(?:\s+(?:[A-Z]\.|[A-Z][\w’'-]*)){1,6})?\."
+_COPYRIGHT_CREDIT = re.compile(
+    r"(?:text|illustrations?)\s+(?:copyright\b\s*©?|©)\s*"
+    r"(?:[^\W\d_]\.|[\w’'-]+)(?:\s+(?:[^\W\d_]\.|[\w’'-]+))*\.?", re.I,
 )
+_CATALOG = re.compile(r"(?:library of congress )?catalogu?ing[- ]in[- ]publication(?: data)?", re.I)
+_CATALOG_FIELD = re.compile(
+    r"names:\s*[^,]+,\s*[^,]+,\s*(?:author|editor|illustrator|translator)\.?"
+    r"|title:\s*[^/\s][^/]*/\s+(?P<author>.+?)[.。]?", re.I,
+)
+_WEBSITE = re.compile(r"(?:https?://|www\.)\S+", re.I)
+_WEBSITE_NOTICE = re.compile(r"(?:for more information,?\s+)?visit our website\.?", re.I)
+_GENRE_CREDIT = re.compile(r"a\s+(?:novel|novella|memoir)(?:\s+by\s+(?P<author>.+))?[.。]", re.I)
+_NAME_PART = re.compile(r"[^\W\d_](?:\.|[\w’'-]*)")
 # A heading merged with the paragraph above (night.The Beginning), or
 # with the start of the sentence below (The Beginning At dawn ...).
 _JOINED_TITLE = re.compile(r"[a-z]{2}[.!?][A-Z]|^(?:[A-Z][a-z]*\s+){2}[A-Z]|^[IVXLCDM]+\s+[A-Z]")
@@ -130,6 +147,43 @@ def _uncertain(group, *, entries=False):
     return any(el.text().isdigit() for el in group[:-1])
 
 
+def _valid_credit(match):
+    """Check the optional author in a genre or catalog line, including initials."""
+    if not match:
+        return False
+    if not match["author"]:
+        return True
+    words = match["author"].split()
+    if not 1 <= len(words) <= 6 or not all(_NAME_PART.fullmatch(word) for word in words):
+        return False
+    # Short bylines need no capitalization. Avoid prose like "a novel by the sea".
+    if all(word[0].isupper() for word in words):
+        return True
+    return len(words) <= 3 and words[0].casefold() not in ("a", "an", "the", "itself")
+
+
+def _catalog_field(header, line):
+    return _CATALOG.fullmatch(header) and _valid_credit(_CATALOG_FIELD.fullmatch(line))
+
+
+def _imprint_pair(line, following):
+    """Both lines must fit the same kind of publication record."""
+    if _catalog_field(line, following):
+        return True
+    if _WEBSITE.fullmatch(line):
+        return bool(_WEBSITE_NOTICE.fullmatch(following))
+    return any(pattern.fullmatch(line) and pattern.fullmatch(following)
+               for pattern in (_EDITION_DATE, _COPYRIGHT_CREDIT))
+
+
+def _chapter_after_pause(line):
+    """Require a chapter number after a colon or semicolon, unlike a sentence break."""
+    for tail in _PAUSE.split(line)[1:]:
+        if _NUMBERED_CHAPTER.match(tail) or (tail.startswith("第") and CHAPTER_START.match(tail)):
+            return True
+    return False
+
+
 def _lost_boundary(lines, category, title=""):
     """When a heading loses its markup, translate the entire suspect range."""
     prose = category in ("preface", "acknowledgments")
@@ -144,6 +198,9 @@ def _lost_boundary(lines, category, title=""):
         for tail in _SENTENCE_BREAK.split(line)[1:]:
             if CHAPTER_START.match(tail) or _SECTION_START.match(tail) or (prose and _JOINED_TITLE.match(tail)):
                 return True
+        # "Title: Chapter One / A. Lee." can itself be a catalog record.
+        if _chapter_after_pause(line) and not (category == "copyright" and i and _catalog_field(lines[i - 1], line)):
+            return True
         if prose:
             # A short line without punctuation can be a heading or signature.
             # Never keep a page ending mid-sentence, even after a long line.
@@ -155,11 +212,10 @@ def _lost_boundary(lines, category, title=""):
             following = lines[i + 1]
             if not _SENTENCE_END.search(following) or _PUBLICATION.search(line) or _PUBLICATION.search(following):
                 continue
-            # A URL or a reprint date alone cannot vouch for the next sentence.
-            if category == "copyright" and _IMPRINT_LINE.match(line) and _IMPRINT_LINE.match(following):
+            if category == "copyright" and _imprint_pair(line, following):
                 continue
             # Even a confirmed title like "Dedication" can precede real prose.
-            if (book_title and _GENRE_CREDIT.fullmatch(following)
+            if (book_title and _valid_credit(_GENRE_CREDIT.fullmatch(following))
                     and all(s.isdigit() or _PUBLICATION.search(s) for s in lines[2:])):
                 continue
             return True

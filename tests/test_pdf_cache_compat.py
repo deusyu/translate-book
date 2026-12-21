@@ -16,11 +16,12 @@ import run_state
 
 
 # Both readers included body text in the preface. Recreate the bilingual
-# chunks and digests recorded at 7a37d3c, 30d6c1a and b681b59 respectively.
+# chunks and digests recorded at 7a37d3c, 30d6c1a, b681b59 and ab4d2ba.
 _OLD_PREFACE = {
     1: ["# Preface", "Opening.", "Introduction", "Body text."],
     2: ["# Preface", "One winter night. The Beginning The boy looked up."],
     3: ["# Preface", "很久以前…第一章男孩抬头。"],
+    4: ["# Preface", "One winter night: Chapter One begins."],
 }
 _OLD_DIGEST = {
     (1, None): "714f86046b1ed62c1f5a32047467ebcf7ff5215bf18caadc6c911b485c9d8f9c",
@@ -29,6 +30,8 @@ _OLD_DIGEST = {
     (2, "docling"): "f6bb8b24ec6b706256303d06ad4c330e840eea8f1956fca8e7153ad0ae82b391",
     (3, None): "04ae9592f24775567ca8bd2b34d755333fc0a933ea3c6c6bb4216e255149fff1",
     (3, "docling"): "16de84734a04cff4936e6f919a002cf0130d293e42575346479145c33dec5cb4",
+    (4, None): "e8dbc77c846f17d1a6befef165022846f32fedddd001cff48fd0040624591660",
+    (4, "docling"): "76d116e9d5a35d41961ac53de19c30833a0dde247765a5855349dd5788a72e2c",
 }
 
 
@@ -115,6 +118,13 @@ class PdfCacheTests(unittest.TestCase):
 
     def test_v3_parser_selection(self):
         self.check_old_selection(parsed.PdfParserPreservationTests(), "docling", 3)
+
+    @process_guard.needs("pandoc")
+    def test_v4_calibre_selection(self):
+        self.check_old_selection(calibre.PdfConversionTests(), None, 4)
+
+    def test_v4_parser_selection(self):
+        self.check_old_selection(parsed.PdfParserPreservationTests(), "docling", 4)
 
     def check_full(self, case, **options):
         self.addCleanup(case.doCleanups)

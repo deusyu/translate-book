@@ -161,10 +161,13 @@ Keep the printed numbers in the extracted text.
 
 For each preserved PDF range, check the chunk IDs, character count and
 opening and closing excerpts on the first run and on resume. Check that
-copyright and title pages contain publication details or credits. A title
-matching the metadata may precede a genre or author credit, but watch for
-an actual dedication or a section such as A Note on the Text. Check for a
-chapter or foreword joined to a sentence, even after an ellipsis. Flag any
+copyright pages contain publication details such as paired edition dates,
+copyright credits, catalog fields or website notices. A title matching the
+metadata can precede a short byline, including lowercase or Chinese names.
+Look for an actual dedication or a section such as A Note on the Text.
+A mention of preface writers can be ordinary prose. Watch for a foreword
+with a byline, a standalone 序, a heading after an ellipsis or a numbered
+chapter joined to a sentence by a colon or semicolon. Flag any
 body text in the excerpts before translating. A long preface may stop at
 a page break. An unfinished sentence there, a short signature or a heading
 that has merged into prose can leave the entire candidate in the queue.
@@ -202,8 +205,8 @@ Keep the same selection and PDF parser when resuming. If either changes, use ano
 `temp_root` so earlier translations and preserved originals stay intact.
 Use a new directory if the selection rules changed, including for PDF, DOCX or
 Markdown selections made with the earlier experimental rules. PDF rules 1
-through 3 could miss body text or send publication details to translation.
-Rule 4 requires a fresh conversion for those selections, even after cleanup.
+through 4 could miss body text or translate passages meant to stay unchanged.
+Rule 5 requires a fresh conversion for those selections, even after cleanup.
 Do not reuse those chunks or edit their fingerprint. Full PDF runs can resume.
 Older full EPUB runs
 reuse their original split, including any titles omitted by the earlier

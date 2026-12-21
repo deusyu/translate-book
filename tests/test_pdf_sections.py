@@ -63,8 +63,14 @@ class PdfSectionTests(unittest.TestCase):
 
     def test_publication_and_cataloguing_lines_are_not_headings(self):
         for lines in (["First published in 2020", "Reprinted 2021."],
+                      ["First published 2020", "Reprinted 2021, 2022."],
+                      ["First edition 2020", "Second edition 2021."],
                       ["Text copyright Rowan Lee", "Illustrations copyright A. Doe."],
+                      ["Text © Rowan Lee 2020", "Illustrations © A. Doe."],
                       ["Library of Congress Cataloging-in-Publication Data", "Names: Lee, Rowan, author."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Title: The shore / Rowan Lee."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Title: Chapter One / A. Lee."],
+                      ["www.shorepress.com", "For more information, visit our website."],
                       ["ISBN 978-1-234-56789-0", "www.example.com", "Visit our website."],
                       ["https://example.org/books", "Visit our website."]):
             self.check_both_readers("Copyright", lines, "copyright")
@@ -72,8 +78,20 @@ class PdfSectionTests(unittest.TestCase):
         for line in ("www.example.com", "First published in 2020", "Text copyright Rowan Lee"):
             self.check_both_readers("Copyright", [line, "My life began here."])
 
+    def test_imprint_keywords_alone_cannot_hide_body_text(self):
+        for lines in (["Reprinted 2021", "Reprinted stories begin here."],
+                      ["Reprinted 2021", "Reprinted 2022 stories begin here."],
+                      ["Reprinted 2021", "Names: For my parents."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Names: For my parents."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Title: A story begins."],
+                      ["Library of Congress Cataloging-in-Publication Data", "Title: Shore / Rowan Lee. More text."],
+                      ["www.shorepress.com", "Visit our website. My story begins here."]):
+            self.check_both_readers("Copyright", lines)
+
     def test_only_a_confirmed_title_can_be_followed_by_a_genre_credit(self):
         for title, credit in (("Dedication", "A novel by Rowan Lee."), ("The Beginning", "A novel."),
+                              ("Dedication", "a novel by rowan lee."), ("Dedication", "A novel by 林一."),
+                              ("Dedication", "A novel by 林一。"), ("Dedication", "A novel by a. lee."),
                               ("Foreword", "A Novel by A. Lee.")):
             self.check_both_readers("Title Page", [title, credit], "titlepage", title=title)
             self.check_both_readers("Title Page", [title, credit], title="Different")
@@ -82,6 +100,34 @@ class PdfSectionTests(unittest.TestCase):
             self.check_both_readers("Title Page", [title, credit, "For my parents."], title=title)
         self.check_both_readers("Title Page", ["The Beginning", "A novel.", "ABC Press", "1"],
                                 "titlepage", title="The Beginning")
+        for line in ("A novel by itself changed my life.", "A novel by the sea.",
+                     "A novel by rowan lee. For my parents."):
+            self.check_both_readers("Title Page", ["Dedication", line], title="Dedication")
+
+    def test_preface_and_foreword_mentions_are_not_headings(self):
+        for line in ("I read the book. Preface writers are rarely thanked.",
+                     "Thanks to all. Foreword writers deserve credit too.",
+                     "Thanks to all… Preface writers excluded.",
+                     "We met in spring. Preface material was added later.",
+                     "Thanks to my editor. Preface and notes were his idea.",
+                     "Foreword writers helped me."):
+            for heading in ("Preface", "Acknowledgments"):
+                self.check_both_readers(heading, [line], heading.lower())
+        for line in ("Thanks. Foreword by A. Lee.", "Done. Preface to the third edition.",
+                     "Thanks. Preface. The story begins.", "Done. Foreword: A new life.",
+                     "Thanks. Preface The boy looked up."):
+            self.check_both_readers("Acknowledgments", [line])
+
+    def test_short_chinese_heading_and_numbered_chapters_after_pauses(self):
+        for line in ("感谢。序。故事开始了。", "One winter night; Chapter One begins.",
+                     "One winter night: Chapter One begins.", "Done: Chapter IV The story.",
+                     "Thanks; Chapter 12 begins.", "写完了：第一章男孩抬头。", "谢谢；第２章来了。"):
+            self.check_both_readers("Preface", [line])
+            self.check_both_readers("Acknowledgments", [line])
+        for line in ("感谢。序列已经准备好了。", "感谢。序号见附表。", "分工如下：第一位校对。",
+                     "I have a question: where is the light?", "We agreed; chapter titles were helpful.",
+                     "We met at 12:30; she brought notes."):
+            self.check_both_readers("Preface", [line], "preface")
 
     def test_ellipses_and_joined_forewords_cannot_hide_a_section(self):
         for line in ("很久以前…第一章男孩抬头。", "很久以前……第一章男孩抬头。",
