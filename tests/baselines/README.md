@@ -9,6 +9,8 @@ Each baseline directory should contain:
 
 Generated outputs do not belong here. Put them under `tests/.artifacts/`.
 
+The test layers, the planned baseline matrix and when to run each layer are drafted in [TEST-STRATEGY.md](TEST-STRATEGY.md) (Chinese).
+
 ## Tiers
 
 | Tier | Baseline | Chunks (target_size=6000) | Inline images | When to run |
