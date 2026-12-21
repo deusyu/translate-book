@@ -11,6 +11,18 @@ import secrets
 
 RULES_VERSION = 3
 CATEGORIES = ('cover', 'titlepage', 'copyright', 'contents', 'preface', 'acknowledgments', 'index')
+
+# DOCX and Markdown use the same vocabulary for named headings.
+CHAPTER_START = re.compile(r"chapter\s|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*章", re.I)
+HEADING_LABELS = {
+    "preface": {"preface", "foreword", "前言", "序", "序言", "序文"},
+    "acknowledgments": {"acknowledgments", "acknowledgements", "致谢", "致謝", "鸣谢", "鳴謝"},
+    "copyright": {"copyright", "copyrightpage", "imprint", "版权", "版權", "版权页", "版權頁",
+                  "版权声明", "版權聲明", "出版说明", "出版說明"},
+    "contents": {"contents", "tableofcontents", "目录", "目錄", "目次"},
+    "index": {"index", "索引"},
+}
+
 _TITLE_TYPES = {"titlepage", "halftitlepage"}
 
 _TYPES = {

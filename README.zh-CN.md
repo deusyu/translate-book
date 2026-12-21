@@ -2,7 +2,7 @@
 
 [![英文版 README（English）](https://img.shields.io/badge/English-1f6b52)](README.md) [![中文（当前语言）](https://img.shields.io/badge/%E4%B8%AD%E6%96%87-e9c13f)](#rainman-translate-book) [![日文版 README（日本語）](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md) [![项目页：translate.dyu.sh，一页中文导读](https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E9%A1%B5-translate.dyu.sh_%C2%B7_%E4%B8%80%E9%A1%B5%E4%B8%AD%E6%96%87%E5%AF%BC%E8%AF%BB-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/)
 
-面向 Claude Code、Codex、Cursor、OpenClaw 等支持 Agent Skills 的 agent，使用并行 subagent 将整本书（PDF/DOCX/EPUB）翻译成任意语言。
+面向 Claude Code、Codex、Cursor、OpenClaw 等支持 Agent Skills 的 agent，使用并行 subagent 将整本书（PDF/DOCX/EPUB/Markdown）翻译成任意语言。
 
 <p align="center">
   <img src="assets/poster/translate-book-poster.jpg" alt="translate-book 项目海报——一整本书,并行翻译:拆块后由 8 个并行子代理同时翻译,校验合并成完整译本" width="480">
@@ -15,15 +15,15 @@
 ## 工作原理
 
 ```
-输入文件 (PDF/DOCX/EPUB)
+输入文件 (PDF/DOCX/EPUB/Markdown)
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
-  （或直接输入版面感知解析器转出的 Markdown，绕过 Calibre）
+  （直接输入 Markdown 时跳过 Calibre，也适用于从 PDF 提取的 Markdown）
   │
   ▼
 拆分为 chunk（chunk0001.md, chunk0002.md, ...）
-  │  manifest.json 记录每个 chunk 的 SHA-256 hash
+  │  manifest.json 记录每个 chunk 的 SHA-256 hash 和保留原文的范围
   ▼
 并行 subagent 翻译（默认 8 路并发）
   │  每个 subagent：读取 1 个 chunk → 翻译 → 写入 output_chunk*.md
@@ -35,7 +35,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 合并 → Pandoc → HTML（含目录）→ Calibre → DOCX / EPUB / PDF
 ```
 
-每个 chunk 由独立的 subagent 翻译，拥有全新的上下文窗口。这避免了单次会话翻译整本书时的上下文堆积和输出截断问题。
+每个待译 chunk 由独立的 subagent 翻译，拥有全新的上下文窗口。这避免了单次会话翻译整本书时的上下文堆积和输出截断问题。
 
 ## 功能特性
 
@@ -148,11 +148,11 @@ translate /path/to/book.pdf to Chinese
 
 Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合并、生成所有输出格式。
 
-#### EPUB 和 DOCX 选择性翻译
+#### EPUB、DOCX 和 Markdown 选择性翻译
 
 > 把 `book.docx` 翻成中文，封面、扉页、版权页和索引留原文，前言照翻。先让我看一下范围。
 
-默认仍然全译。EPUB 和 DOCX 支持选译，PDF 和 Markdown 目前只支持全译。可以点名要保留的部分，也可以说“书籍信息留原文”，包含封面、扉页和出版说明。预览会列出待译和本地复制的块数、保留范围以及未可靠识别的类别。边界不清的内容仍会翻译。印刷目录和索引里的页码可能仍对应原版，阅读器的导航目录会按成品标题重建。
+默认仍然全译。EPUB、DOCX 和 Markdown 支持选译。输入 PDF 时，即使指定了解析器，也只能全译。需要选译时，先把 PDF 提取为 Markdown，再用生成的文件作为输入。可以点名要保留的部分，也可以说“书籍信息留原文”，包含封面、扉页和出版说明。预览会列出待译和本地复制的块数、保留范围以及未可靠识别的类别。边界不清的内容仍会翻译。印刷目录和索引里的页码可能仍对应原版，阅读器的导航目录会按成品标题重建。
 
 保留块按原顺序进入成品，保留提取到的图片，不参与翻译、术语采样、相邻上下文和图中文字识别。双语页在不影响链接和脚注时只显示一次原文。转换过程可能重排版式或遗漏页面。给导出的 EPUB 单独指定封面图仍用原有的封面选项。
 
@@ -172,6 +172,21 @@ Skill 自动处理完整流程 — 转换、拆分、并行翻译、校验、合
 “下一页”“奇数页”和“偶数页”分节符表示另起一页，“连续”和“下一栏”不算分页。前言或致谢中若有手动分页，且下一页紧接着普通段落，预览会提示该部分将整段送译。正文之后的书末致谢可直接以文档结尾为界。
 
 Word 自动目录和索引只提取保存时可见的条目，不会自动更新域。如需更新条目，请先在 Word 中更新域并保存。普通段落里写着“前言”或“索引”不足以识别对应部分，请在预览中确认哪些内容仍会送译。
+
+**Markdown 的识别规则（`.md` 或 `.markdown`）。** 选译按导入后的文本划分范围，源文件保持不变。与全译一样，导入时会读取文首的 YAML 元数据，从正文中移除这段 YAML，并改写本地图片路径。识别选译范围无需 Calibre 或 Pandoc。
+
+> 把 `book.md` 翻成中文，封面、扉页、目录和前言留英文。先让我看一下范围。
+
+- 封面图应在开篇独占一行，例如 `![Cover](cover.jpg)`。图片须能复制到本地，替代文字或文件名（不含扩展名）为“Cover”或“封面”。开篇一级标题与 YAML 的 `title` 一致时，只保留这行书名。若要连同署名一起保留，可用“Title Page”或“扉页”作开篇标题，把署名放在该标题和下一个同级标题之间。
+- 中英文标题前留一行空白，标题顶格写，可用 `#` 标记或在下一行用 `=`、`-` 加下划线。全书只有书名用一级标题时，各章可以用二级标题。前言、序言和版权说明以下一个同级标题为界，正文之后的致谢和索引可直接延伸到文末。
+- 目录至少列出三个不同的条目，可用普通列表或在每行末尾标出页码。如果用链接，每个条目都应链接到后文不同的标题，且每个标题都要显式标注唯一的 ID。例如，`[第一章](#chapter1)` 指向 `## 第一章 {#chapter1}`。翻译时保留 ID 和链接目标。索引条目需带页码或指向标题的链接。
+- 代码、独立公式、引用、HTML 块或缩进文本中的标题不作为分界。边界不清或含脚注定义的区块仍会送译，请在预览中核对。
+
+手动预览相同的选译范围，可在仓库根目录运行以下命令。
+
+```bash
+python3 scripts/convert.py book.md --olang zh --preserve-sections cover titlepage contents preface
+```
 
 ### 3. 查看输出
 
@@ -248,7 +263,7 @@ Pull request 不是首选贡献入口，可能会被关闭并转为 issue 继续
 一个有用的 issue 应包含：
 
 - 当前行为与期望行为
-- 输入格式和运行环境，例如 PDF/DOCX/EPUB、操作系统、Python、Calibre、Pandoc 版本
+- 输入格式和运行环境，例如 PDF/DOCX/EPUB/Markdown、操作系统、Python、Calibre、Pandoc 版本
 - 尽量小的复现步骤，或可公开使用的小样本文件
 - 能说明问题的日志、截图或生成文件名
 
@@ -284,9 +299,9 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 
 Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
 
-手动运行时，在 EPUB 或 DOCX 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。在 EPUB 中，封面包含有标记的封底，扉页包含半扉页，版权页包含出版及许可说明，前言包含序言，不含导论。选译不能与删除页码的选项同时使用。
+手动运行时，在 EPUB、DOCX 或 Markdown 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。在 EPUB 中，封面包含有标记的封底，扉页包含半扉页，版权页包含出版及许可说明，前言包含序言，不含导论。选译不能与删除页码的选项同时使用。
 
-**续跑选译。** 保持源文件、目标语言、保留范围和分块大小不变。如需更改，或在全译和选译之间切换，请换一个 `temp_root`。保留副本缺失时重跑转换即可恢复。手动修改保留块的源文件或输出副本都会让转换停止，两个文件均不会被覆盖。执行 `--cleanup` 后，重建的 Markdown 和保留计划都须与原记录一致。如果保留的 DOCX 封面图丢失，重跑转换可以补回。图片内容被修改时，转换和合并都会停止。
+**续跑选译。** 保持源文件、目标语言、保留范围和分块大小不变。如需更改，或在全译和选译之间切换，请换一个 `temp_root`。保留副本缺失时重跑转换即可恢复。手动修改保留块的源文件或输出副本都会让转换停止，两个文件均不会被覆盖。执行 `--cleanup` 后，重建的 Markdown 和保留计划都须与原记录一致。如果保留的 DOCX 封面图或 Markdown 保留区块中的本地图片丢失，可在原图仍可用时重跑转换补回。缓存中的这些图片被修改时，转换和合并都会停止。
 
 **早期试用版 DOCX 选译任务。** 使用旧识别规则的任务请换一个 `temp_root` 重新选译。此次规则变更不影响全译和 EPUB 任务。
 
@@ -409,6 +424,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | `scripts/sections.py` | 识别 EPUB 区块，校验 EPUB 和 DOCX 的选译边界 |
 | `scripts/docx_sections.py` | 根据 Word 样式、标题、分页符和分节符识别 DOCX 区块 |
 | `scripts/docx_input.py` | 在 DOCX 临时副本中标记区块边界，供 Calibre 转换 |
+| `scripts/markdown_sections.py` | 在导入的 Markdown 中识别封面、扉页、章节边界和目录链接 |
 | `scripts/bilingual.py` | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | `scripts/merge_and_build.py` | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | `scripts/calibre_html_publish.py` | Calibre 格式转换封装 |

@@ -7,6 +7,8 @@ import re
 from typing import NamedTuple
 import unicodedata
 
+from sections import CHAPTER_START, HEADING_LABELS
+
 
 RULES_VERSION = 2
 _IMAGE_REFS = {
@@ -14,15 +16,6 @@ _IMAGE_REFS = {
     "{urn:schemas-microsoft-com:vml}imagedata": "id",
 }
 _REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-_CHAPTER = re.compile(r"chapter\s|第\s*[0-9０-９〇零一二三四五六七八九十百千万萬两兩]+\s*章", re.I)
-_LABELS = {
-    "preface": {"preface", "foreword", "前言", "序", "序言", "序文"},
-    "acknowledgments": {"acknowledgments", "acknowledgements", "致谢", "致謝", "鸣谢", "鳴謝"},
-    "copyright": {"copyright", "copyrightpage", "imprint", "版权", "版權", "版权页", "版權頁",
-                  "版权声明", "版權聲明", "出版说明", "出版說明"},
-    "contents": {"contents", "tableofcontents", "目录", "目錄", "目次"},
-    "index": {"index", "索引"},
-}
 _STYLES = {
     "title": "title", "标题": "title", "標題": "title",
     "subtitle": "credit", "副标题": "credit", "副標題": "credit",
@@ -146,7 +139,7 @@ class _Reader:
         text = "".join(words).strip()
         # An unstyled chapter start is evidence against copying the surrounding
         # prose, never evidence for selecting a section by itself.
-        if role == "text" and _CHAPTER.match(text):
+        if role == "text" and CHAPTER_START.match(text):
             role = "blocked"
         label = _key(text) if role.startswith("heading") or role.endswith("_title") else ""
         return role, label, before, after
@@ -156,7 +149,7 @@ class _Reader:
         w = self.w
         gallery = node.find(f"{w}sdtPr/{w}docPartObj/{w}docPartGallery")
         content = node.find(w + "sdtContent")
-        if gallery is None or content is None or _key(gallery.get(w + "val", "")) not in _LABELS["contents"]:
+        if gallery is None or content is None or _key(gallery.get(w + "val", "")) not in HEADING_LABELS["contents"]:
             return False
         entries = False
         for block in self.blocks(content):
@@ -217,7 +210,7 @@ class _Reader:
 
 def _list_title(block, category):
     style = "toc_title" if category == "contents" else "index_title"
-    return (block.role == style or block.role.startswith("heading")) and block.label in _LABELS[category]
+    return (block.role == style or block.role.startswith("heading")) and block.label in HEADING_LABELS[category]
 
 
 def _prose_end(blocks, i, category, top, has_body, ambiguous_pages):
@@ -288,9 +281,9 @@ def regions(body, styles, categories, *, ambiguous_pages=None):
             add(first, j, kind, reason)
         elif block.role == top:
             category = next((k for k in ("preface", "acknowledgments", "copyright")
-                             if block.label in _LABELS[k]), None)
+                             if block.label in HEADING_LABELS[k]), None)
             if (j < n and blocks[j].role == "text"
-                    and not any(block.label in labels for labels in _LABELS.values())):
+                    and not any(block.label in labels for labels in HEADING_LABELS.values())):
                 has_body = True
             if category in selected:
                 end = _prose_end(blocks, i, category, top, has_body, ambiguous_pages)

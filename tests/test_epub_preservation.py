@@ -27,11 +27,11 @@ class SelectionRequestTests(unittest.TestCase):
             self.assertIsNone(convert._fingerprint_problem(identity))
             if expected == 4:
                 self.assertIn("parser", convert._fingerprint_problem(dict(identity, parser="docling")))
-        self.assertIn("2, 3, 4, 5", convert._fingerprint_problem({"version": 17}))
+        self.assertIn("2, 3, 4, 5, 6", convert._fingerprint_problem({"version": 17}))
 
-    def test_only_epub_and_docx_accept_a_selection(self):
+    def test_epub_docx_and_markdown_accept_a_selection(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))
-        for extension in (".pdf", ".docx", ".DOCX", ".md", ".markdown", ".EPUB"):
+        for extension in (".pdf", ".docx", ".DOCX", ".md", ".MD", ".markdown", ".MARKDOWN", ".EPUB"):
             source = root / ("book" + extension)
             source.write_bytes(b"test")
             request = {"input": str(source)}
@@ -42,7 +42,7 @@ class SelectionRequestTests(unittest.TestCase):
                     convert._check_request(dict(request, preserve_sections=bad))
             categories = ["cover", "titlepage", "copyright", "contents", "preface", "acknowledgments", "index"]
             chosen = dict(request, preserve_sections=categories[::-1] + ["index"])
-            if extension.lower() in (".epub", ".docx"):
+            if extension.lower() != ".pdf":
                 result = convert._check_request(chosen)
                 self.assertEqual(result["preserve_sections"], categories)
                 self.assertEqual(convert.check_stored_request(result), result)
@@ -50,8 +50,9 @@ class SelectionRequestTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         convert.check_stored_request(dict(result, preserve_sections=bad))
             else:
-                with self.assertRaisesRegex(ValueError, "EPUB.*DOCX"):
-                    convert._check_request(chosen)
+                for parser in (None, "marker"):
+                    with self.assertRaisesRegex(ValueError, "EPUB.*DOCX.*Markdown"):
+                        convert._check_request(dict(chosen, parser=parser))
 
     def test_docx_selection_has_an_independent_fingerprint(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))

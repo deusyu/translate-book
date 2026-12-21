@@ -2,7 +2,7 @@
 
 ## Project
 
-translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and other Agent Skills–compatible agents that translates books (PDF/DOCX/EPUB) into any language using parallel subagents. Published on ClawHub as `translate-book` and on GitHub as `deusyu/translate-book`.
+translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and other Agent Skills–compatible agents that translates books (PDF/DOCX/EPUB/Markdown) into any language using parallel subagents. Published on ClawHub as `translate-book` and on GitHub as `deusyu/translate-book`.
 
 ## Structure
 
@@ -12,6 +12,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/manifest.py` — SHA-256 chunk tracking and merge validation
 - `scripts/sections.py` — EPUB section detection and shared Markdown boundary checks. Keep decisions in the manifest so preserved originals never enter translation or glossary work.
 - `scripts/docx_sections.py` and `scripts/docx_input.py` — Recognize Word styles and page breaks, then mark selected ranges in a temporary DOCX before Calibre conversion.
+- `scripts/markdown_sections.py` — Identify sections in imported Markdown without invoking Calibre or Pandoc. Use the same preservation plan as for EPUB and DOCX.
 - `scripts/glossary.py` — Term-consistency glossary; per-chunk term tables injected into sub-agent prompts
 - `scripts/chunk_context.py` — Read-only previous/next chunk excerpts injected into sub-agent prompts
 - `scripts/meta.py` — Per-chunk sub-agent observation file schema
