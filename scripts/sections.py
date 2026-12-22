@@ -327,16 +327,49 @@ def protect_legacy_titles(html):
     return _annotate(html, set(), legacy=True)[0]
 
 
-def annotate(html, categories):
+class RubyTags:
+    """Carry only the names of ruby tags through Pandoc's HTML reader.
+
+    That reader fuses base and reading. Keep the text, links and formatting
+    on the usual Pandoc path, and put back bare inline tags in Markdown.
+    """
+
+    def __init__(self):
+        self.nonce = "TBRUBY" + secrets.token_hex(16).upper()
+
+    def edits(self, html, el):
+        if el.tag == "ruby":
+            yield from self._pair(html, el)
+        if el.tag in ("ruby", "rtc"):
+            for child in el.children:
+                if isinstance(child, _Element) and child.tag in ("rb", "rt", "rp", "rtc"):
+                    yield from self._pair(html, child)
+
+    def _pair(self, html, el):
+        if el.open_end != el.end:
+            yield el.start, el.open_end, self.nonce + "S" + el.tag + "X"
+            yield html.rindex("<", el.open_end, el.end), el.end, self.nonce + "E" + el.tag + "X"
+
+    def restore(self, text):
+        def tag(match):
+            return ("</" if match[1] == "E" else "<") + match[2] + ">"
+
+        text = re.sub(self.nonce + r"([SE])(ruby|rb|rt|rp|rtc)X", tag, text)
+        if self.nonce in text:
+            raise ValueError("Damaged EPUB ruby marker")
+        return text
+
+
+def annotate(html, categories, *, ruby=None):
     """Protect titles for all EPUBs and mark only requested original sections."""
     selected = set(categories)
     if selected.difference(CATEGORIES):
         raise ValueError("Unknown EPUB section category")
-    return _annotate(html, selected)
+    return _annotate(html, selected, ruby=ruby)
 
 
-def _annotate(html, selected, *, legacy=False):
-    if not selected and "titlepage" not in html.lower():
+def _annotate(html, selected, *, legacy=False, ruby=None):
+    if not selected and ruby is None and "titlepage" not in html.lower():
         return html, None
     try:
         book = HtmlBook(html)
@@ -349,6 +382,8 @@ def _annotate(html, selected, *, legacy=False):
     edits = []
     covers = {start for start, _, kind, _ in regions if kind == "cover"}
     for el in book.root.descendants():
+        if ruby is not None:
+            edits.extend(ruby.edits(html, el))
         if el.start in covers:
             image = _cover_image(el)
             if image:

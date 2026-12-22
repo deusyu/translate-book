@@ -22,6 +22,7 @@ import bisect
 import errno
 import glob
 import hashlib
+import itertools
 import json
 import re
 import stat
@@ -1344,8 +1345,42 @@ def _pandoc_notes(node):
     return [x["c"] for x in _walk(node) if x.get("t") == "Note"]
 
 
-def convert_footnotes(blocks):
-    """Turn EPUB-style footnotes into pandoc notes. Returns the number converted.
+def _word_notes(blocks, targets, found):
+    """Collect Calibre's Word notes, each a one-term definition list at the end.
+
+    Pandoc drops the dl id, so targets holds the two ends of the backlink
+    from the HTML. Verify both directions and the number before moving any
+    definition. A reference can be alone inside e.g. italic text.
+    """
+    refs = {}
+    for x in _walk(blocks):
+        if x.get("t") == "Link":
+            (anchor, classes, _), _, (url, _) = x["c"]
+            if "noteref" in classes and targets.get(anchor) == url:
+                refs[anchor] = x
+    while len(blocks) == 1 and blocks[0]["t"] == "Div":
+        blocks = blocks[0]["c"][1]
+    for block in reversed(blocks):
+        if block["t"] != "DefinitionList":
+            if (block["t"] == "Header" and block is not blocks[-1] and block["c"][0] == 1
+                    and _inline_text(block["c"][2]) == "Notes"):
+                return blocks, block
+            break
+        if len(block["c"]) != 1:
+            continue
+        term, definitions = block["c"][0]
+        if len(definitions) != 1 or _empty_blocks(definitions[0]) or len(term) != 3 or term[1]["t"] != "Link":
+            continue
+        ref = refs.get(term[1]["c"][2][0].removeprefix("#"))
+        if ref:
+            marker = _footnote_marker(ref["c"][1])
+            if marker and _inline_text(term) == f"[←{marker}]":
+                found.append((ref, blocks, block, definitions[0], {ref["c"][2][0][1:]}))
+    return None
+
+
+def convert_footnotes(blocks, word_targets=None):
+    """Turn EPUB-style footnotes and Word note definitions into pandoc notes.
 
     A reference is a short marker link in running text (`<a href="#n1"><sup>1</sup></a>`,
     `<sup><a>1</a></sup>`, `[1]`); its note is the paragraph, list item or
@@ -1356,11 +1391,13 @@ def convert_footnotes(blocks):
     across the whole book, so labels stay unique when per-chapter numbering
     restarts.
     """
-    refs = _index_footnote_refs(blocks)
-    if not refs:
-        return 0
     candidates = []
-    _collect_notes(blocks, refs, candidates)
+    heading = _word_notes(blocks, word_targets, candidates) if word_targets else None
+    refs = _index_footnote_refs(blocks)
+    if refs:
+        _collect_notes(blocks, refs, candidates)
+    if not candidates:
+        return 0
 
     # A paragraph inside one note can open like another note. When a
     # reference has several notes, the first that carries the id the
@@ -1376,7 +1413,7 @@ def convert_footnotes(blocks):
     # inline, and a note whose text holds a pandoc note stays a paragraph.
     nested = set()
     for note in _pandoc_notes(blocks) + [[block] for _container, block, _content in notes.values()]:
-        nested.update(id(link) for link in _index_footnote_refs(note).values())
+        nested.update(id(link) for link in _walk(note) if link.get("t") == "Link")
     for key, (_container, _block, content) in notes.items():
         if _pandoc_notes(content):
             nested.add(key)
@@ -1407,6 +1444,8 @@ def convert_footnotes(blocks):
                 del container[i]
                 emptied.add(id(container))
                 break
+    if heading and heading[0][-1] is heading[1]:
+        heading[0].pop()  # no Word note definitions left under the generated heading
     _drop_emptied_items(blocks, emptied)
     return len(used)
 
@@ -1517,10 +1556,10 @@ def _clear_header_attributes(node):
             _clear_header_attributes(item)
 
 
-def clean_calibre_ast(doc):
+def clean_calibre_ast(doc, word_targets=None):
     """Structural cleanup of a pandoc JSON AST read from Calibre's HTML, in place.
 
-    - EPUB footnotes become real pandoc notes (see convert_footnotes()).
+    - EPUB and Word footnotes become real pandoc notes (see convert_footnotes()).
     - In-book links (`#anchor` or a relative file such as `Cover.xhtml#c`) lose
       their targets but keep their text: what they point at does not survive
       into the translated book.
@@ -1531,7 +1570,7 @@ def clean_calibre_ast(doc):
       (external links keep their URL and title).
     """
     blocks = doc.get("blocks", [])
-    footnotes = convert_footnotes(blocks)
+    footnotes = convert_footnotes(blocks, word_targets)
     _map_inline_lists(blocks, _unwrap_inline_markup)
     _clear_header_attributes(blocks)
     return footnotes
@@ -1557,11 +1596,12 @@ class _CalibreHtmlScan(HTMLParser):
     Offsets are character offsets into the scanned text.
     """
 
-    def __init__(self, text):
+    def __init__(self, text, word_targets=None):
         super().__init__(convert_charrefs=False)
         self._text = text
+        self._word_targets = word_targets
         self._line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
-        self._stack = []        # (tag, role attribute or None)
+        self._stack = []        # (tag, role attribute or None, Word note id or None)
         self._nav = None        # [start, nav depth] of the nav block being dropped
         self.navs = []          # (start, end)
         self.noterefs = []      # (start, start tag text, target id)
@@ -1581,10 +1621,10 @@ class _CalibreHtmlScan(HTMLParser):
         still fills and 3.14 leaves empty, loses its text on 3.14 whether the
         reference keeps its role or not; it counts as filled.
         """
-        lists = [i for i, (tag, _role) in enumerate(self._stack) if tag in ("ol", "ul")]
+        lists = [i for i, (tag, _, _) in enumerate(self._stack) if tag in ("ol", "ul")]
         if not lists or self._stack[lists[-1]][0] != "ol":
             return False
-        return any(role == "doc-endnotes" for _tag, role in self._stack[:lists[-1]])
+        return any(role == "doc-endnotes" for _, role, _ in self._stack[:lists[-1]])
 
     def _close_nav(self, end):
         self._nav[1] -= 1
@@ -1595,6 +1635,7 @@ class _CalibreHtmlScan(HTMLParser):
     def handle_starttag(self, tag, attrs):
         start = self._offset()
         values = dict(attrs)
+        note_id = None
         if tag == "nav":
             if self._nav is not None:
                 self._nav[1] += 1
@@ -1609,8 +1650,16 @@ class _CalibreHtmlScan(HTMLParser):
                 self.noterefs.append((start, self.get_starttag_text(), href[1:]))
         elif tag == "li" and values.get("id") and self._pandoc_fills_note():
             self.endnote_ids.add(values["id"])
+        elif self._word_targets is not None:
+            if tag == "dl" and re.fullmatch(r"footnote\d*", values.get("class") or ""):
+                note_id = values.get("id")
+            elif (tag == "a" and len(self._stack) >= 2 and self._stack[-1][0] == "dt"
+                  and self._stack[-2][2] and (values.get("href") or "").startswith("#")):
+                anchor = values["href"][1:]
+                self._word_targets[anchor] = (None if anchor in self._word_targets
+                                              else "#" + self._stack[-2][2])
         if tag not in _VOID_TAGS:
-            self._stack.append((tag, values.get("role")))
+            self._stack.append((tag, values.get("role"), note_id))
 
     def handle_startendtag(self, tag, attrs):
         start = self._offset()
@@ -1649,7 +1698,7 @@ def _without_role(tag):
         pos = m.end()
 
 
-def prepare_calibre_html(html):
+def prepare_calibre_html(html, word_targets=None):
     """Take out of Calibre's HTML what pandoc would turn into the wrong Markdown.
 
     - The table of contents, page list and landmarks of an EPUB's nav document
@@ -1663,7 +1712,7 @@ def prepare_calibre_html(html):
 
     Returns the text unchanged when there is nothing to take out.
     """
-    scan = _CalibreHtmlScan(html)
+    scan = _CalibreHtmlScan(html, word_targets)
     scan.feed(html)
     scan.close()
     edits = [(start, end, "") for start, end in scan.navs]
@@ -1739,7 +1788,8 @@ def _fence_section_wrappers(blocks, nonce):
 
 
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None, epub=False, legacy_titles=False, docx_markers=None, pdf_selection=None):
+                             selection=None, epub=False, legacy_titles=False, docx_markers=None, pdf_selection=None,
+                             legacy_ruby=False, docx=False):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1748,22 +1798,23 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         print(f"Cannot read {html_file}: {e}")
         return False
     try:
-        spans = None
+        spans = ruby = None
         if pdf_selection is not None:
             import pdf_sections
             categories, metadata, spans = pdf_selection
             html, state = pdf_sections.annotate(html, categories, metadata)
         elif docx_markers is not None:
             state, spans = docx_markers
-        elif selection is not None:
-            categories, spans = selection
-            html, state = sections.annotate(html, categories)
-        elif epub:
-            html, _ = sections.annotate(html, ())
+        elif selection is not None or epub:
+            categories, spans = selection if selection is not None else ((), None)
+            if not legacy_ruby and "<ruby" in html.lower():
+                ruby = sections.RubyTags()
+            html, state = sections.annotate(html, categories, ruby=ruby)
         elif legacy_titles:
             html = sections.protect_legacy_titles(html)
-        doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
-        footnotes = clean_calibre_ast(doc)
+        word_targets = {} if docx else None
+        doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html, word_targets)))
+        footnotes = clean_calibre_ast(doc, word_targets)
         if spans is not None and state:
             _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
@@ -1782,14 +1833,14 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             with open(md_file, 'r', encoding='utf-8') as f:
                 content = f.read()
 
-            content = content.replace('\ufeff', '')
-            content = content.replace('\u00a0', ' ')
             content = clean_calibre_markers(
                 content,
                 strip_page_numbers=strip_page_numbers,
                 detect_page_numbers=detect_page_numbers,
             )
 
+            if ruby is not None:
+                content = ruby.restore(content)
             if spans is not None:
                 reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
                 content, found = sections.extract(content, state, reader)
@@ -1834,9 +1885,16 @@ def _detect_page_number_lines(lines):
     digit_values = []
     for i, line in enumerate(lines):
         s = line.strip()
-        if s.isdigit():
-            digit_indices.append(i)
-            digit_values.append(int(s))
+        # Match the cleaner's decimal digits. isdigit() also accepts step
+        # labels such as ❶ and superscripts such as ², which int() rejects.
+        if not s.isdecimal():
+            continue
+        try:
+            value = int(s)
+        except ValueError:  # Beyond Python's integer conversion limit.
+            continue
+        digit_indices.append(i)
+        digit_values.append(value)
 
     n = len(digit_values)
     if n < _PAGE_SEQUENCE_MIN_LENGTH:
@@ -1875,17 +1933,19 @@ def _detect_page_number_lines(lines):
 _CODE_FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
 
 
+def _closes_code_fence(line, fence):
+    return line.startswith(fence) and not line[len(fence):].lstrip(fence[0]).strip()
+
+
 def _fenced_code_line_indices(lines):
     found = set()
     fence = None
     for i, line in enumerate(lines):
-        match = _CODE_FENCE_RE.match(line)
         if fence:
             found.add(i)
-            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
-                    and not line[match.end():].strip()):
+            if _closes_code_fence(line, fence):
                 fence = None
-        elif match:
+        elif match := _CODE_FENCE_RE.match(line):
             fence = match.group(1)
             found.add(i)
     return found
@@ -1900,6 +1960,14 @@ def _is_empty_anchor_line(line):
         return False
     residue = re.sub(r'\{[^}]*\}|\(#[^)\s]*\)', '', line)
     return '[' in residue and not residue.strip('[] \t')
+
+
+def _clean_calibre_prose(content):
+    content = content.replace('\ufeff', '').replace('\u00a0', ' ')
+    content = re.sub(r'\{\.calibre[^}]*\}', '', content)
+    content = re.sub(r'\(#calibre_link-\d+\)', '', content)
+    content = re.sub(r'\s*\{#calibre_link-\d+[^}]*\}', '', content)
+    return re.sub(r'\[\*\*([^*]+)\*\*\]', r'**\1**', content)
 
 
 def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers=True):
@@ -1917,24 +1985,26 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
     where such lines are chapter, verse or exercise numbers.
 
     Pass strip_page_numbers=True to bypass both layers and aggressively delete
-    every standalone-digit line (legacy behavior).
+    every standalone-digit line outside fenced code.
 
     Lines holding only empty anchors are dropped as well, but they still count
     as neighbours for layer 1.
     """
-    content = re.sub(r'\{\.calibre[^}]*\}', '', content)
-    content = re.sub(r'\(#calibre_link-\d+\)', '', content)
-
-    # Clean heading calibre attribute blocks: {#calibre_link-N .calibreN}
-    content = re.sub(r'\s*\{#calibre_link-\d+[^}]*\}', '', content)
-
-    # Clean [**text**] format to **text**
-    content = re.sub(r'\[\*\*([^*]+)\*\*\]', r'**\1**', content)
-
-    lines = content.split('\n')
-
-    page_number_lines = set() if strip_page_numbers else _detect_page_number_lines(lines)
-    code_lines = _fenced_code_line_indices(lines)
+    # Treat each run of fenced code as one opaque, nonblank neighbour.
+    # Page numbers on either side still belong to the same sequence.
+    raw = content.split('\n')
+    fenced = _fenced_code_line_indices(raw)
+    lines = []
+    code = {}
+    for literal, indices in itertools.groupby(range(len(raw)), key=fenced.__contains__):
+        text = '\n'.join(raw[i] for i in indices)
+        if literal:
+            code[len(lines)] = text
+            lines.append('```')
+        else:
+            lines.extend(_clean_calibre_prose(text).split('\n'))
+    page_number_lines = (_detect_page_number_lines(lines)
+                         if detect_page_numbers and not strip_page_numbers else set())
 
     def is_calibre_noise(line):
         s = line.strip()
@@ -1966,7 +2036,7 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
             continue
         if stripped_line.endswith('.ct}') or stripped_line.endswith('.cn}'):
             continue
-        if i not in code_lines and _is_empty_anchor_line(line):
+        if _is_empty_anchor_line(line):
             continue
 
         if re.match(r'^\s*\d+\s*$', line):
@@ -1982,11 +2052,19 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
                     continue
             # else: preserve as real content
 
-        cleaned_lines.append(line)
+        cleaned_lines.append(code.get(i, line))
 
-    content = '\n'.join(cleaned_lines)
-    content = re.sub(r'\n{3,}', '\n\n', content)
-    return content
+    # Collapse blank lines only between blocks, never inside a code sample.
+    parts = []
+    previous = 0
+    for i, line in enumerate(cleaned_lines):
+        if line:
+            parts.append('\n' * min(2, i - previous))
+            parts.append(line)
+            previous = i
+    if cleaned_lines:
+        parts.append('\n' * min(2, len(cleaned_lines) - 1 - previous))
+    return ''.join(parts)
 
 
 # =============================================================================
@@ -2327,11 +2405,12 @@ def parse_structural_blocks(content):
 
         # Code block (fenced)
         if stripped.startswith('```'):
+            fence = _CODE_FENCE_RE.match(stripped).group(1)
             block_lines = [line]
             i += 1
             while i < len(lines):
                 block_lines.append(lines[i])
-                if lines[i].strip().startswith('```') and len(block_lines) > 1:
+                if _closes_code_fence(lines[i].strip(), fence):
                     i += 1
                     break
                 i += 1
@@ -2522,8 +2601,8 @@ def _force_split_block(text, target_size):
     # Extract fence info for code blocks
     fence_opener = ''
     if is_fenced_code:
-        first_line = stripped.split('\n', 1)[0]
-        fence_opener = first_line  # e.g. "```python"
+        fence_opener = stripped.split('\n', 1)[0]
+        fence = _CODE_FENCE_RE.match(fence_opener).group(1)
 
     # Try splitting by empty lines first (not applicable for code blocks — no empty lines expected)
     if not is_fenced_code:
@@ -2553,7 +2632,7 @@ def _force_split_block(text, target_size):
         # Remove opening fence line
         content_lines = lines[1:]
         # Remove closing fence line if present
-        if content_lines and content_lines[-1].strip().startswith('```'):
+        if content_lines and _closes_code_fence(content_lines[-1].strip(), fence):
             content_lines = content_lines[:-1]
         lines = content_lines
 
@@ -2574,7 +2653,7 @@ def _force_split_block(text, target_size):
 
     # Re-wrap each chunk in fences for code blocks
     if is_fenced_code:
-        chunks = [f"{fence_opener}\n{chunk}\n```" for chunk in chunks]
+        chunks = [f"{fence_opener}\n{chunk}\n{fence}" for chunk in chunks]
 
     return chunks
 
@@ -2707,7 +2786,7 @@ def _chunk_state(path, exists):
     return None if data.strip(b'\0') else 'all NUL bytes'
 
 
-def _restore_full_epub(temp_dir, input_md, legacy, **options):
+def _restore_full_html(temp_dir, input_md, legacy, word_source=None, **options):
     """Recover a cleaned book only if its original Markdown can be reproduced.
 
     Version 2 covered both the released reader and a draft that protected
@@ -2715,41 +2794,55 @@ def _restore_full_epub(temp_dir, input_md, legacy, **options):
     """
     from manifest import load_manifest
 
+    format_name = "DOCX" if word_source else "EPUB"
     previous = load_manifest(temp_dir)
     if not previous or "preservation" in previous or not previous.get("source_hash"):
-        raise ValueError("No full EPUB source hash to restore. Use another temp_root.")
-    readers = ("current", "released", "draft") if legacy else ("current",)
+        raise ValueError(f"No full {format_name} source hash to restore. Use another temp_root.")
+    readers = ("docx", "old-docx") if word_source else ("current", "pre-ruby")
+    if legacy and not word_source:
+        readers += ("released", "draft")
     with tempfile.TemporaryDirectory() as work:
         for reader in readers:
             candidate = os.path.join(work, reader + ".md")
-            if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), candidate,
-                                            epub=reader == "current", legacy_titles=reader == "draft",
+            html = os.path.join(temp_dir, "input.html")
+            if reader == "old-docx":
+                # A cached pre-upgrade HTML file has no code markers and
+                # can be read without Calibre, even for an old note layout.
+                with open(html, encoding="utf-8") as f:
+                    if '<pre class="sourceCode">' in f.read():
+                        html = word_source(legacy=True)[0]
+            if not convert_html_to_markdown(html, candidate, docx=reader == "docx",
+                                            epub=reader in ("current", "pre-ruby"), legacy_ruby=reader == "pre-ruby",
+                                            legacy_titles=reader == "draft",
                                             **options):
-                raise ValueError("Cannot rebuild EPUB Markdown.")
+                raise ValueError(f"Cannot rebuild {format_name} Markdown.")
             with open(candidate, "rb") as f:
                 data = f.read()
             if hashlib.sha256(data).hexdigest() == previous["source_hash"]:
                 _write_chunk(input_md, data)
                 return
-    raise ValueError("Rebuilt EPUB differs from manifest.json. Use another temp_root.")
+    raise ValueError(f"Rebuilt {format_name} differs from manifest.json. Use another temp_root.")
 
 
-def _docx_html(source, scratch, identity, metadata):
+def _docx_html(source, scratch, identity, metadata, calibre, *, legacy=False):
     """Read styles before Calibre flattens them. Keep both marked files private."""
     import docx_input
 
-    calibre = require_calibre()
-    work = scratch.make_dir("docx")
+    calibre = calibre or require_calibre()
+    work = scratch.make_dir("old-docx" if legacy else "docx")
     ambiguous_pages = set()
+    selected = identity.get("preserve_sections", ())
+    code = {}
     book, markers = docx_input.marked_copy(
-        copy_source(source, scratch, identity), os.path.join(work, "selected.docx"),
-        identity["preserve_sections"], ambiguous_pages=ambiguous_pages)
+        source, os.path.join(work, "selected.docx"),
+        selected, ambiguous_pages=ambiguous_pages, code=None if legacy else code)
     htmlz = os.path.join(work, "input.htmlz")
-    if not convert_to_htmlz(book, htmlz, calibre, keep_docx_cover=True):
-        raise ValueError("Cannot convert selected DOCX to HTMLZ.")
+    if not convert_to_htmlz(book, htmlz, calibre, keep_docx_cover=bool(selected)):
+        raise ValueError("Cannot convert DOCX to HTMLZ.")
     html, images = extract_htmlz(htmlz, work)
     if not html:
         raise ValueError("No HTML in the converted DOCX.")
+    docx_input.restore_code(html, code)
     metadata.update(extract_metadata_from_htmlz(work))
     return html, images, markers, ambiguous_pages
 
@@ -2862,19 +2955,19 @@ def _save_selection_images(temp_dir, images, format_name):
             _write_chunk(target, f.read())
 
 
-def _html_selection(temp_dir, selection, source):
+def _html_selection(temp_dir, selection, source, *, legacy=False):
     """Keep HTML conversion markers private until Pandoc has preserved them all."""
     spans, images = [], None
     extra = {}
     format_name = SELECTION_FORMATS[selection["version"]]
     if selection["version"] == DOCX_SELECTION:
-        html, images, markers, ambiguous_pages = source()
+        html, images, markers, ambiguous_pages = source(legacy=legacy)
         if ambiguous_pages:
             extra["ambiguous_page_breaks"] = sorted(ambiguous_pages)
-        options = {"docx_markers": (markers, spans)}
+        options = {"docx_markers": (markers, spans), "docx": not legacy}
     else:
         html = os.path.join(temp_dir, "input.html")
-        options = {"selection": (selection["preserve_sections"], spans)}
+        options = {"selection": (selection["preserve_sections"], spans), "legacy_ruby": legacy}
     with tempfile.TemporaryDirectory() as work:
         scratch = os.path.join(work, "book.md")
         if not convert_html_to_markdown(html, scratch, detect_page_numbers=False, **options):
@@ -2899,6 +2992,11 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
         text, spans, images, extra = source()
     else:
         text, spans, images, extra = _html_selection(temp_dir, selection, source)
+        # Older manifests predate ruby or Word code and note preservation.
+        # Accept only the original hash and preservation plan below.
+        if (previous and (selection["version"] == DOCX_SELECTION or "<ruby>" in text)
+                and hashlib.sha256(text.encode("utf-8")).hexdigest() != previous["source_hash"]):
+            text, spans, images, extra = _html_selection(temp_dir, selection, source, legacy=True)
     data = text.encode("utf-8")
     chunks, decisions = [], {}
 
@@ -3711,6 +3809,15 @@ def main():
         # this run's own, outside the temp dir.
         scratch = OwnDir.make_temp("translate-book-")
         selection_source = None
+        word_source = None
+        if file_ext == ".docx":
+            word_copy = None
+
+            def word_source(*, legacy=False):
+                nonlocal word_copy
+                if word_copy is None:
+                    word_copy = copy_source(input_file, scratch, identity)
+                return _docx_html(word_copy, scratch, identity, metadata, calibre_path, legacy=legacy)
 
         if is_markdown:
             conversion_method = MARKDOWN_CONVERSION_METHOD
@@ -3758,8 +3865,7 @@ def main():
             # can resume without reading Word XML or running either converter.
             metadata = _config_metadata(temp_dir)
 
-            def selection_source():
-                return _docx_html(input_file, scratch, identity, metadata)
+            selection_source = word_source
 
         elif os.path.exists(os.path.join(temp_dir, "input.html")):
             input_html_path = os.path.join(temp_dir, "input.html")
@@ -3775,17 +3881,19 @@ def main():
 
             # Never next to the source: that path may be the user's own
             # <book>.htmlz, which Calibre would overwrite and we would delete.
-            extract_dir = scratch.make_dir("htmlz")
-            htmlz_file = os.path.join(extract_dir, "input.htmlz")
-            if not convert_to_htmlz(copy_source(input_file, scratch, identity), htmlz_file,
-                                    calibre_path):
-                sys.exit(1)
-
-            html_file, images_dir = extract_htmlz(htmlz_file, extract_dir)
-            if not html_file:
-                sys.exit(1)
-
-            metadata = extract_metadata_from_htmlz(extract_dir)
+            if file_ext == ".docx":
+                metadata = {}
+                html_file, images_dir, _, _ = word_source()
+            else:
+                extract_dir = scratch.make_dir("htmlz")
+                htmlz_file = os.path.join(extract_dir, "input.htmlz")
+                if not convert_to_htmlz(copy_source(input_file, scratch, identity), htmlz_file,
+                                        calibre_path):
+                    sys.exit(1)
+                html_file, images_dir = extract_htmlz(htmlz_file, extract_dir)
+                if not html_file:
+                    sys.exit(1)
+                metadata = extract_metadata_from_htmlz(extract_dir)
 
             if not setup_temp_directory(temp_dir, html_file, images_dir):
                 sys.exit(1)
@@ -3804,11 +3912,11 @@ def main():
             options = dict(strip_page_numbers=args.strip_page_numbers, detect_page_numbers=detect_page_numbers)
             if os.path.exists(input_md):
                 print("Skipping HTML to Markdown conversion - input.md already exists")
-            elif full_epub and has_manifest:
-                _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
-                                   **options)
+            elif (full_epub or word_source) and has_manifest:
+                _restore_full_html(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
+                                   word_source=word_source, **options)
             elif not selected and not convert_html_to_markdown(
-                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, **options):
+                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, docx=file_ext == ".docx", **options):
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],
