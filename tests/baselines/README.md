@@ -7,11 +7,18 @@ Each baseline directory should contain:
 - the original input book file (`.epub`, `.pdf`, or `.docx`)
 - a short `SOURCE.md` describing the source and why the baseline exists
 
-Generated outputs do not belong here. Put them under `tests/.artifacts/`.
+## Where to keep books
+
+| Material | Location | In Git |
+|---|---|---|
+| Redistributable book that passed the [baseline checks](#when-adding-a-new-baseline) | `tests/baselines/<book-id>/` with `SOURCE.md` | Yes |
+| Optional [external editions](EDITIONS.md) | `tests/.artifacts/corpus/inputs/<path>`, using the exact `path` in [editions.tsv](editions.tsv) | Catalogue and observations only |
+| Generated copies, chunks and builds | A fresh directory under `tests/.artifacts/` per run | No |
+| Commercial books and private reports | Keep originals outside the checkout. Use `tests/.artifacts/private/` for local inventory and results. | No |
+
+Treat `tests/.artifacts/` as a disposable cache. Keep a separate copy of any irreplaceable input. Check `tier=review` before using an external edition, regardless of its path. CI does not download these files.
 
 The test layers, the planned baseline matrix and when to run each layer are drafted in [TEST-STRATEGY.md](TEST-STRATEGY.md) (Chinese).
-
-For issue-specific comparisons, see [33 external inputs across 15 groups](EDITIONS.md) and the [version and checksum catalogue](editions.tsv). These optional comparisons have separate results from the checked-in baselines. CI does not download the inputs.
 
 ## Tiers
 
