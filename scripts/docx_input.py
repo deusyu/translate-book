@@ -77,7 +77,8 @@ def restore_code(path, code):
             raise ValueError("Unexpected DOCX code marker after conversion")
         # Pandoc expands literal tabs and strips a final newline when reading HTML.
         escaped = html.escape(text, quote=False).replace("\t", "&#9;")
-        return '<pre class="sourceCode">' + escaped + '\n</pre>'
+        # Pandoc 3.15 treats a bare pre as prose with hard line breaks.
+        return '<pre class="sourceCode"><code>' + escaped + '\n</code></pre>'
 
     pattern = r'<p(?:\s[^>]*)?>\s*(TBCODE[A-F0-9]+X)\s*</p>'
     result = re.sub(pattern, replace, source)
