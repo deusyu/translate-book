@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids
+from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids, translation_runs
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -467,12 +467,12 @@ def _search_text(text, code=None):
     """Fold paragraph wraps once per chunk. Retain a newline at block boundaries
     so a normalized term containing spaces can never match across them.
 
-    code holds the indices of the chunk's code lines. Without it, a chunk that
-    starts with indented text is taken for the rest of a long list item."""
+    code holds the indices of the chunk's code lines. Without it, they are
+    looked for in the text alone."""
     if isinstance(text, _SearchText):
         return text
     lines = text.split('\n')
-    separate = code_lines(lines, fenced_only=text.startswith('    ')) if code is None else set(code)
+    separate = set(code_lines(lines) if code is None else code)
     rows = [surface_key(line) for line in lines]
     prefixes = [_PREFIX.match(row).group() for row in rows]
     bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
@@ -496,29 +496,26 @@ def _search_text(text, code=None):
 
 
 def search_texts(chunks_dir):
-    """The text of each source chunk as the matcher reads it, by file name.
-    A file that is unreadable or not named like a chunk is left out.
+    """The text of each source chunk to translate as the matcher reads it, by
+    file name. An unreadable file is left out.
 
-    Code is looked for in the whole book: a chunk can start inside a long list
-    item, where only the chunks before it tell indented text from code."""
-    names = {}
-    for path in Path(chunks_dir).glob('chunk*.md'):
-        try:
-            names[path.name] = int(chunk_id_from_file_name(path.name)[len('chunk'):])
-        except ValueError:
-            continue
-    chunks, book = {}, []
-    for name in sorted(names, key=names.get):
-        try:
-            text = (Path(chunks_dir) / name).read_text(encoding='utf-8')
-        except OSError as e:
-            print(f"Warning: could not read {name}: {e}", file=sys.stderr)
-            continue
-        chunks[name] = text, len(book)
-        book += text.split('\n') + ['']
-    code = code_lines(book)
-    return {name: _search_text(text, {i for i in range(text.count('\n') + 1) if start + i in code})
-            for name, (text, start) in chunks.items()}
+    Code is looked for across the chunks: one can start inside a long list item,
+    where only the chunks before it tell indented text from code."""
+    texts = {}
+    for run in translation_runs(chunks_dir):
+        chunks, lines = {}, []
+        for name in run:
+            try:
+                text = (Path(chunks_dir) / name).read_text(encoding='utf-8')
+            except OSError as e:
+                print(f"Warning: could not read {name}: {e}", file=sys.stderr)
+                continue
+            chunks[name] = text, len(lines)
+            lines += text.split('\n') + ['']
+        code = code_lines(lines)
+        for name, (text, start) in chunks.items():
+            texts[name] = _search_text(text, {i for i in range(text.count('\n') + 1) if start + i in code})
+    return texts
 
 
 def _count_in_text(source, text):
@@ -558,12 +555,9 @@ def count_frequencies(glossary_path, chunks_dir):
     double-count translated text.
     """
     glossary = load_glossary(glossary_path)
-    preserved = preserved_ids(chunks_dir)
     list_chunk_files(chunks_dir)  # Raises for a stray file, before anything is counted.
-    texts = [text for name, text in search_texts(chunks_dir).items()
-             if chunk_id_from_file_name(name) not in preserved]
-
-    if not texts and not preserved:
+    texts = search_texts(chunks_dir).values()
+    if not texts and not preserved_ids(chunks_dir):
         print(f"Warning: no chunk*.md files found under {chunks_dir}", file=sys.stderr)
 
     all_text = '\n'.join(texts)
@@ -672,7 +666,7 @@ def main():
             glossary = load_glossary(glossary_path)
             chunk_text = search_texts(args.temp_dir).get(args.chunk_filename)
             if chunk_text is None:
-                raise FileNotFoundError(f"cannot read {args.chunk_filename} in {args.temp_dir}")
+                raise FileNotFoundError(f"no readable chunk {args.chunk_filename} of the book in {args.temp_dir}")
             terms = select_terms_for_chunk(
                 glossary, chunk_text, top_n=args.top_n, max_terms=args.max_terms
             )

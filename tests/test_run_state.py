@@ -12,6 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import glossary  # noqa: E402
 import run_state  # noqa: E402
 from manifest import create_manifest  # noqa: E402
 
@@ -360,6 +361,36 @@ class TermRetranslationTests(unittest.TestCase):
         self.assertUnchanged('chunk0002')
         self.assertPlanned('chunk0003', 'translate', self.mismatch('NYC'))
         self.assertPlanned('chunk0004', 'translate', self.mismatch('NYC'))
+
+    def found(self, chunk_id):
+        """Whether the count, the prompt and the plan find New York, added after the translation."""
+        self.glossary([])
+        self.record(chunk_id)
+        self.glossary([term('New York', '纽约')])
+        path = self.dir / 'glossary.json'
+        glossary.count_frequencies(str(path), str(self.dir))
+        table = process_guard.run_script('glossary.py', 'print-terms-for-chunk', str(self.dir), f'{chunk_id}.md')
+        return (json.loads(path.read_text(encoding='utf-8'))['terms'][0]['frequency'], 'New York' in table.stdout,
+                self.plan()[chunk_id]['action'])
+
+    def test_a_chunk_that_is_not_in_the_manifest_changes_nothing(self):
+        text = '~~~\n\n# The Book\n\nNear New\nYork.'
+        self.book({'chunk0001': (text, text)})
+        self.write('chunk9999.md', '~~~\nNew York')
+        self.assertEqual(self.found('chunk0001'), (1, True, 'translate'))
+
+    def test_a_preserved_section_is_no_context_for_the_chunk_after_it(self):
+        text = '    Near New\n    York.'
+        for before, preserved, expected in (('- Entry', True, (0, False, 'unchanged')),
+                                            ('Prose.', True, (0, False, 'unchanged')),
+                                            ('- Entry', False, (1, True, 'translate'))):
+            with self.subTest(before=before, preserved=preserved):
+                self.book({'chunk0001': (before, before), 'chunk0002': (text, text)})
+                if preserved:
+                    create_manifest(str(self.dir), ['chunk0001.md', 'chunk0002.md'], str(self.dir / 'input.md'),
+                                    preservation={'version': 1, 'categories': ['cover'], 'chunks': {
+                                        'chunk0001': {'category': 'cover', 'reason': 'original'}}})
+                self.assertEqual(self.found('chunk0002'), expected)
 
     def test_a_file_not_named_like_a_chunk_stops_nothing(self):
         self.book({'chunk0001': ('New York.', '纽约。')})

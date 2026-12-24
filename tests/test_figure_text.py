@@ -227,6 +227,12 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
                 lines = f"{item}\n\n    ![](diagram.svg)".splitlines()
                 self.assertEqual(list(figure_text._image_lines(lines)), [(len(lines) - 1, ["diagram.svg"])])
 
+    def test_an_image_between_tildes_that_pandoc_reads_as_text_is_not_code(self):
+        for above in ("~~~ Part One ~~~", "Prose.\n~~~", "> Quote.\n~~~", "[^1]: Note\n~~~"):
+            with self.subTest(above=above):
+                lines = f"{above}\n![](diagram.svg)\n~~~~~~~~".split("\n")
+                self.assertEqual([refs for _, refs in figure_text._image_lines(lines)], [["diagram.svg"]])
+
     def test_a_chunk_that_starts_inside_a_list_item_keeps_its_images(self):
         rest = "    ![](a.svg)\n\n    ```md\n    ![](example.svg)\n    ```\n\n    ![](b.svg)\n\n- Next"
         for start in ("", "        - Sub-item\n\n", "wrapped line\n\n", "  - Sub-item\n\n  More.\n\n"):

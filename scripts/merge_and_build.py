@@ -507,7 +507,7 @@ def heading_outline(temp_dir):
         if text is None:
             continue
         lines = text.split('\n')
-        code = code_lines(lines, include_unclosed=True)
+        code = code_lines(lines, include_unclosed=True, include_text=True)
         rows.extend(f"{name}:{i + 1}: {line.rstrip()}"
                     for i, line in enumerate(lines)
                     if i not in code and _ATX_HEADING_RE.match(line))

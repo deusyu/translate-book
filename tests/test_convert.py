@@ -2058,7 +2058,6 @@ class MarkdownFenceTests(unittest.TestCase):
             '```{.py title=use-`pip`}\n# sample\n```',
             '```js title="a.js"\n# sample\n\nmore\n```',
             "``` python linenums\n# sample\n```",
-            '~~~sh title="run"\n# sample\n~~~',
         ):
             with self.subTest(sample=sample):
                 text = f"{sample}\n\n# The Book"
@@ -2069,13 +2068,57 @@ class MarkdownFenceTests(unittest.TestCase):
         # Pandoc reads a line of tildes within a paragraph, and one with loose words, as text.
         for text in ("Intro.\n~~~", "- Item\n  ~~~", "~~~ End of Part One ~~~", "~~~ End of Part One",
                      "~~~ `code`", "[^1]: Note\n~~~", "> Quote.\n~~~", "- Item\n\n  > Quote.\n~~~",
-                     "Prose.\n- Item\n~~~", "Prose.\n***\n~~~"):
+                     "Prose.\n- Item\n~~~", "Prose.\n***\n~~~",
+                     "<https://example.org>\n~~~", "<em>Part One</em>\n~~~", "> Quote.\n<hr>\n~~~",
+                     "~~~ Chapter 1: E = mc² ~~~", "~~~ {Interlude} ~~~", "~~~ {.sh} text",
+                     "Prose.\n~~~\nls\n~~~\n~~~", "~~~ Part One ~~~\nText.\n~~~~~~~~\nMore.\n~~~"):
             with self.subTest(text=text):
                 book = f"{text}\n\n# The Book\n\nProse.\n\n~~~sh\n# sample\n~~~\n\n# Next"
                 blocks = convert.parse_structural_blocks(book)
                 self.assertEqual([t for t, kind in blocks if kind == "heading"], ["# The Book", "# Next"])
                 self.assertIn(("~~~sh\n# sample\n~~~", "code_block"), blocks)
                 self.assertEqual(convert.markdown_metadata(book), {"title": "The Book"})
+
+    @process_guard.needs("pandoc")
+    def test_tilde_fences_open_where_pandoc_opens_them(self):
+        cases = [(above, "~~~sh") for above in (
+            "Prose.", "Prose.\n# Text", "Prose.\n***", "Prose.\n- text", "One.\nTwo.\n===", "Title\n===", "Title\n---",
+            "# Title", "***", "- Item", "[^1]: Note", "> Quote.", "> Quote.\n</div>", "Term\n:   Definition",
+            "<https://example.org>", "<em>Part</em>", "<br>", "<div><em>Part</em>", "<hr>", "<P>Part</P>", "Prose.\n</div>",
+            "<!-- note -->", "Prose. <!-- note -->", "<video></video>", "Prose.\n<video></video>",
+            "[ref]: https://example.org", "Prose.\n[ref]: https://example.org", "::: note", "::: {.note}",
+            "| A | B |\n|---|---|\n| c | d |", "| Verse", "\\newpage", "![](a.png)")]
+        cases += [("", opener) for opener in (
+            "~~~", "~~~ sh", "~~~a=b", "~~~Part~~~", "~~~ Part One", "~~~ python linenums", "~~~ a = b", "~~~ `a`",
+            "~~~{.sh}", "~~~ sh {#i .c k=v l=\"v w\" m='v'}", "~~~{.sh k=\"`{x}`\"}", "~~~{.sh", "~~~{sh}", "~~~{.C++}",
+            "~~~{.sh} x", "~~~{=html}", "~~~{r, echo=FALSE}", "~~~{.a.b#c}")]
+        for above, opener in cases:
+            with self.subTest(above=above, opener=opener):
+                text = f"Start.\n\n{above}\n{opener}\none\n\ntwo\n~~~\n"
+                result = process_guard.run_tool(
+                    "pandoc", "-f", "markdown+smart+east_asian_line_breaks+ascii_identifiers", "-t", "json", input=text)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                opens = '"one\\n\\ntwo"' in result.stdout
+                self.assertEqual(any("one\n\ntwo" in block for block, _ in convert.parse_structural_blocks(text)), opens)
+
+    def test_a_tilde_fence_pandoc_reads_as_text_stays_whole_up_to_a_blank(self):
+        for text in ("~~~ python linenums\n# hello\n~~~", "Prose.\n~~~sh\n# hello\n~~~",
+                     '~~~sh title="run"\n# hello\n~~~'):
+            with self.subTest(text=text):
+                self.assertEqual(convert.parse_structural_blocks(text), [(text, "paragraph")])
+                self.assertEqual(convert.markdown_metadata(f"{text}\n\n# The Book"), {"title": "The Book"})
+
+    def test_long_text_between_tildes_is_split_like_other_text(self):
+        prose = "\n".join(f"Line {i} of the text." for i in range(100))
+        for text in (f"~~~ Part One ~~~\n{prose}\n~~~~~~~~", f"Prose.\n~~~\n{prose}\n~~~", f"{prose}\n~~~\nls\n~~~"):
+            for size in range(100, 130):
+                with self.subTest(text=text[:20], size=size):
+                    blocks = convert.parse_structural_blocks(text)
+                    self.assertEqual(blocks, [(text, "paragraph")])
+                    chunks = convert.merge_blocks_to_chunks(blocks, size)
+                    self.assertEqual("\n".join(chunks), text)
+                    self.assertEqual([c for c in chunks[1:] if c.startswith("~~~")], [])
+                    self.assertLess(max(map(len, chunks)), size * 2)
 
     def test_braces_in_a_fence_title_do_not_hide_the_next_chapter(self):
         for info in ('js {1,4} title="a.js"', 'js title="a.js" {1,4}', "js {1,4}", "{.sh"):
@@ -2193,6 +2236,14 @@ class MarkdownFenceTests(unittest.TestCase):
             "Intro.\n\n~~~",
             "Intro.\n~~~",
             "~~~ End of Part One ~~~",
+            "<https://example.org>\n~~~",
+            "<em>Part One</em>\n~~~",
+            "~~~ Chapter 1: E = mc² ~~~",
+            "~~~ {Interlude} ~~~",
+            "~~~ python linenums\n# hello\n~~~",
+            "[ref]: https://example.org\n~~~xml\n<hello/>\n~~~",
+            "Intro.\n~~~\necho hello\n~~~",
+            "~~~ Part One ~~~\n# hello\nText.\n~~~~~~~~\nMore text.",
             "Intro.\n\n    ~~~",
             "Intro.\n\n\t~~~",
             "Term\n:   Definition\n\n        ~~~",

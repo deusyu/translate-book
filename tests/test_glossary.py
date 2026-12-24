@@ -126,6 +126,25 @@ class CountFrequenciesTests(unittest.TestCase):
                 result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, 'chunk0002.md')
                 self.assertEqual('New York' in result.stdout, found, result.stderr)
 
+    def test_every_chunk_of_a_long_list_item_gets_its_wrapped_terms(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        step = '    Near New\n    York today.\n'
+        with temp_book_dir({'chunk0001.md': '- Item\n\n' + step, 'chunk0002.md': step, 'chunk0003.md': step}, g) as (tmp, path):
+            glossary.count_frequencies(path, tmp)
+            self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], 3)
+            for name in ('chunk0001.md', 'chunk0002.md', 'chunk0003.md'):
+                result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, name)
+                self.assertIn('New York', result.stdout, result.stderr)
+        # Nothing in the text alone says that it continues a list.
+        self.assertEqual(glossary.select_terms_for_chunk(g, step), [])
+
+    def test_wraps_match_between_tildes_that_pandoc_reads_as_text(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ('~~~ Part One ~~~\nNear New\nYork.\n~~~~~~~~', 'Prose.\n~~~\nNear New\nYork.\n~~~',
+                     '[^1]: Note\n~~~\nNear New\nYork.\n~~~'):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
     def test_wraps_match_in_a_note_or_item_that_follows_without_a_blank(self):
         g = make_glossary(('New York', '纽约'), top_n=0)
         for above in ('[^1]: Note\n[^2]: Note', '- Item\n\n  > Quote.\n- Item', '[^1]: Note\n\n- Item', '[^1]: Note\n- text',

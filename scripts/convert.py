@@ -2324,7 +2324,7 @@ def _first_h1_title(content):
     heading is deeper than H1 it is a section, not the title, so return None.
     """
     lines = content.split('\n')
-    code = code_lines(lines)
+    code = code_lines(lines, include_text=True)
     for i, line in enumerate(lines):
         if i in code:
             continue
@@ -2560,7 +2560,7 @@ def parse_structural_blocks(content):
 
         # Only a complete, top-level fence can safely be closed and
         # reopened between chunks. Other code must keep its indentation.
-        if i in code:
+        if i in code and not code[i].is_text:
             block = code[i]
             if not block.fence:
                 kind = 'indented_code'
@@ -2677,11 +2677,16 @@ def parse_structural_blocks(content):
             continue
 
         # Regular paragraph — collect contiguous non-empty, non-special lines
-        block_lines = [line]
-        i += 1
+        block_lines = []
         while i < len(lines):
+            # Text between tildes stays with the text around it: after a blank
+            # line it would be code.
+            if i in code and code[i].is_text:
+                block_lines += lines[i:code[i].stop]
+                i = code[i].stop
+                continue
             s = lines[i].strip()
-            if (s == '' or i in code or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
+            if block_lines and (s == '' or i in code or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
                     s.startswith('>') or s.startswith('|') or
                     re.match(r'^[-*+]\s', s) or re.match(r'^\d+\.\s', s) or
                     re.match(r'!\[', s)):
@@ -2855,7 +2860,8 @@ def _force_split_block(text, target_size, *, fenced=False):
     current_size = 0
     for line in lines:
         line_size = len(line) + 1
-        if current_size + line_size > target_size and current:
+        # A chunk of prose that starts with tildes would start with code.
+        if current_size + line_size > target_size and current and (fenced or not line.lstrip().startswith('~~~')):
             chunks.append('\n'.join(current))
             current = [line]
             current_size = line_size

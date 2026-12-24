@@ -332,6 +332,33 @@ def preserved_ids(temp_dir):
     return frozenset(manifest.get("preservation", {}).get("chunks", {}))
 
 
+def translation_runs(temp_dir):
+    """The source files to translate, as lists of files that follow one another
+    in the book: preserved sections come between two lists.
+
+    Without a usable manifest these are all files named like a chunk."""
+    manifest = _load_manifest(temp_dir, preservation_only=True)
+    if manifest:
+        preserved = manifest.get("preservation", {}).get("chunks", {})
+        chunks = [(chunk["source_file"], chunk["id"] in preserved)
+                  for chunk in sorted(manifest["chunks"], key=lambda c: c["order"])]
+    else:
+        names = {}
+        for name in os.listdir(temp_dir):
+            try:
+                names[name] = int(chunk_id_from_file_name(name)[len('chunk'):])
+            except ValueError:
+                continue
+        chunks = [(name, False) for name in sorted(names, key=names.get)]
+    runs = [[]]
+    for name, is_preserved in chunks:
+        if is_preserved:
+            runs.append([])
+        else:
+            runs[-1].append(name)
+    return [run for run in runs if run]
+
+
 def _read_fingerprint(temp_dir):
     path = os.path.join(temp_dir, "source_fingerprint.json")
     if not os.path.lexists(path):
