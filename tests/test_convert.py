@@ -2600,6 +2600,16 @@ class WholeBookInputTests(unittest.TestCase):
                 self.assertIn("images/1.png", chunks[10])
 
     @process_guard.needs("pandoc")
+    def test_fb2_note_references_do_not_link_to_numbered_chapters(self):
+        body = ('<h1>1</h1><p>First<a href="#n1"><sup>[1]</sup></a> and '
+                'again<a href="#n1"><sup><sup>[1]</sup></sup></a>.</p>'
+                '<hr/><h4>notes</h4><h1 id="n1">1</h1><p>Note.</p>')
+        md, _ = self._convert_html("fb2", body)
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p>First[1] and again[1].</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
     def test_fb2_notes_without_a_title_keep_the_body_label_and_long_numbers(self):
         md, chunks = self._convert_html("fb2", "<h4>notes</h4><h1>10000</h1><p>Last note.</p>")
         self.assertEqual(len(chunks), 1)

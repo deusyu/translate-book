@@ -1827,6 +1827,23 @@ def _prepare_paragraph_starts(blocks):
                 inlines[0] = {"t": "RawInline", "c": ["markdown", r"\-" * len(text)]}
 
 
+def _flatten_fb2_note_links(blocks):
+    """Keep bracketed note numbers as text when in-book links are unwrapped.
+
+    Calibre adds a superscript even if the source already has one. Pandoc
+    parses the contents of a superscript twice, so a bracketed 1 can link
+    to chapter 1 despite the Markdown writer escaping the brackets.
+    """
+    for link in _walk(blocks):
+        if link.get("t") != "Link" or not link["c"][2][0].startswith("#"):
+            continue
+        label = link["c"][1]
+        while len(label) == 1 and label[0]["t"] == "Superscript":
+            label = label[0]["c"]
+        if len(label) == 1 and label[0]["t"] == "Str" and re.fullmatch(r"\[\d+\]", label[0]["c"]):
+            link["c"][1] = label
+
+
 def _format_fb2_notes(blocks):
     """Keep FB2 endnotes in place without splitting the book at every note.
 
@@ -1889,6 +1906,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         elif legacy_titles:
             html = sections.protect_legacy_titles(html)
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
+        if input_extension in FB2_EXTENSIONS:
+            _flatten_fb2_note_links(doc["blocks"])
         footnotes = clean_calibre_ast(doc)
         if input_extension in FULL_ONLY_EXTENSIONS:
             _prepare_paragraph_starts(doc["blocks"])
