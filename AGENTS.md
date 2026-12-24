@@ -2,13 +2,13 @@
 
 ## Project
 
-translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and other Agent Skills–compatible agents that translates books (PDF/DOCX/EPUB/Markdown) into any language using parallel subagents. Published on ClawHub as `translate-book` and on GitHub as `deusyu/translate-book`.
+translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and other Agent Skills–compatible agents that translates [books and documents](docs/guide.md#input-formats) into any language using parallel subagents. Published on ClawHub as `translate-book` and on GitHub as `deusyu/translate-book`.
 
 ## Structure
 
 - `SKILL.md` — Skill definition, the orchestration logic that the host agent follows
 - `.claude-plugin/marketplace.json` — Plugin-marketplace manifest for Claude Code / GitHub Copilot CLI / Cursor (single plugin, source `./`)
-- `scripts/convert.py` — PDF/DOCX/EPUB → Markdown chunks (via Calibre HTMLZ); Markdown input (e.g. from MinerU/Marker) skips Calibre
+- `scripts/convert.py` — Books and documents (including MOBI and AZW3) → Markdown chunks via Calibre HTMLZ. Markdown input skips Calibre. Only PDF, DOCX, EPUB and Markdown support section preservation.
 - `scripts/manifest.py` — SHA-256 chunk tracking and merge validation
 - `scripts/sections.py` — EPUB section detection and shared Markdown boundary checks. Keep decisions in the manifest so preserved originals never enter translation or glossary work.
 - `scripts/docx_sections.py` and `scripts/docx_input.py` — Recognize Word styles and page breaks, then mark selected ranges in a temporary DOCX before Calibre conversion.

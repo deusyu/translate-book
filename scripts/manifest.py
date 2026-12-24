@@ -346,11 +346,11 @@ def _read_fingerprint(temp_dir):
 
 
 def _confirmed_full_run(fingerprint):
-    if fingerprint is None or fingerprint.get("version") not in (None, 2, 4):
+    if fingerprint is None:
         return False
     # Reuse the converter's complete schema check only on the recovery path.
     from convert import _fingerprint_problem
-    return _fingerprint_problem(fingerprint) is None
+    return _fingerprint_problem(fingerprint) is None and fingerprint.get("version") not in SELECTION_FORMATS
 
 
 def load_manifest(temp_dir):

@@ -12,7 +12,7 @@
 [![Sitio web · translate.dyu.sh/en](https://img.shields.io/badge/Sitio%20web-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guía en inglés](https://img.shields.io/badge/Gu%C3%ADa%20en%20ingl%C3%A9s-48698b)](docs/guide.md)
 
 `translate-book` es un proyecto de código abierto que incluye una Agent Skill y herramientas de línea de comandos (CLI) para traducir libros enteros con IA.<br>
-Importa un archivo EPUB, PDF, DOCX o Markdown. Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
+Importa un libro en EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown u [otro formato compatible](docs/guide.md#input-formats). Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
 
 <p>
 <a href="https://translate.dyu.sh/en/demo/alice/">
@@ -58,7 +58,7 @@ Con las [herramientas de línea de comandos](scripts/), usa `convert.py` para di
 
 - **Retoma la traducción donde la dejaste.** El progreso se guarda por fragmento. Al reanudar el trabajo, el agente puede reutilizar las traducciones que siguen siendo válidas.
 - **Cambia un nombre en varios capítulos.** Guarda los nombres y términos en un glosario compartido. Si cambias la traducción de una entrada, puedes ver a qué fragmentos afecta antes de volver a traducirlos.
-- **Conserva algunas secciones en el idioma original.** Puedes pedirle al agente que traduzca el cuerpo del libro y deje en inglés la página de derechos de autor y el índice alfabético. [La detección de secciones varía según el formato](docs/guide.md#sections).
+- **Conserva algunas secciones en el idioma original.** Puedes pedirle al agente que traduzca el cuerpo del libro y deje en inglés la página de derechos de autor y el índice alfabético. [Esta opción solo está disponible para EPUB, PDF, DOCX y Markdown](docs/guide.md#sections).
 - **Prepara los PDF complejos.** Los documentos escaneados requieren reconocimiento óptico de caracteres (OCR). Si hay tablas o ecuaciones complejas, primero [convierte el PDF a Markdown](docs/guide.md#convert) con una herramienta que reconozca la estructura de la página. La maquetación puede cambiar.
 
 ## Ejemplos de la comunidad

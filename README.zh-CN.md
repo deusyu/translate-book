@@ -12,7 +12,7 @@
 [![官网 · translate.dyu.sh](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-translate.dyu.sh-97b8dc?labelColor=18263a)](https://translate.dyu.sh/) [![使用指南](https://img.shields.io/badge/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97-48698b)](docs/guide.zh-CN.md)
 
 `translate-book` 提供开源的 Agent Skill 和 CLI 工具，让你用 AI 翻译整本书。<br>
-导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
+支持 EPUB、MOBI、AZW3、PDF、DOCX、TXT、Markdown 等[输入格式](docs/guide.zh-CN.md#input-formats)。你可以在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
 
 <p>
 <a href="https://translate.dyu.sh/demo/alice/">
@@ -57,7 +57,7 @@ npx skills add deusyu/translate-book
 
 - **中断后接着译。** 工具会逐块记录进度。重新运行时，仍然有效的译文可以直接复用。
 - **统一全书译名。** 人名和地名可以记在同一份术语表里。改了译名，先看看哪些分块受影响，再决定重译哪些。
-- **保留部分原文。** 可以要求“翻译正文，版权页和索引保留英文”。[选译规则](docs/guide.zh-CN.md#sections)说明不同格式如何识别章节。
+- **保留部分原文。** 可以要求“翻译正文，版权页和索引保留英文”。[选译](docs/guide.zh-CN.md#sections)仅适用于 EPUB、PDF、DOCX 和 Markdown。
 - **处理复杂 PDF。** 扫描件需要 OCR，公式或表格密集的书可以先[解析为 Markdown](docs/guide.zh-CN.md#convert)。转换后版式可能变化。
 
 ## 社区案例

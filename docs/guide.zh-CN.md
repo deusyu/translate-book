@@ -2,7 +2,7 @@
 
 [← 返回项目首页](../README.zh-CN.md) · [English](guide.md) · **简体中文** · [日本語](guide.ja.md)
 
-- [工作原理](#overview) · [功能特性](#features) · [前置要求](#requirements) · [安装](#install)
+- [工作原理](#overview) · [功能特性](#features) · [输入格式](#input-formats) · [前置要求](#requirements) · [安装](#install)
 - [翻译一本书](#usage) · [选择性翻译](#sections) · [输出文件](#outputs) · [兼容性](#compatibility) · [测试](#testing)
 - [流程详解](#pipeline) · [项目结构](#structure) · [常见问题](#troubleshooting) · [后续规划](#roadmap)
 
@@ -11,7 +11,7 @@
 ## 工作原理
 
 ```
-输入文件 (PDF/DOCX/EPUB/Markdown)
+输入文件（电子书、文档、纯文本或 Markdown）
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
@@ -46,7 +46,28 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **双语对照页（可选）** — 如果第一次转换时就提出要双语版，导出时会多生成一份 `book_bilingual.html`，方便逐段核对原文和译文。
 - **命令与书籍数据分离** — Skill 将书籍路径、书名和正文写入文件，脚本从文件读取，命令中只保留固定内容。
 - **翻译语言** — 可指定目标语言代码，如 zh、en、ja、ko、fr、de、es、it，也可加上地区，如 zh-TW、pt-BR。
-- **输入格式** — Calibre 负责转换 PDF、DOCX 和 EPUB。Markdown 可以直接导入。遇到公式或表格密集的 PDF，可先用能识别版面的解析器提取 Markdown（见[第一步](#convert)）。
+
+<a id="input-formats"></a>
+
+## 输入格式
+
+下列格式都支持全书翻译和[双语 HTML 对照](#outputs)。只有 EPUB、PDF、DOCX 和 Markdown 支持[保留指定章节的原文](#sections)。
+
+| 来源 | 文件扩展名 |
+|---|---|
+| Kindle 和 Mobipocket | `.mobi`、`.azw`、`.azw3`、`.prc`（仅限 Mobipocket 电子书） |
+| 其他电子书 | `.epub`、`.kepub`、`.fb2`、`.fbz`、`.lit`、`.lrf` |
+| 文档 | `.pdf`、`.docx`、`.odt`、`.rtf` |
+| 纯文本 | `.txt`（UTF-8 编码） |
+| Markdown | `.md`、`.markdown` |
+
+请使用无 DRM 保护的文件。暂不支持 KFX。Markdown 可直接导入，其他格式默认通过 Calibre 和 Pandoc 转换，需要本机的 Calibre 版本能读取源文件。遇到公式或表格密集的 PDF，也可使用[能识别版面的 PDF 解析器](#convert)。
+
+如果 RTF 含有插图，建议先将原文档另存为 DOCX 再导入。即使 RTF 导入成功，Calibre 也可能漏掉插图，或用提示“不支持 WMF”的占位图替代原图。翻译前请对照原文档核对插图。
+
+如果需要可跳转的目录，翻译前请检查 `input.md` 中的标题层级。部分旧版 MOBI 转换后会保留书里的目录页，但章标题可能变成普通段落。
+
+> 把 `book.mobi` 翻译成中文，同时生成双语 HTML 对照页。
 
 <a id="requirements"></a>
 
@@ -315,6 +336,8 @@ HTML → Markdown 这一步还会按结构清理 Calibre 的标记。EPUB 脚注
 
 默认工作目录是当前目录下的 `{book_name}_temp/`，其中 `{book_name}` 只保留文件名里的字母、数字、`.`、`_` 和 `-`，因此这个路径放进 shell 命令也安全。如果要换父目录，可使用 `--temp-root /path/to/work`；叶子目录名仍保持 `{book_name}_temp/`，父目录路径只能含字母、数字、`.`、`_`、`-` 和 `/`。两个文件名化简后得到同一个 temp 目录名时，靠目录一创建就写入的 `source_fingerprint.json` 区分两本书：后一本会被拒绝，需要换一个 `--temp-root`。还没转换出任何东西就失败的运行会撤回这份指纹，所以改正设置后重跑不会被拒绝。旧版本按原始文件名命名的 temp 目录，能确认是同一本书时会改名为新名称，否则原样保留。
 
+TXT 中的 Markdown 标记会按纯文本处理。即使 `book.txt` 和 `book.md` 的内容完全相同，也请用 `--temp-root` 为两者指定不同的工作目录。
+
 Skill 从不把书的路径写进命令。agent 先写好 `translate-book-request.json`（键为 `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`），再运行 `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`；转换成功后 `convert.py` 在 `<temp_dir>/request.json` 保留一份副本（`bilingual` 只在为 true 时写入，没有这个字段就是 false），请求文件内容仍与读取时相同才删除它。手动运行时，上面的位置参数写法照常可用。
 
 手动运行时，在 PDF、EPUB、DOCX 或 Markdown 输入路径后加 `--preserve-sections cover titlepage copyright contents preface acknowledgments index`，只列出要保留的类别。请求文件用数组，例如 `"preserve_sections": ["contents", "index"]`。在 EPUB 中，封面包含有标记的封底，扉页包含半扉页，版权页包含出版及许可说明，前言包含序言，不含导论。选译不能与删除页码的选项同时使用。
@@ -492,7 +515,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | 构建后发现少量译文需要修改 | 改对应的 `output_chunkNNNN.md` 而不是 `output.md`，再重跑 `merge_and_build.py`（见[第三步](#build)） |
 | 修改标题、模板或图片后输出未更新 | 先运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`，再重跑 `merge_and_build.py` |
 | `--delete-outputs` 留下了文件并以错误退出 | 它只删构建记录过、而且此后没改过的成品，留下的每个文件都会说明原因。请自己删除或移走这些文件，再运行一次 |
-| 想去掉 PDF 正文中的页码 | 用 Calibre 全译 PDF 时，会自动删除递增的页码序列，保留年份等零散数字。EPUB 和 DOCX 默认保留独立数字行。用 Calibre 全译时，`--detect-page-numbers` 可为 EPUB 或 DOCX 开启页码检测，`--strip-page-numbers` 会删除所有纯数字行，包括年份和章节编号。使用任一参数时请换一个 `--temp-root`。选译禁用这两个参数，保留提取结果中的独立数字行。Calibre 在提取时可能已删去部分页码。 |
+| 想去掉 PDF 正文中的页码 | 只有用 Calibre 全译 PDF 时，才会自动删除递增的页码序列，保留年份等零散数字。其他格式默认保留独立数字行。用 Calibre 全译时，`--detect-page-numbers` 可为其他格式开启页码检测，`--strip-page-numbers` 会删除所有纯数字行，包括年份和章节编号。使用任一参数时请换一个 `--temp-root`。选译禁用这两个参数，保留提取结果中的独立数字行。Calibre 在提取时可能已删去部分页码。 |
 | `output.md exists but manifest invalid` | 旧输出已过时 — 脚本会自动删除并重新合并 |
 | `Glossary upgrade rejected: duplicate source` | v2 不允许两个术语共用同一个 source/alias 表面词。手工编辑 `glossary.json` 消歧（例如把一个 source 从 `Apple` 改为 `Apple (Inc.)`）后重新加载。 |
 | 在 macOS 的 Codex 沙箱里导出 PDF | 构建默认把 Calibre 配置留在临时工作目录，保留你显式指定的路径。纯文字书可用同一套 Calibre 自带的 `calibre-debug` 和 Qt 离屏排版，分页可能不同，PDF 不带章节书签。含图片、表格或 MathML 的书仍需 WebEngine。如果看到 `.pdf: FAILED (macOS sandbox)`，在允许访问图形服务的桌面环境中沿用原临时目录重新构建即可，无需重新翻译。 |

@@ -291,6 +291,12 @@ class CleanCalibreMarkersTests(unittest.TestCase):
         self.assertNotIn(":::", cleaned)
         self.assertEqual(digit_lines(cleaned), ["4", "1", "2", "3", "4"])
 
+    def test_superscript_note_numbers_survive_with_or_without_page_detection(self):
+        text = "Chapter\n\n¹\n\nText."
+        for detect in (False, True):
+            with self.subTest(detect=detect):
+                self.assertEqual(convert.clean_calibre_markers(text, detect_page_numbers=detect), text)
+
     def test_strip_page_numbers_flag_restores_legacy(self):
         content = "\n".join(
             [
@@ -999,6 +1005,13 @@ class ConvertFootnotesInvariantTests(unittest.TestCase):
 
 
 class PrepareCalibreHtmlTests(unittest.TestCase):
+    def test_pre_protection_is_opt_in_and_only_wraps_plain_text(self):
+        nested = '<pre><code>    code</code></pre><pre><i>Formatted</i></pre>'
+        source = '<pre class="calibre">  a &lt; b\n    c</pre>' + nested
+        self.assertEqual(convert.prepare_calibre_html(source), source)
+        self.assertEqual(convert.prepare_calibre_html(source, protect_pre=True),
+                         '<pre class="calibre"><code>  a &lt; b\n    c</code></pre>' + nested)
+
     def test_drops_the_contents_page_list_and_landmarks_navs(self):
         html = (
             '<p>Before.</p>'
@@ -1718,8 +1731,8 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
 
         calls = []
 
-        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, epub=False):
-            self.assertEqual(epub, filename.endswith(".epub"))
+        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, input_extension=None):
+            self.assertEqual(input_extension, Path(filename).suffix.lower())
             calls.append(detect_page_numbers)
             Path(md_file).write_text("# Title\n\nBody text.\n", encoding="utf-8")
             return True
@@ -1744,6 +1757,8 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
         self.assertTrue(self._detect_flag("book.pdf"))
         self.assertFalse(self._detect_flag("book.epub"))
         self.assertFalse(self._detect_flag("book.docx"))
+        self.assertFalse(self._detect_flag("book.mobi"))
+        self.assertFalse(self._detect_flag("book.TXT"))
 
     def test_flag_enables_detection_for_epub(self):
         self.assertTrue(self._detect_flag("book.epub", "--detect-page-numbers"))
@@ -2514,6 +2529,329 @@ class MarkdownInputEndToEndTests(unittest.TestCase):
             self.assertFalse((workdir / "blank_temp" / "input.md").exists())
 
 
+class WholeBookInputTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+
+    def _convert_html(self, ext, body):
+        work = Path(tempfile.mkdtemp(dir=self.root))
+        book = work / ("book." + ext)
+        book.write_bytes(b"book")
+        cache = work / "book_temp"
+        cache.mkdir()
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(book, "zh")))
+        (cache / "input.html").write_text('<html><body><div class="calibre">' + body + '</div></body></html>',
+                                         encoding="utf-8")
+        result = process_guard.run_script("convert.py", book, "--bilingual", cwd=work)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        chunks = [p.read_text(encoding="utf-8") for p in sorted(cache.glob("chunk*.md"))]
+        return (cache / "input.md").read_text(encoding="utf-8"), chunks
+
+    @process_guard.needs("pandoc")
+    def test_title_pages_reach_the_markdown_and_chunks(self):
+        body = ('<section type="halftitlepage"><p>Half title</p></section>'
+                '<section type="titlepage"><h1>Real title</h1><p>By Author</p></section>'
+                '<p>First chapter</p>')
+        for ext in ("kepub", "azw3", "mobi"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                for text in (md, "".join(chunks)):
+                    for phrase in ("Half title", "Real title", "By Author", "First chapter"):
+                        self.assertEqual(text.count(phrase), 1)
+
+    @process_guard.needs("pandoc")
+    def test_indented_paragraphs_remain_separate_bilingual_blocks(self):
+        pads = ["&nbsp;" * 4, "\u3000\u3000", "&nbsp; &nbsp; "]
+        body = "".join(f"<p>{pads[n % 3]}Paragraph {n}.</p>" for n in range(19))
+        for ext in ("txt", "mobi", "azw3", "fb2", "rtf"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(md.strip().split("\n\n"), [f"Paragraph {n}." for n in range(19)])
+                self.assertEqual("".join(chunks).count("<!-- tb:"), 19)
+
+    @process_guard.needs("pandoc")
+    def test_indent_cleanup_preserves_code_and_escapes_literal_markdown(self):
+        md, _ = self._convert_html("txt", '<p>&nbsp;&nbsp;&nbsp;&nbsp;# Literal&nbsp; text</p>'
+                                   '<p>&nbsp;&nbsp;&nbsp;&nbsp;::: Intro</p><p>---</p>'
+                                   '<pre><code>    indented code</code></pre>')
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p># Literal text</p>", html.stdout)
+        self.assertIn("<p>::: Intro</p>", html.stdout)
+        self.assertIn("<p>---</p>", html.stdout)
+        self.assertIn("<pre><code>    indented code", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_nonbreaking_spaces_cannot_turn_prose_into_lists_or_headings(self):
+        body = ('<p><i>&nbsp;&nbsp;&nbsp;&nbsp;Italic opening</i> then prose.</p>'
+                '<p><strong><em>&nbsp;Nested&nbsp;</em>bold&nbsp;</strong>text.</p>'
+                '<p>Before<i>&nbsp;between&nbsp;</i>after.</p>'
+                '<p>5.&nbsp;Fifth rule.</p><p>7.&nbsp;Seventh rule.</p>'
+                '<p>-&nbsp;Hello?</p><p><b>&nbsp;</b>#&nbsp;hashtag</p>'
+                '<p>---&nbsp;</p><p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>')
+        for ext in ("azw3", "mobi", "kepub"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 1)
+                self.assertIn("Keep `a\u00a0b`.", md)
+                self.assertEqual(md.count("a\u00a0b"), 2)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                self.assertIn("<pre><code>  a", html.stdout)
+                for line in ("<em>Italic opening</em> then prose.", "<strong><em>Nested</em> bold</strong> text.",
+                             "Before <em>between</em> after.", "5. Fifth rule.", "7. Seventh rule.",
+                             "- Hello?", "# hashtag", "---"):
+                    self.assertIn(f"<p>{line}</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_wrapped_padding_cannot_hide_a_markdown_list_marker(self):
+        body = ('<p>&nbsp;\n- Hello there.</p><p>&nbsp;\n5. Five</p><p>&nbsp;\n7. Seven</p>'
+                '<p>Soft\nwrap.</p><p>Hard<br/>break.</p><ol><li>Real list.</li></ol>')
+        for ext in ("azw3", "kepub"):
+            with self.subTest(ext=ext):
+                md, _ = self._convert_html(ext, body)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                for line in ("- Hello there.", "5. Five", "7. Seven", "Soft wrap."):
+                    self.assertIn(f"<p>{line}</p>", html.stdout)
+                self.assertIn("Hard<br", html.stdout)
+                self.assertIn("<li>Real list.</li>", html.stdout)
+                self.assertEqual(html.stdout.count("<li>"), 1)
+
+    @process_guard.needs("pandoc")
+    def test_wrapped_padding_inside_emphasis_preserves_dialogue(self):
+        body = ('<p><i>&nbsp;\n- Hello</i> she said.</p>'
+                '<p><b>&nbsp;\n+ More</b> he added.</p>'
+                '<p><strong><em>&nbsp;\n- Nested</em> dialogue.</strong></p>'
+                '<p>---\n&nbsp;</p><p><i>Hard<br/>break</i></p>')
+        md, _ = self._convert_html("azw3", body)
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p><em>- Hello</em> she said.</p>", html.stdout)
+        self.assertIn("<p><strong>+ More</strong> he added.</p>", html.stdout)
+        self.assertIn("<p><strong><em>- Nested</em> dialogue.</strong></p>", html.stdout)
+        self.assertIn("<p>---</p>", html.stdout)
+        self.assertIn("<em>Hard<br", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_fb2_scene_breaks_keep_their_text_without_starting_chapters(self):
+        scenes = '<h5 class="subtitle">* * *</h5><p>Scene.</p>' * 5
+        body = "".join(f"<h1>{n}</h1><p>Chapter.</p>{scenes}" for n in range(1, 11))
+        body += '<h5>⁂</h5><h5>夜 · 2</h5><p>Evening.</p>'
+        for ext in ("fb2", "fbz"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 11)
+                self.assertIn("##### 夜 · 2", md)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                self.assertEqual(html.stdout.count("<p>* * *</p>"), 50)
+                self.assertIn("<p>⁂</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_fb2_note_bodies_and_labels_keep_group_headings(self):
+        labels = ("1", "{2}", "Примечание 3", "[ 4 ]", "Note 5")
+        notes = "".join(f"<h2>{label} <br/></h2><p>Body {i}.</p>" for i, label in enumerate(labels))
+        for ext, name in (("fb2", "comments"), ("fbz", "Footnotes"), ("fb2", "notes")):
+            with self.subTest(name=name):
+                body = ('<h1>1</h1><p>Start.</p><hr/>' + f'<h4>{name}</h4><h1>Endnotes</h1>'
+                        '<h1>Part 1</h1>' + notes + '<hr/><h1>Примечание 6</h1><p>After.</p>')
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(re.findall(r"^#+ (.+)$", md, re.M), ["1", "Endnotes", "Part 1", "Примечание 6"])
+                self.assertEqual(len(chunks), 4)
+                for i, label in enumerate(labels):
+                    self.assertIn(f"**{label}** Body {i}.", chunks[2].replace("\\", ""))
+
+    def test_only_fb2_readers_disable_the_generated_contents(self):
+        output = self.root / "result.htmlz"
+        output.write_bytes(b"result")
+        with mock.patch.object(convert, "run_tree", return_value=mock.Mock(returncode=0)) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            for ext in ("FB2", "fbz", "mobi"):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+                self.assertEqual("--no-inline-fb2-toc" in run.call_args.args[0], ext != "mobi")
+
+    @process_guard.needs("pandoc")
+    def test_only_fb2_note_labels_stop_starting_chunks(self):
+        chapters = "".join(f"<h1>{n}</h1><p>Chapter {n}.</p>" for n in range(1, 11))
+        notes = "".join(f'<h1><a id="n{n}"></a>{n} <br/></h1><p>Note text {n}.</p>' for n in range(1, 201))
+        body = (chapters + '<hr/><h4>notes</h4><h1>Footnotes</h1>' + notes +
+                '<p>More detail.</p><img src="images/1.png"/><hr/><h1>11</h1><p>Last chapter.</p>')
+        for ext in ("fb2", "fbz"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 12)
+                self.assertEqual(re.findall(r"^# (.+)$", md, re.M),
+                                 [str(n) for n in range(1, 11)] + ["Footnotes", "11"])
+                for n in range(1, 201):
+                    self.assertIn(f"**{n}** Note text {n}.", chunks[10])
+                self.assertIn("More detail.", chunks[10])
+                self.assertIn("images/1.png", chunks[10])
+
+    @process_guard.needs("pandoc")
+    def test_fb2_note_references_do_not_link_to_numbered_chapters(self):
+        body = ('<h1>1</h1><p>First<a href="#n1"><sup>[1]</sup></a> and '
+                'again<a href="#n1"><sup><sup>[1]</sup></sup></a>.</p>'
+                '<hr/><h4>notes</h4><h1 id="n1">1</h1><p>Note.</p>')
+        md, _ = self._convert_html("fb2", body)
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p>First[1] and again[1].</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_fb2_notes_without_a_title_keep_the_body_label_and_long_numbers(self):
+        md, chunks = self._convert_html("fb2", "<h4>notes</h4><h1>10000</h1><p>Last note.</p>")
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("#### notes", md)
+        self.assertIn("**10000** Last note.", md)
+
+    def test_whole_book_formats_accept_bilingual_but_not_selection_or_pdf_parsers(self):
+        for ext in ("mobi", "azw", "azw3", "prc", "kepub", "fb2", "fbz", "lit", "lrf", "odt", "rtf", "txt"):
+            with self.subTest(ext=ext):
+                book = self.root / ("book." + ext.upper())
+                book.write_bytes(b"book")
+                data = {"input": str(book), "bilingual": True, "preserve_sections": []}
+                request = convert._check_request(data)
+                self.assertTrue(convert.check_stored_request(request)["bilingual"])
+                self.assertNotIn("preserve_sections", request)
+                identity = convert.run_identity(book, "zh")
+                self.assertEqual(identity["input_extension"], "." + ext)
+                self.assertIsNone(convert._fingerprint_problem(identity))
+                self.assertIsNotNone(convert._fingerprint_problem(dict(identity, parser="marker")))
+                self.assertIsNotNone(convert._fingerprint_problem(dict(identity, reader_rules=True)))
+                for check in (convert._check_request, convert.check_stored_request):
+                    with self.assertRaisesRegex(ValueError, "preserve_sections only supports"):
+                        check(dict(request, preserve_sections=["index"]))
+                    with self.assertRaisesRegex(ValueError, "only reads PDF"):
+                        check(dict(request, parser="marker"))
+
+    def test_same_bytes_use_different_caches_for_plain_text_and_markdown(self):
+        text, md = self.root / "note.txt", self.root / "note.md"
+        md.write_text("# Heading\n", encoding="utf-8")
+        text.symlink_to(md)
+        cache = self.root / "note_temp"
+        cache.mkdir()
+        (cache / "input.md").write_text("Body")
+        plain = convert.run_identity(text, "zh")
+        markdown = convert.run_identity(md, "zh")
+        for stored, other in ((plain, markdown), (markdown, plain)):
+            (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(stored))
+            self.assertEqual(convert.check_source_cache(cache, stored), (None, None))
+            status, reason = convert.check_source_cache(cache, other)
+            self.assertEqual(status, "mismatch")
+            self.assertIn("input format", reason)
+
+    def test_new_readers_do_not_reuse_chunks_from_before_the_heading_and_space_fixes(self):
+        book = self.root / "book.fb2"
+        book.write_bytes(b"book")
+        cache = self.root / "book_temp"
+        cache.mkdir()
+        (cache / "input.md").write_text("# 1")
+        identity = convert.run_identity(book, "zh")
+        for rules in (1, 2, 3):
+            previous = dict(identity, reader_rules=rules)
+            (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(previous))
+            status, reason = convert.check_source_cache(cache, identity)
+            self.assertEqual(status, "unknown")
+            self.assertIn("reader rules", reason)
+
+    def test_rtf_picture_check_counts_references_and_excludes_fallback_copies(self):
+        book = self.root / "book.rtf"
+        html = self.root / "index.html"
+        shape = rb"{\*\shppict{\pict\pngblip 00}}"
+        fallback = rb"{\nonshppict{\pict\wmetafile8 00}}"
+        plain = rb"{\pict\pngblip 00}"
+        for source, images, warning in ((shape, 0, True), (plain + shape, 1, True),
+                                        (shape + fallback, 1, False), (plain * 2, 2, False),
+                                        (fallback, 0, True), (fallback, 1, False),
+                                        (rb"Literal \\shppict", 0, False)):
+            with self.subTest(source=source):
+                book.write_bytes(rb"{\rtf1 " + source + b"}")
+                html.write_text('<img src="same.png"/>' * images)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    convert._check_rtf_pictures(book, html)
+                self.assertEqual("Warning:" in out.getvalue(), warning)
+                if warning:
+                    self.assertIn("DOCX", out.getvalue())
+
+    def test_calibre_wmf_failure_warns_even_on_successful_rtf_conversion(self):
+        output = self.root / "result.htmlz"
+        output.write_bytes(b"result")
+        failure = "Failed to convert WMF image '0001.wmf'"
+        for ext, stdout, stderr in (("RTF", failure, ""), ("rtf", "", failure), ("mobi", failure, "")):
+            result = mock.Mock(returncode=0, stdout=stdout, stderr=stderr)
+            out = io.StringIO()
+            with mock.patch.object(convert, "run_tree", return_value=result), contextlib.redirect_stdout(out):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+            if ext.lower() == "rtf":
+                self.assertIn("WMF", out.getvalue())
+                self.assertIn("DOCX", out.getvalue())
+            else:
+                self.assertNotIn("Warning:", out.getvalue())
+
+    def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
+        book = self.root / "book.TXT"
+        output = self.root / "result.htmlz"
+        book.write_text("# Literal **text**\n\n中文", encoding="utf-8-sig")
+        with mock.patch.object(convert, "run_tree", return_value=mock.Mock(returncode=0)) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            output.write_bytes(b"result")
+            self.assertTrue(convert.convert_to_htmlz(str(book), str(output), "ebook-convert"))
+            self.assertEqual(run.call_args.args[0][3:],
+                             ["--formatting-type", "plain", "--input-encoding", "utf-8"])
+            for data, message in ((b"\xff", "UTF-8"), (b"a\0b", "NUL"), (b" \n", "no content")):
+                book.write_bytes(data)
+                out = io.StringIO()
+                with self.subTest(data=data), contextlib.redirect_stdout(out):
+                    self.assertFalse(convert.convert_to_htmlz(str(book), str(output), "ebook-convert"))
+                    self.assertIn(message, out.getvalue())
+            run.assert_called_once()
+
+    @process_guard.needs("pandoc")
+    def test_mobi_request_uses_calibre_and_cli_resumes_the_bilingual_split(self):
+        book = self.root / "Book.MoBi"
+        book.write_bytes(b"sample")
+        request = self.root / convert.REQUEST_FILE_NAME
+        request.write_text(json.dumps({"input": str(book), "temp_root": str(self.root), "bilingual": True}))
+
+        def calibre(cmd, timeout):
+            executable, source, htmlz = cmd
+            self.assertEqual(executable, "ebook-convert")
+            self.assertEqual(Path(source).name, book.name)
+            self.assertNotEqual(Path(source), book)
+            with zipfile.ZipFile(htmlz, "w") as z:
+                z.writestr("index.html", '<p>First</p><p>第二段</p><img src="images/000.jpg">')
+                z.writestr("images/000.jpg", b"picture")
+            return mock.Mock(returncode=0)
+
+        with process_guard.library_processes("pandoc"), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(convert, "find_calibre_convert", return_value="ebook-convert"), \
+                mock.patch.object(convert, "run_tree", side_effect=calibre) as run:
+            with mock.patch.object(sys, "argv", ["convert.py", "--request", str(request)]):
+                convert.main()
+            cache = self.root / "Book_temp"
+            self.assertTrue(convert.load_stored_request(cache)["bilingual"])
+            chunk = cache / "chunk0001.md"
+            content = chunk.read_text(encoding="utf-8")
+            self.assertIn("<!-- tb:0001.001 -->", content)
+            self.assertIn("第二段", content)
+            self.assertIn("images/000.jpg", content)
+            self.assertEqual((cache / "images/000.jpg").read_bytes(), b"picture")
+            with mock.patch.object(sys, "argv", ["convert.py", str(book), "--temp-root", str(self.root)]):
+                convert.main()
+            run.assert_called_once()
+            self.assertEqual(chunk.read_text(encoding="utf-8"), content)
+
+    def test_empty_extraction_does_not_record_a_bilingual_split(self):
+        md = self.root / "input.md"
+        md.write_text("  \n")
+        with self.assertRaisesRegex(ValueError, "no content"):
+            convert._do_split_and_manifest(str(self.root), str(md), 6000, bilingual=True)
+        self.assertFalse((self.root / "bilingual.json").exists())
+        self.assertFalse((self.root / "manifest.json").exists())
+
+
 class CalibreHtmlzLocationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2801,13 +3139,13 @@ class StoreRequestTests(unittest.TestCase):
         convert.store_request(str(self.temp_dir), str(path), request or self.request, read_from)
 
     def test_only_a_request_convert_stored_is_read_back(self):
-        full = dict(self.request, temp_root="work/a", cover="/books/c.png", parser="marker",
+        full = dict(self.request, input="/books/a.pdf", temp_root="work/a", cover="/books/c.png", parser="marker",
                     target_lang="pt-BR")
         for data in (self.request, full):
             self.assertEqual(convert.check_stored_request(data), data)
         bad = [[], None, {}, dict(self.request, parser_args=[]), dict(self.request, extra=1),
                dict(self.request, input="a.epub"), dict(self.request, input=7),
-               dict(self.request, input="/books/a.txt"), dict(self.request, target_lang="zh_TW"),
+               dict(self.request, input="/books/a.kfx"), dict(self.request, target_lang="zh_TW"),
                dict(self.request, target_lang=None), dict(self.request, temp_root="../x"),
                dict(self.request, temp_root=""), dict(self.request, cover="c.png"),
                dict(self.request, cover="/books/c.txt"), dict(self.request, cover=7),

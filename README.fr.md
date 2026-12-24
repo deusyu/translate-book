@@ -12,7 +12,7 @@
 [![Site web · translate.dyu.sh/en](https://img.shields.io/badge/Site%20web-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guide en anglais](https://img.shields.io/badge/Guide%20en%20anglais-48698b)](docs/guide.md)
 
 `translate-book` est un projet open source qui propose un Agent Skill et des outils en ligne de commande (CLI) pour traduire des livres entiers avec l’IA.<br>
-Importez un fichier EPUB, PDF, DOCX ou Markdown. Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
+Importez un livre au format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou dans un [autre format pris en charge](docs/guide.md#input-formats). Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
 
 <p>
 <a href="https://translate.dyu.sh/en/demo/alice/">
@@ -58,7 +58,7 @@ Parmi les [outils en ligne de commande](scripts/), `convert.py` découpe le livr
 
 - **Reprendre après une interruption.** L’outil suit la progression segment par segment. À la reprise, il peut réutiliser les traductions encore valides.
 - **Harmoniser les noms d’un chapitre à l’autre.** Les noms et les termes sont réunis dans un glossaire commun. Si vous modifiez une entrée, vous pouvez voir quels segments sont concernés avant de les retraduire.
-- **Garder certaines sections dans la langue d’origine.** Vous pouvez demander de traduire le corps du texte et de laisser la page de copyright et l’index en anglais. [La détection des sections dépend du format](docs/guide.md#sections).
+- **Garder certaines sections dans la langue d’origine.** Vous pouvez demander de traduire le corps du texte et de laisser la page de copyright et l’index en anglais. [Cette option est réservée aux formats EPUB, PDF, DOCX et Markdown](docs/guide.md#sections).
 - **Traiter les PDF complexes.** Les documents numérisés nécessitent une reconnaissance optique de caractères (OCR). Si le livre contient beaucoup de tableaux ou de formules, vous pouvez d’abord le [convertir en Markdown](docs/guide.md#convert) avec un outil qui analyse la mise en page. Celle-ci peut changer lors de la conversion.
 
 ## Exemples de la communauté

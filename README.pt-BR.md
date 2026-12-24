@@ -12,7 +12,7 @@
 [![Site · translate.dyu.sh/en](https://img.shields.io/badge/Site-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guia em inglês](https://img.shields.io/badge/Guia%20em%20ingl%C3%AAs-48698b)](docs/guide.md)
 
 O `translate-book` é um projeto de código aberto que reúne uma Agent Skill e ferramentas de linha de comando (CLI) para traduzir livros inteiros com IA.<br>
-Importe um arquivo EPUB, PDF, DOCX ou Markdown. Compare a tradução com o original, parágrafo por parágrafo, em uma página HTML bilíngue ou exporte a tradução em EPUB, Word ou PDF.
+Importe um livro em EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou [outro formato compatível](docs/guide.md#input-formats). Compare a tradução com o original, parágrafo por parágrafo, em uma página HTML bilíngue ou exporte a tradução em EPUB, Word ou PDF.
 
 <p>
 <a href="https://translate.dyu.sh/en/demo/alice/">
@@ -58,7 +58,7 @@ Com as [ferramentas de linha de comando](scripts/), você pode dividir o livro e
 
 - **Continue de onde parou.** O progresso é salvo por trecho. Ao retomar o trabalho, o agente pode reaproveitar as traduções que continuam válidas.
 - **Altere um nome em vários capítulos.** Mantenha os nomes e termos em um glossário compartilhado. Ao mudar a tradução de uma entrada, você pode conferir quais trechos serão afetados antes de traduzi-los de novo.
-- **Mantenha algumas seções no idioma original.** Você pode pedir ao agente que traduza o corpo do livro e mantenha a página de direitos autorais e o índice remissivo em inglês. [A identificação das seções varia conforme o formato](docs/guide.md#sections).
+- **Mantenha algumas seções no idioma original.** Você pode pedir ao agente que traduza o corpo do livro e mantenha a página de direitos autorais e o índice remissivo em inglês. [Esta opção está disponível apenas para EPUB, PDF, DOCX e Markdown](docs/guide.md#sections).
 - **Prepare PDFs complexos.** Documentos digitalizados precisam de reconhecimento óptico de caracteres (OCR). Se houver tabelas ou equações complexas, primeiro [converta o PDF para Markdown](docs/guide.md#convert) com uma ferramenta que reconheça a estrutura da página. A diagramação pode mudar.
 
 ## Exemplos da comunidade

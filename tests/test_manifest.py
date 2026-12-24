@@ -189,7 +189,8 @@ class PreservedIdsTests(unittest.TestCase):
 
     def test_only_preservation_lookup_tolerates_a_damaged_full_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for identity in (self.SOURCE, self.FULL, dict(self.FULL, version=4)):
+            mobi = dict(self.FULL, version=8, path="/books/book.mobi", input_extension=".mobi", reader_rules=4)
+            for identity in (self.SOURCE, self.FULL, dict(self.FULL, version=4), mobi):
                 Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))
                 for damaged in (self.BROKEN.encode(), b"", b'{"chunks":', b'\xff'):
                     with self.subTest(version=identity.get("version"), manifest=damaged):
@@ -207,6 +208,11 @@ class PreservedIdsTests(unittest.TestCase):
                              chunk_size=6000, preservation_digest="cd" * 32)
             docx = dict(selective, version=5, path="/books/book.docx", section_rules=2)
             for identity in (None, {"version": 2}, selective, docx, dict(self.FULL, version=3),
+                             dict(self.FULL, version=8, input_extension=".mobi"),
+                             dict(self.FULL, version=8, input_extension=".mobi", reader_rules=1),
+                             dict(self.FULL, version=8, input_extension=".mobi", reader_rules=2),
+                             dict(self.FULL, version=8, input_extension=".mobi", reader_rules=3),
+                             dict(self.FULL, version=8, input_extension=".md", reader_rules=4),
                              dict(self.FULL, preserve_sections=["cover"]), dict(self.FULL, version=99)):
                 if identity is not None:
                     Path(tmp, "source_fingerprint.json").write_text(json.dumps(identity))

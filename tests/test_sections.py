@@ -242,7 +242,7 @@ class PandocSectionTests(unittest.TestCase):
             html.write_text("<html><body>" + body + "</body></html>", encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(convert.convert_html_to_markdown(
-                    str(html), str(md), detect_page_numbers=False, epub=not selected,
+                    str(html), str(md), detect_page_numbers=False, input_extension=".epub",
                     selection=(selected, spans) if selected else None))
             clean = md.read_text(encoding="utf-8")
         self.assertNotIn("TBSECTION", clean)

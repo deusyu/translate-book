@@ -12,7 +12,7 @@
 [![Website · translate.dyu.sh/en](https://img.shields.io/badge/Website-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guide](https://img.shields.io/badge/Guide-48698b)](docs/guide.md)
 
 `translate-book` is an open-source Agent Skill and CLI toolkit for translating entire books with AI.<br>
-Start with an EPUB, PDF, DOCX or Markdown file. Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
+Import EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown or [another supported format](docs/guide.md#input-formats). Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
 
 <p>
 <a href="https://translate.dyu.sh/en/demo/alice/">
@@ -58,7 +58,7 @@ Use the [CLI tools](scripts/) to split the book with `convert.py` and identify c
 
 - **Pick up where you left off.** Progress is saved per chunk. A new run can reuse translations that are still valid.
 - **Revise a name across chapters.** Keep names and terms in a shared glossary. When you change an entry, you can see which chunks it affects before translating them again.
-- **Keep selected sections in the original language.** Ask to translate the main text and leave the copyright page and index in English. [Section detection varies by format](docs/guide.md#sections).
+- **Keep selected sections in the original language.** Ask to translate the main text and leave the copyright page and index in English. [Available for EPUB, PDF, DOCX and Markdown](docs/guide.md#sections).
 - **Handle complex PDFs.** Scans need OCR. For dense tables or equations, [convert to Markdown](docs/guide.md#convert) with a layout-aware parser first. Page layout can change.
 
 ## Community examples

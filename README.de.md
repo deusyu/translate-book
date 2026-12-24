@@ -12,7 +12,7 @@
 [![Website · translate.dyu.sh/en](https://img.shields.io/badge/Website-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Anleitung auf Englisch](https://img.shields.io/badge/Anleitung%20auf%20Englisch-48698b)](docs/guide.md)
 
 Das Open-Source-Projekt `translate-book` bietet einen Agent Skill und CLI-Tools, mit denen du ganze Bücher mit KI übersetzen kannst.<br>
-Importiere eine EPUB-, PDF-, DOCX- oder Markdown-Datei. Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
+Importiere ein Buch im Format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown oder in einem [weiteren unterstützten Format](docs/guide.md#input-formats). Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
 
 <p>
 <a href="https://translate.dyu.sh/en/demo/alice/">
@@ -59,7 +59,7 @@ Nutze die [CLI-Werkzeuge](scripts/), um das Buch mit `convert.py` in Textblöcke
 
 - **Nach einer Pause weiterarbeiten.** Der Fortschritt wird für jeden Textblock einzeln gespeichert. Beim nächsten Durchlauf lassen sich noch gültige Übersetzungen wiederverwenden.
 - **Namen kapitelübergreifend ändern.** Halte Namen und Fachbegriffe in einem gemeinsamen Glossar fest. Wenn du einen Eintrag änderst, kannst du vor der erneuten Übersetzung prüfen, welche Textblöcke betroffen sind.
-- **Einzelne Abschnitte im Original belassen.** Bitte den Agenten zum Beispiel, den Haupttext zu übersetzen und die Seite mit den Urheberrechtshinweisen sowie das Register auf Englisch zu belassen. [Wie Abschnitte erkannt werden, hängt vom Dateiformat ab](docs/guide.md#sections).
+- **Einzelne Abschnitte im Original belassen.** Bitte den Agenten zum Beispiel, den Haupttext zu übersetzen und die Seite mit den Urheberrechtshinweisen sowie das Register auf Englisch zu belassen. [Diese Funktion ist nur für EPUB, PDF, DOCX und Markdown verfügbar](docs/guide.md#sections).
 - **Komplexe PDFs vorbereiten.** Für Scans brauchst du eine Texterkennung (OCR). Bei umfangreichen Tabellen oder vielen Formeln solltest du die Datei zuerst mit einem Parser, der das Seitenlayout berücksichtigt, [in Markdown umwandeln](docs/guide.md#convert). Dabei kann sich das Layout ändern.
 
 ## Beispiele aus der Community

@@ -1,6 +1,6 @@
 ---
 name: translate-book
-description: Translate books (PDF/DOCX/EPUB/Markdown) into any language using parallel sub-agents. Converts input -> Markdown chunks -> translated chunks -> HTML/DOCX/EPUB/PDF.
+description: Translate DRM-free books (EPUB, MOBI, AZW, AZW3, PRC, KEPUB, FB2, FBZ, LIT, LRF, PDF, DOCX, ODT, RTF, TXT or Markdown) into any language using parallel sub-agents. Export HTML, DOCX, EPUB, PDF and optional bilingual HTML.
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
 metadata: {"openclaw":{"requires":{"bins":["python3","pandoc","ebook-convert"],"anyBins":["calibre","ebook-convert"]},"homepage":"https://github.com/deusyu/translate-book"}}
 ---
@@ -42,7 +42,7 @@ deleted, tell the user and leave that to them.
 
 Determine the following from the user's message:
 
-- **file_path**: Path to the input file (PDF, DOCX, EPUB, or Markdown) — REQUIRED
+- **file_path**: Path to the DRM-free input book — REQUIRED
 - **target_lang**: Target language code (default: `zh`) — e.g. zh, en, ja, ko, fr, de, es, it (Italian), or a code with a region such as zh-TW or pt-BR
 - **concurrency**: Number of parallel sub-agents per batch (default: `8`)
 - **temp_root**: Optional directory in which to create the temp directory
@@ -53,6 +53,14 @@ Determine the following from the user's message:
 - **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
 
 If the file path is not provided, ask the user.
+
+Accept EPUB, PDF, DOCX and Markdown for full books or section preservation.
+For full books also accept MOBI, AZW, AZW3, PRC (Mobipocket books), KEPUB,
+FB2, FBZ, LIT, LRF, ODT, RTF and UTF-8 plain text (TXT). All support
+bilingual HTML. If the user asks to preserve sections in a full-book-only
+format, explain the limit and ask for a supported source or permission to
+translate everything. Never silently drop a section request. KFX and
+DRM-protected files are unsupported.
 
 This skill requires a runtime that can spawn sub-agents from it (Step 4). If yours cannot, tell the user that this skill needs a runtime that can launch sub-agents, and stop. Do not fall back to translating the chunks yourself in this context, one after another or otherwise: a whole book in one context drifts and gets truncated.
 
@@ -231,6 +239,10 @@ already told you that you may install missing tools. Once it is installed,
 run Step 2 again: the temp dir is reused, and the book's title and author are
 kept in `config.txt`.
 
+If `convert.py` warns about missing RTF pictures or a failed WMF conversion,
+tell the user before translating. Suggest checking the illustrations or
+importing a DOCX copy saved from the original document.
+
 For PDFs, Calibre reflows text by coordinate heuristics, which shatters math
 formulas, flattens tables, and interleaves multi-column layouts before
 translation starts. If the PDF is an academic or technical document and a
@@ -282,10 +294,9 @@ have answered, set `parser` in the request to `mineru` or `marker` and run
 Step 2 again. If the document has no inline math, continue.
 
 Only full PDF translation through Calibre uses automatic page-number removal.
-By default EPUB, DOCX
-and Markdown keep every standalone number (chapter, verse or exercise
-numbers). Section preservation is incompatible with the page-number flags.
-Keep the numbers when preserving sections. For full translation only, if an EPUB
+Other formats keep standalone numbers by default, including chapter, verse
+and exercise numbers. Section preservation is incompatible with the page-number flags.
+Keep the numbers when preserving sections. For full translation through Calibre, if a book
 prints its page numbers as text and they show up in the chunks, it has to be
 converted again before translating, in a new temp directory. Tell the user,
 who gets one of two ways: you set `temp_root` in the request to another

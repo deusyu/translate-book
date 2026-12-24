@@ -27,9 +27,9 @@ class SelectionRequestTests(unittest.TestCase):
             self.assertIsNone(convert._fingerprint_problem(identity))
             if expected == 4:
                 self.assertIn("parser", convert._fingerprint_problem(dict(identity, parser="docling")))
-        self.assertIn("2, 3, 4, 5, 6, 7", convert._fingerprint_problem({"version": 17}))
+        self.assertIn("2, 3, 4, 5, 6, 7, 8", convert._fingerprint_problem({"version": 17}))
 
-    def test_all_input_formats_accept_a_selection(self):
+    def test_formats_with_section_readers_accept_a_selection(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))
         for extension in (".pdf", ".docx", ".DOCX", ".md", ".MD", ".markdown", ".MARKDOWN", ".EPUB"):
             source = root / ("book" + extension)

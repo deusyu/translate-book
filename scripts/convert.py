@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-convert.py - Convert PDF/DOCX/EPUB to Markdown chunks via Calibre HTMLZ
+convert.py - Convert e-books and documents to Markdown chunks via Calibre HTMLZ
 Combines the original steps 1-2 into a single script.
 
 Markdown input (.md/.markdown) skips Calibre entirely. Use it for PDFs that
@@ -23,11 +23,12 @@ import errno
 import glob
 import hashlib
 import json
+import mmap
 import re
 import stat
 import unicodedata
 import urllib.parse
-from collections import namedtuple
+from collections import Counter, namedtuple
 from html.parser import HTMLParser
 
 from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION, SELECTION_FORMATS, chunk_file_name,
@@ -44,6 +45,17 @@ if os.name == "nt":
 from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
 
 
+MARKDOWN_EXTENSIONS = ('.md', '.markdown')
+# These readers only support whole books. Section selection needs a reader
+# that can identify the original boundaries before conversion loses them.
+FB2_EXTENSIONS = ('.fb2', '.fbz')
+FULL_ONLY_EXTENSIONS = ('.mobi', '.azw', '.azw3', '.prc', '.kepub', *FB2_EXTENSIONS, '.lit', '.lrf',
+                        '.odt', '.rtf', '.txt')
+CALIBRE_EXTENSIONS = ('.pdf', '.docx', '.epub') + FULL_ONLY_EXTENSIONS
+INPUT_EXTENSIONS = CALIBRE_EXTENSIONS + MARKDOWN_EXTENSIONS
+INPUT_FORMATS = ', '.join(ext[1:].upper() for ext in CALIBRE_EXTENSIONS) + ' or Markdown (.md, .markdown)'
+
+
 def require_calibre():
     """find_calibre_convert(), or exit 1 saying whether Calibre is missing or does not run."""
     try:
@@ -58,11 +70,64 @@ def require_calibre():
     return calibre_path
 
 
+def _check_plain_text(path):
+    """Reject binary or misencoded TXT before Calibre can silently replace characters."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            has_text = False
+            for block in iter(lambda: f.read(65536), ""):
+                if "\0" in block:
+                    raise ValueError("TXT contains NUL characters. Save the text as UTF-8 and try again.")
+                has_text = has_text or bool(block.strip())
+    except UnicodeDecodeError:
+        raise ValueError("TXT must be UTF-8. Save a UTF-8 copy and try again.") from None
+    if not has_text:
+        raise ValueError("TXT has no content to translate.")
+
+
+_RTF_PICTURE_GROUP = re.compile(rb"\{\s*(?:\\\*\s*)?\\(shppict|nonshppict|pict)\b", re.I)
+_RTF_PICTURE_ADVICE = ("Check the illustrations against the original before translating. "
+                       "If possible, save the original as DOCX and import that copy.")
+
+
+def _check_rtf_pictures(source, html_file):
+    """Warn about likely image loss without decoding or rewriting the RTF."""
+    try:
+        # The private source copy may be large because pictures use hex text.
+        with open(source, "rb") as f:
+            if not os.fstat(f.fileno()).st_size:
+                return
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                counts = Counter(m[1].lower() for m in _RTF_PICTURE_GROUP.finditer(data))
+        # A nonshppict fallback normally repeats a shppict image. Plain pict
+        # groups can also occur alongside the paired pictures.
+        fallbacks = min(counts[b"shppict"], counts[b"nonshppict"])
+        expected = max(counts[b"shppict"], counts[b"pict"] - fallbacks)
+        if not expected:
+            return
+        with open(html_file, encoding="utf-8") as f:
+            found = sum(1 for _ in _HTML_IMG_RE.finditer(f.read()))
+    except (OSError, ValueError) as e:
+        print(f"Warning: Could not check RTF illustrations ({e}). {_RTF_PICTURE_ADVICE}")
+        return
+    if found < expected:
+        print(f"Warning: RTF pictures may be missing. Expected at least {expected} from the source, "
+              f"found {found} in Calibre's HTML. {_RTF_PICTURE_ADVICE}")
+
+
 def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=False):
     """Convert input file to HTMLZ using Calibre"""
     try:
         print(f"Converting {input_file} to HTMLZ...")
         cmd = [calibre_path, input_file, htmlz_file]
+        extension = os.path.splitext(input_file)[1].lower()
+        if extension == ".txt":
+            _check_plain_text(input_file)
+            # Do not let markup-like prose switch Calibre to Markdown or Textile.
+            cmd.extend(["--formatting-type", "plain", "--input-encoding", "utf-8"])
+        elif extension in FB2_EXTENSIONS:
+            # Calibre otherwise prepends a list of all sections, even individual notes.
+            cmd.append("--no-inline-fb2-toc")
         if keep_docx_cover:
             # A selected cover must stay between its markers in the book.
             cmd.append("--docx-no-cover")
@@ -71,9 +136,15 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
         if result.returncode == 0:
             file_size = os.path.getsize(htmlz_file)
             print(f"HTMLZ conversion successful: {htmlz_file} ({file_size} bytes)")
+            if extension == ".rtf" and any("Failed to convert WMF image" in log
+                                           for log in (result.stdout, result.stderr)):
+                print("Warning: Calibre failed to convert a WMF image in this RTF. "
+                      f"A placeholder may have replaced the picture. {_RTF_PICTURE_ADVICE}")
             return True
         else:
-            print(f"HTMLZ conversion failed: {result.stderr}")
+            print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
+            if extension in FULL_ONLY_EXTENSIONS:
+                print("Check that this file is DRM-free and that your version of Calibre can read it.")
             return False
     except TimedOut:
         print("HTMLZ conversion timed out")
@@ -337,7 +408,9 @@ def source_fingerprint(input_file):
 
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
-_SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, *SELECTION_FORMATS))
+_FULL_CALIBRE_VERSION = 8
+_FULL_CALIBRE_RULES = 4
+_SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, _FULL_CALIBRE_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
 # What versions before 2 wrote; they converted without a parser and kept the
@@ -361,6 +434,10 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
                         section_rules=selection_rules(version), chunk_size=chunk_size, preservation_digest=None)
     elif parser is None and extension == ".epub":
         identity["version"] = _FULL_EPUB_VERSION
+    elif extension in FULL_ONLY_EXTENSIONS:
+        # Calibre chooses a reader by the supplied extension. The real path
+        # in the fingerprint may be the target of a differently named link.
+        identity.update(version=_FULL_CALIBRE_VERSION, input_extension=extension, reader_rules=_FULL_CALIBRE_RULES)
     return identity
 
 
@@ -615,6 +692,8 @@ def _fingerprint_problem(data):
         expected = _FINGERPRINT_KEYS
         if data["version"] in SELECTION_FORMATS:
             expected = expected | _SELECTIVE_KEYS
+        elif data["version"] == _FULL_CALIBRE_VERSION:
+            expected = expected | {"input_extension", "reader_rules"}
     else:
         expected = _OLDER_FINGERPRINT_KEYS
     if set(data) != expected:
@@ -629,6 +708,11 @@ def _fingerprint_problem(data):
         return None
     if data["version"] == _FULL_EPUB_VERSION and data["parser"] is not None:
         return "a full EPUB fingerprint cannot specify a PDF parser"
+    if data["version"] == _FULL_CALIBRE_VERSION:
+        if data["parser"] is not None or data["input_extension"] not in FULL_ONLY_EXTENSIONS:
+            return "its Calibre input extension or parser is invalid"
+        if type(data["reader_rules"]) is not int or data["reader_rules"] != _FULL_CALIBRE_RULES:
+            return "its Calibre reader rules are unsupported"
     if data["version"] in SELECTION_FORMATS:
         digest = data["preservation_digest"]
         if (data["parser"] is not None and data["version"] != PDF_SELECTION
@@ -781,7 +865,7 @@ def check_source_cache(temp_dir, identity, input_file=None):
                               or files translate-book did not write.
 
     Source content is compared by sha256 and size, so moving or renaming the
-    source file does not invalidate the cache.
+    source file within the same format does not invalidate the cache.
     """
     if not os.path.isdir(temp_dir):
         return None, None
@@ -813,6 +897,8 @@ def check_source_cache(temp_dir, identity, input_file=None):
         if identity.get("preserve_sections"):
             format_name = SELECTION_FORMATS[identity["version"]]
             return 'unknown', f"{temp_dir}/ has no fingerprint for this {format_name} selection."
+        if "input_extension" in identity:
+            return 'unknown', f"{temp_dir}/ has no fingerprint for this {identity['input_extension']} book."
         return _check_unfingerprinted_cache(temp_dir, identity, input_file)
 
     if stored["sha256"] != identity["sha256"] or stored["size"] != identity["size"]:
@@ -823,6 +909,9 @@ def check_source_cache(temp_dir, identity, input_file=None):
             f"would translate the wrong book. Two books can get the same temp directory name "
             f"because the name keeps only letters, digits, '.', '_' and '-' and is shortened."
         )
+    # The same bytes can mean different things in, for example, TXT and Markdown.
+    if stored.get("input_extension") != identity.get("input_extension"):
+        return 'mismatch', f"{temp_dir}/ was created for a different input format."
     if not _has_reusable_source_cache(temp_dir):
         return (None, None) if stored == identity else ('restart', None)
     previous = SELECTION_FORMATS.get(stored.get("version"))
@@ -1540,6 +1629,7 @@ def clean_calibre_ast(doc):
 # Navigation that an EPUB's nav document holds; Calibre keeps it as body text
 # when the nav document is in the spine. Values of type (epub:type) or role.
 _NAV_KINDS = frozenset({"toc", "doc-toc", "page-list", "doc-pagelist", "landmarks"})
+_PLAIN_PRE = re.compile(r"([^<]+)</pre\s*>", re.I)
 _VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
     "param", "source", "track", "wbr",
@@ -1564,6 +1654,7 @@ class _CalibreHtmlScan(HTMLParser):
         self._stack = []        # (tag, role attribute or None)
         self._nav = None        # [start, nav depth] of the nav block being dropped
         self.navs = []          # (start, end)
+        self.plain_pre = []     # contents of a pre with no nested markup
         self.noterefs = []      # (start, start tag text, target id)
         self.endnote_ids = set()
 
@@ -1602,6 +1693,10 @@ class _CalibreHtmlScan(HTMLParser):
                 self._nav = [start, 1]
         elif self._nav is not None:
             pass
+        elif tag == "pre":
+            match = _PLAIN_PRE.match(self._text, start + len(self.get_starttag_text()))
+            if match:
+                self.plain_pre.append(match.span(1))
         elif tag == "a" and values.get("role") == "doc-noteref":
             # Pandoc reads a link as a note only when role is exactly this.
             href = values.get("href") or ""
@@ -1649,7 +1744,7 @@ def _without_role(tag):
         pos = m.end()
 
 
-def prepare_calibre_html(html):
+def prepare_calibre_html(html, *, protect_pre=False):
     """Take out of Calibre's HTML what pandoc would turn into the wrong Markdown.
 
     - The table of contents, page list and landmarks of an EPUB's nav document
@@ -1667,6 +1762,11 @@ def prepare_calibre_html(html):
     scan.feed(html)
     scan.close()
     edits = [(start, end, "") for start, end in scan.navs]
+    if protect_pre:
+        # Pandoc 3.15 reads a bare pre as prose with NBSP padding. Give
+        # plain preformatted text the same CodeBlock as in earlier readers.
+        for start, end in scan.plain_pre:
+            edits.append((start, end, "<code>" + html[start:end] + "</code>"))
     for start, tag, target in scan.noterefs:
         if target not in scan.endnote_ids and html.startswith(tag, start):
             edits.append((start, start + len(tag), _without_role(tag)))
@@ -1738,8 +1838,151 @@ def _fence_section_wrappers(blocks, nonce):
     return found
 
 
+def _normalize_prose_spaces(inlines):
+    """Expose NBSPs as word boundaries before Pandoc escapes Markdown.
+
+    The walk is bottom-up. Move padding out of emphasis so nested formatting
+    keeps the spaces between words without putting them inside the delimiters.
+    Code, math and link targets have no Str nodes and stay unchanged.
+    """
+    result = []
+
+    def space():
+        if not result or result[-1]["t"] != "Space":
+            result.append({"t": "Space"})
+
+    for item in inlines:
+        kind = item["t"]
+        if kind == "Str" and "\u00a0" in item["c"]:
+            for i, word in enumerate(item["c"].split("\u00a0")):
+                if i:
+                    space()
+                if word:
+                    result.append({"t": "Str", "c": word})
+        elif kind in ("Space", "SoftBreak"):
+            # With --wrap=none, a soft wrap also adds space inside delimiters.
+            space()
+        elif kind in _FORMATTING_TYPES:
+            inner = item["c"]
+            if inner and inner[0]["t"] == "Space":
+                inner.pop(0)
+                space()
+            trailing = bool(inner) and inner[-1]["t"] == "Space"
+            if trailing:
+                inner.pop()
+            if inner:
+                result.append(item)
+            if trailing:
+                space()
+        else:
+            result.append(item)
+    return result
+
+
+def _prepare_paragraph_starts(blocks):
+    """Remove Calibre's paragraph padding before Pandoc escapes Markdown syntax.
+
+    Leave code nodes alone. Strip the padding before checking for literal
+    fence and separator lines.
+    """
+    for block in _walk(blocks):
+        if block.get("t") not in ("Para", "Plain"):
+            continue
+        inlines = block["c"]
+        start = 0
+        for item in inlines:
+            if item["t"] == "Str":
+                item["c"] = item["c"].lstrip(" \t\u00a0\u3000\ufeff")
+                if item["c"]:
+                    break
+            elif item["t"] not in ("Space", "SoftBreak"):
+                break
+            start += 1
+        del inlines[:start]
+        if inlines and inlines[-1]["t"] == "Space":
+            inlines.pop()
+        if inlines and inlines[0]["t"] == "Str":
+            text = inlines[0]["c"]
+            # Pandoc leaves these literal prefixes unescaped. They would be
+            # dropped as a Div fence or read back as a horizontal rule.
+            if text.startswith(":::"):
+                inlines[0]["c"] = text[1:]
+                inlines.insert(0, {"t": "RawInline", "c": ["markdown", "&#58;"]})
+            elif len(inlines) == 1 and re.fullmatch(r"-{3,}", text):
+                # Escape every dash so the book's smart punctuation keeps them literal.
+                inlines[0] = {"t": "RawInline", "c": ["markdown", r"\-" * len(text)]}
+
+
+def _flatten_fb2_note_links(blocks):
+    """Keep bracketed note numbers as text when in-book links are unwrapped.
+
+    Calibre adds a superscript even if the source already has one. Pandoc
+    parses the contents of a superscript twice, so a bracketed 1 can link
+    to chapter 1 despite the Markdown writer escaping the brackets.
+    """
+    for link in _walk(blocks):
+        if link.get("t") != "Link" or not link["c"][2][0].startswith("#"):
+            continue
+        label = link["c"][1]
+        while len(label) == 1 and label[0]["t"] == "Superscript":
+            label = label[0]["c"]
+        if len(label) == 1 and label[0]["t"] == "Str" and re.fullmatch(r"\[\d+\]", label[0]["c"]):
+            link["c"][1] = label
+
+
+_FB2_NOTE_BODIES = {"notes", "comments", "footnotes"}
+# Only inside a named notes body. A group title like "Part 1" remains a heading.
+_FB2_NOTE_NUMBER = re.compile(
+    r"(?:(?:note|footnote|comment|примечание|сноска|комментарий)\s+)?"
+    r"(?:\d+|\[\s*\d+\s*\]|\(\s*\d+\s*\)|\{\s*\d+\s*\})\.?", re.I)
+
+
+def _is_fb2_note_label(text):
+    return bool(_FB2_NOTE_NUMBER.fullmatch(text) or _FOOTNOTE_MARKER_RE.fullmatch(text))
+
+
+def _format_fb2_headings(blocks):
+    """Keep scene breaks and individual endnotes out of the chapter list.
+
+    Calibre starts each named body with an h4 and separates bodies with hr.
+    A subtitle made of ornaments only is a scene break, even in the main body.
+    """
+    in_notes = False
+    result = []
+    for i, block in enumerate(blocks):
+        kind = block["t"]
+        if kind == "Div":
+            _format_fb2_headings(block["c"][1])
+        elif kind == "HorizontalRule":
+            in_notes = False
+        elif kind == "Header":
+            level, _, title = block["c"]
+            text = _inline_text(title).strip()
+            following = blocks[i + 1] if i + 1 < len(blocks) else None
+            if level == 4 and (i == 0 or blocks[i - 1]["t"] == "HorizontalRule"):
+                in_notes = text.casefold() in _FB2_NOTE_BODIES
+                # Prefer the author's title to a separate chunk for the body name.
+                if in_notes and following and following["t"] == "Header":
+                    heading = _inline_text(following["c"][2]).strip()
+                    if any(ch.isalnum() for ch in heading) and not _is_fb2_note_label(heading):
+                        continue
+            if in_notes and _is_fb2_note_label(text):
+                while title and title[-1]["t"] in _SPACE_TYPES:
+                    title.pop()
+                label = {"t": "Strong", "c": title}
+                if following and following["t"] == "Para":
+                    following["c"][:0] = [label, {"t": "Space"}]
+                    continue
+                block = {"t": "Para", "c": [label]}
+            elif text and not any(ch.isalnum() for ch in text):
+                block = {"t": "Para", "c": title}
+        result.append(block)
+    blocks[:] = result
+
+
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None, epub=False, legacy_titles=False, docx_markers=None, pdf_selection=None):
+                             selection=None, input_extension=None, legacy_titles=False,
+                             docx_markers=None, pdf_selection=None):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1758,12 +2001,21 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         elif selection is not None:
             categories, spans = selection
             html, state = sections.annotate(html, categories)
-        elif epub:
+        elif input_extension == ".epub" or input_extension in FULL_ONLY_EXTENSIONS:
+            # Calibre can retain titlepage and halftitlepage in other formats too.
             html, _ = sections.annotate(html, ())
         elif legacy_titles:
             html = sections.protect_legacy_titles(html)
-        doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
+        html = prepare_calibre_html(html, protect_pre=input_extension in FULL_ONLY_EXTENSIONS)
+        doc = json.loads(_pandoc_html_to_json(html))
+        if input_extension in FB2_EXTENSIONS:
+            _flatten_fb2_note_links(doc["blocks"])
         footnotes = clean_calibre_ast(doc)
+        if input_extension in FB2_EXTENSIONS:
+            _format_fb2_headings(doc["blocks"])
+        if input_extension in FULL_ONLY_EXTENSIONS:
+            _map_inline_lists(doc["blocks"], _normalize_prose_spaces)
+            _prepare_paragraph_starts(doc["blocks"])
         if spans is not None and state:
             _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
@@ -1783,7 +2035,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
                 content = f.read()
 
             content = content.replace('\ufeff', '')
-            content = content.replace('\u00a0', ' ')
+            if input_extension not in FULL_ONLY_EXTENSIONS:
+                content = content.replace('\u00a0', ' ')
             content = clean_calibre_markers(
                 content,
                 strip_page_numbers=strip_page_numbers,
@@ -1834,7 +2087,8 @@ def _detect_page_number_lines(lines):
     digit_values = []
     for i, line in enumerate(lines):
         s = line.strip()
-        if s.isdigit():
+        # Superscript footnote marks such as ¹ pass isdigit() but not int().
+        if s.isdecimal():
             digit_indices.append(i)
             digit_values.append(int(s))
 
@@ -1933,7 +2187,7 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 
     lines = content.split('\n')
 
-    page_number_lines = set() if strip_page_numbers else _detect_page_number_lines(lines)
+    page_number_lines = _detect_page_number_lines(lines) if detect_page_numbers and not strip_page_numbers else set()
     code_lines = _fenced_code_line_indices(lines)
 
     def is_calibre_noise(line):
@@ -1993,7 +2247,6 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 # Markdown input: pre-extracted Markdown (e.g. from MinerU / Marker / docling) skips Calibre
 # =============================================================================
 
-MARKDOWN_EXTENSIONS = ('.md', '.markdown')
 _SELECTION_VERSIONS = {'.epub': EPUB_SELECTION, '.docx': DOCX_SELECTION, '.pdf': PDF_SELECTION,
                        **dict.fromkeys(MARKDOWN_EXTENSIONS, MARKDOWN_SELECTION)}
 CALIBRE_CONVERSION_METHOD = "calibre_htmlz"
@@ -2723,7 +2976,8 @@ def _restore_full_epub(temp_dir, input_md, legacy, **options):
         for reader in readers:
             candidate = os.path.join(work, reader + ".md")
             if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), candidate,
-                                            epub=reader == "current", legacy_titles=reader == "draft",
+                                            input_extension=".epub" if reader == "current" else None,
+                                            legacy_titles=reader == "draft",
                                             **options):
                 raise ValueError("Cannot rebuild EPUB Markdown.")
             with open(candidate, "rb") as f:
@@ -3076,6 +3330,8 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
             split, marked, plan = split_selected()
         else:
             split, marked = _split_chunks(input_md, chunk_size, numbered)
+            if not split:
+                raise ValueError(f"{input_md} has no content to translate. Check the source and conversion.")
     elif selection:
         plan = manifest["preservation"]
         if not os.path.lexists(input_md) or missing_preserved_images(temp_dir, plan):
@@ -3238,7 +3494,6 @@ _REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser", "biling
 # Requests stored before "bilingual" existed lack it; it was false for them.
 _REQUIRED_STORED_KEYS = frozenset(_REQUEST_KEYS) - {"bilingual", "preserve_sections"}
 _REQUEST_MAX_BYTES = 64 * 1024
-INPUT_EXTENSIONS = ('.pdf', '.docx', '.epub') + MARKDOWN_EXTENSIONS
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
 _LANG_TAG_RE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*')
 
@@ -3267,7 +3522,7 @@ def check_input_file(path):
         raise ValueError(f"Input file not found: {path}")
     ext = os.path.splitext(path)[1].lower()
     if ext not in INPUT_EXTENSIONS:
-        raise ValueError(f"Unsupported file type: {ext or '(none)'}; use PDF, DOCX, EPUB or Markdown (.md, .markdown)")
+        raise ValueError(f"Unsupported file type: {ext or '(none)'}; use {INPUT_FORMATS}")
     return path
 
 
@@ -3429,10 +3684,11 @@ def check_stored_request(data):
                          f"{data['temp_root']!r} is not in the form convert.py stores") from None
     if data['parser'] is not None and not (isinstance(data['parser'], str) and data['parser'] in PARSERS):
         raise ValueError(f"its parser {data['parser']!r} is not one of {', '.join(PARSERS)} or null")
+    if data["parser"] is not None and not data["input"].lower().endswith(".pdf"):
+        raise ValueError(f"parser {data['parser']!r} only reads PDF input")
     if "preserve_sections" in data:
         selected = _selection(data["input"], data["preserve_sections"])
-        if (not selected or selected != data["preserve_sections"]
-                or data["parser"] is not None and not data["input"].lower().endswith(".pdf")):
+        if not selected or selected != data["preserve_sections"]:
             raise ValueError("invalid stored preserve_sections settings")
     return data
 
@@ -3573,12 +3829,12 @@ def _parse(parser, executable, input_pdf, parsed):
 def main():
     """Main conversion function"""
     parser = argparse.ArgumentParser(
-        description="Convert PDF/DOCX/EPUB (via Calibre HTMLZ) or Markdown to markdown chunks"
+        description="Split a DRM-free book into Markdown chunks. Calibre reads all formats except Markdown."
     )
     parser.add_argument(
         "input_file", nargs="?",
-        help="Input file: PDF, DOCX, or EPUB (converted by Calibre), or Markdown (.md/.markdown), "
-             "e.g. the output of a layout-aware PDF parser such as MinerU, Marker or docling",
+        help=f"Input file: {INPUT_FORMATS}. Use UTF-8 for TXT and Markdown. "
+             "PRC must be a Mobipocket book.",
     )
     parser.add_argument(
         "--request", metavar="FILE",
@@ -3604,7 +3860,7 @@ def main():
     parser.add_argument(
         "--detect-page-numbers",
         action="store_true",
-        help="Drop detected page-number lines from full EPUB/DOCX translations too. "
+        help="Drop detected page-number lines from other full translations through Calibre too. "
              "Only full PDF translation through Calibre does this by default.",
     )
 
@@ -3664,8 +3920,7 @@ def main():
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
         print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
         sys.exit(1)
-    # Only PDFs carry page numbers as text. EPUB page numbers are invisible
-    # anchors and Calibre drops DOCX footers, so their digit lines are content.
+    # Outside PDF a standalone number may well be a chapter or verse.
     detect_page_numbers = args.detect_page_numbers or file_ext == '.pdf'
 
     if is_markdown:
@@ -3777,13 +4032,15 @@ def main():
             # <book>.htmlz, which Calibre would overwrite and we would delete.
             extract_dir = scratch.make_dir("htmlz")
             htmlz_file = os.path.join(extract_dir, "input.htmlz")
-            if not convert_to_htmlz(copy_source(input_file, scratch, identity), htmlz_file,
-                                    calibre_path):
+            source = copy_source(input_file, scratch, identity)
+            if not convert_to_htmlz(source, htmlz_file, calibre_path):
                 sys.exit(1)
 
             html_file, images_dir = extract_htmlz(htmlz_file, extract_dir)
             if not html_file:
                 sys.exit(1)
+            if file_ext == ".rtf":
+                _check_rtf_pictures(source, html_file)
 
             metadata = extract_metadata_from_htmlz(extract_dir)
 
@@ -3808,7 +4065,7 @@ def main():
                 _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
                                    **options)
             elif not selected and not convert_html_to_markdown(
-                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, **options):
+                    os.path.join(temp_dir, "input.html"), input_md, input_extension=file_ext, **options):
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],
