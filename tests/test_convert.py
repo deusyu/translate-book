@@ -2082,6 +2082,54 @@ class CodeFenceBlockTests(unittest.TestCase):
         self.assertEqual(convert.markdown_metadata(f"{self.INLINE}\n\n# The Book\n"), {"title": "The Book"})
         self.assertEqual(convert.markdown_metadata("~~~sh\n# comment\n~~~\n# The Book\n"), {"title": "The Book"})
 
+    def test_indented_fence_is_code_text(self):
+        body = "\n\n".join(f"Paragraph {i} of the book." for i in range(750))
+        for fence in ("    ~~~", "\t```"):
+            with self.subTest(fence=fence):
+                content = f"Intro.\n\n{fence}\n\n# The Real Title\n\n{body}"
+                self.assertEqual(convert.markdown_metadata(content), {"title": "The Real Title"})
+                blocks = convert.parse_structural_blocks(content)
+                self.assertIn(("# The Real Title", "heading"), blocks)
+                self.assertNotIn("code_block", [kind for _, kind in blocks])
+                text = "\n".join(self._chunks(content, 6000))
+                self.assertEqual(text.count(fence.strip()), 1)
+        # Nor does it close a block, or start one when an oversized paragraph is split.
+        code = "~~~\n# comment\n    ~~~\n# comment\n   ~~~"
+        self.assertEqual(convert.parse_structural_blocks(f"{code}\n# T"), [(code, "code_block"), ("# T", "heading")])
+        self.assertEqual(convert.markdown_metadata(f"{code}\n# T"), {"title": "T"})
+        rows = ["    ~~~"] + [f"    row {i}" for i in range(30)]
+        self.assertEqual("\n".join(self._chunks("\n".join(rows), 60)), "\n".join(rows))
+        rows = [f"row {i}" for i in range(30)] + ["    ~~~"]
+        chunks = self._chunks("\n".join(["~~~", *rows]), 60)
+        self.assertEqual([line for chunk in chunks for line in chunk.split("\n")[1:-1]], rows)
+
+    def test_fence_inside_a_list_item_note_or_definition(self):
+        code = "    ```sh\n    # comment\n\n    ls\n    ```"
+        for before in ("1.  Item\n\n", "[^1]: Note\n\n", "Term\n\n:   Definition\n"):
+            with self.subTest(before=before):
+                content = f"{before}\n{code}\n\n# The Book"
+                blocks = convert.parse_structural_blocks(content)
+                self.assertIn((code, "code_block"), blocks)
+                self.assertIn(("# The Book", "heading"), blocks)
+                self.assertEqual(convert.markdown_metadata(content), {"title": "The Book"})
+        # Text at the margin ends the item, and an indented fence is code text again.
+        blocks = convert.parse_structural_blocks("- Item\n\nText\n\n    ~~~\n\n# Next")
+        self.assertIn(("# Next", "heading"), blocks)
+
+    def test_backticks_in_fence_attributes(self):
+        for info in ("{.python title=\"use `pip`\"}", "python {title='use `pip`'}", "{.python title=`pip`}"):
+            with self.subTest(info=info):
+                code = f"```{info}\n# sample\n```"
+                content = f"{code}\n\n# The Book\n\nText"
+                self.assertEqual(convert.markdown_metadata(content), {"title": "The Book"})
+                blocks = convert.parse_structural_blocks(content)
+                self.assertEqual(blocks[0], (code, "code_block"))
+                self.assertIn(("# The Book", "heading"), blocks)
+        # Pandoc reads these as inline code: the attributes do not end the line.
+        for line in ("```{.python title=\"use `pip`\"} x", "```x```{.python}", "```python title=\"use `pip`\""):
+            with self.subTest(line=line):
+                self.assertEqual(convert.parse_structural_blocks(line), [(line, "paragraph")])
+
 
 class FootnoteBlockTests(unittest.TestCase):
     NOTE = "[^1]: First paragraph of the note.\n\n    Second paragraph of the note."

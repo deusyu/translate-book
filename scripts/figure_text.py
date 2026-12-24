@@ -35,6 +35,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
 
+from code_fences import closes_fence, opening_fence
 from manifest import (chunk_id_from_file_name, file_hash, list_chunk_files, load_manifest,
                       preserved_ids, save_manifest)
 
@@ -59,7 +60,6 @@ _SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 _MD_IMG_RE = re.compile(r'(?<!\\)!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)')
 _HTML_IMG_RE = re.compile(r'<img\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.IGNORECASE)
 _URI_SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
-_CODE_FENCE_RE = re.compile(r'^ {0,3}(`{3,}(?!.*`)|~{3,})')
 _BLOCK_OPEN_RE = re.compile(r'^::: \{\.figure-text image="[^"]*"\}$')
 _CAPTION_RE = re.compile(
     r'^[*_]{0,2}(?:figure|fig\.|figura|abbildung|abb\.|рисунок|рис\.|图|圖|図)\s*(?:[a-z][.\-])?\d',
@@ -234,13 +234,11 @@ def _image_lines(lines):
     fence = None
     for i, line in enumerate(lines):
         if fence:
-            stripped = line.strip()
-            if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
+            if closes_fence(line, fence):
                 fence = None
             continue
-        m = _CODE_FENCE_RE.match(line)
-        if m:
-            fence = m.group(1)
+        fence = opening_fence(line)
+        if fence:
             continue
         refs = _line_image_refs(line)
         if refs:
@@ -416,7 +414,7 @@ def remove_blocks(lines):
 
 
 def _run_end(lines, i):
-    while i + 1 < len(lines) and lines[i + 1].strip() and not _CODE_FENCE_RE.match(lines[i + 1]):
+    while i + 1 < len(lines) and lines[i + 1].strip() and not opening_fence(lines[i + 1]):
         i += 1
     return i
 

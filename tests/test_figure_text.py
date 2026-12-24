@@ -99,6 +99,14 @@ class ImageLinesTests(unittest.TestCase):
         lines = ["```x``` is inline code.", "", "![](images/a.png)", "", "```", "![](images/b.png)", "```"]
         self.assertEqual(list(figure_text._image_lines(lines)), [(2, ["images/a.png"])])
 
+    def test_images_around_an_indented_fence(self):
+        lines = ["Intro.", "", "    ~~~", "", "![](images/a.png)", "", "~~~", "    ~~~", "![](images/b.png)", "~~~"]
+        self.assertEqual(list(figure_text._image_lines(lines)), [(4, ["images/a.png"])])
+
+    def test_images_after_backticks_in_fence_attributes(self):
+        lines = ["```{.python title=\"use `pip`\"}", "![](images/a.png)", "```", "", "![](images/b.png)"]
+        self.assertEqual(list(figure_text._image_lines(lines)), [(4, ["images/b.png"])])
+
 
 class EscapeTests(unittest.TestCase):
     CASES = [

@@ -20,6 +20,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/merge_meta.py` — Batch-boundary merge of sub-agent observations into the canonical glossary
 - `scripts/run_state.py` — Selective re-translation planner and run_state.json recorder
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
+- `scripts/code_fences.py` — Where a fenced code block starts and ends in Markdown; shared by `convert.py` and `figure_text.py`
 - `scripts/bilingual.py` — Paragraph markers (`<!-- tb:NNNN.KKK -->`) that `convert.py --bilingual` puts between the top-level blocks of chunks and records in `<temp_dir>/bilingual.json`, and pairing source and translation by them
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF; also `book_bilingual.html` when the temp dir has `bilingual.json`; without it the merge removes nothing from the chunks
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper

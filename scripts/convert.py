@@ -36,6 +36,7 @@ from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SE
                       pdf_ranges, preservation_digest, selection_rules)
 import sections
 from bilingual import load_record, number_chunks, save_record
+from code_fences import closes_fence, opening_fence
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -2126,30 +2127,18 @@ def _detect_page_number_lines(lines):
     return {digit_indices[i] for i in lnds}
 
 
-# A line such as ```x``` is inline code: what follows a ``` fence has no backtick.
-_CODE_FENCE_RE = re.compile(r'^(`{3,}(?!.*`)|~{3,})')
-
-
-def _closes_fence(line, fence):
-    """Whether line ends the code block that fence opened: only the same
-    character, at least as many times."""
-    stripped = line.strip()
-    return len(stripped) >= len(fence) and set(stripped) == {fence[0]}
-
-
 def _fenced_code_line_indices(lines):
     found = set()
     fence = None
     for i, line in enumerate(lines):
-        match = _CODE_FENCE_RE.match(line)
         if fence:
             found.add(i)
-            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
-                    and not line[match.end():].strip()):
+            if closes_fence(line, fence):
                 fence = None
-        elif match:
-            fence = match.group(1)
-            found.add(i)
+        elif not line.startswith(' '):  # an indented one may close a block opened behind a list marker
+            fence = opening_fence(line)
+            if fence:
+                found.add(i)
     return found
 
 
@@ -2351,16 +2340,14 @@ def _first_h1_title(content):
     """
     fence = None
     for line in content.split('\n'):
-        stripped = line.strip()
         if fence:
-            if _closes_fence(stripped, fence):
+            if closes_fence(line, fence):
                 fence = None
             continue
-        opening = _CODE_FENCE_RE.match(stripped)
-        if opening:
-            fence = opening.group(1)
+        fence = opening_fence(line)
+        if fence:
             continue
-        heading = re.match(r'^(#{1,6})\s+(.*?)\s*#*\s*$', stripped)
+        heading = re.match(r'^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$', line)
         if heading:
             if len(heading.group(1)) != 1:
                 return None
@@ -2568,6 +2555,11 @@ def import_markdown_input(input_file, input_md, temp_dir, original=None):
 
 # Pandoc footnote labels cannot contain whitespace, ^, [ or ].
 _FOOTNOTE_DEF_RE = re.compile(r'^ {0,3}\[\^[^\]\s^\[]+\]:')
+_DEFINITION_RE = re.compile(r' {0,3}[:~]\s')
+
+
+def _indentation(line):
+    return line[:len(line) - len(line.lstrip())]
 
 
 def _is_indented_text(line):
@@ -2584,20 +2576,29 @@ def parse_structural_blocks(content):
     blocks = []
     lines = content.split('\n')
     i = 0
+    # After a list, note or definition an indented line can still belong to it,
+    # and a fence there is indented by the item's own margin as well.
+    nested = False
+
+    def fence_at(line):
+        return opening_fence(line.lstrip() if nested else line)
 
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        if stripped and not line[0].isspace():
+            nested = False
 
         # Code block (fenced)
-        fence = _CODE_FENCE_RE.match(stripped)
+        fence = fence_at(line)
         if fence:
+            margin = _indentation(line) if nested else ''
             block_lines = [line]
             i += 1
             while i < len(lines):
                 block_lines.append(lines[i])
                 i += 1
-                if _closes_fence(block_lines[-1], fence.group(1)):
+                if closes_fence(block_lines[-1], fence, margin):
                     break
             blocks.append(('\n'.join(block_lines), 'code_block'))
             continue
@@ -2636,7 +2637,7 @@ def parse_structural_blocks(content):
             i += 1
             while i < len(lines) and (lines[i].strip().startswith('>') or
                                        (lines[i].strip() and not re.match(r'^#{1,6}\s', lines[i].strip())
-                                        and not _CODE_FENCE_RE.match(lines[i].strip())
+                                        and not fence_at(lines[i])
                                         and not lines[i].strip().startswith('|')
                                         and not re.match(r'^[-*+]\s', lines[i].strip())
                                         and not re.match(r'^\d+\.\s', lines[i].strip())
@@ -2674,6 +2675,7 @@ def parse_structural_blocks(content):
                 else:
                     break
             blocks.append(('\n'.join(block_lines), 'list'))
+            nested = True
             continue
 
         # Footnote definition plus its indented continuation paragraphs. Kept
@@ -2691,6 +2693,7 @@ def parse_structural_blocks(content):
                 else:
                     break
             blocks.append(('\n'.join(block_lines), 'footnote'))
+            nested = True
             continue
 
         # Image line (standalone or with surrounding caption)
@@ -2708,13 +2711,15 @@ def parse_structural_blocks(content):
         # Regular paragraph — collect contiguous non-empty, non-special lines
         block_lines = [line]
         i += 1
+        nested = nested or bool(_DEFINITION_RE.match(line))
         while i < len(lines):
             s = lines[i].strip()
-            if (s == '' or _CODE_FENCE_RE.match(s) or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
+            if (s == '' or fence_at(lines[i]) or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
                     s.startswith('>') or s.startswith('|') or
                     re.match(r'^[-*+]\s', s) or re.match(r'^\d+\.\s', s) or
                     re.match(r'!\[', s)):
                 break
+            nested = nested or bool(_DEFINITION_RE.match(lines[i]))
             block_lines.append(lines[i])
             i += 1
         blocks.append(('\n'.join(block_lines), 'paragraph'))
@@ -2753,7 +2758,7 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
                 chunks.append(text)
                 continue
             print(f"  WARNING: Oversized {btype} block ({block_size} chars), force-splitting")
-            sub_chunks = _force_split_block(text, target_size)
+            sub_chunks = _force_split_block(text, target_size, btype)
             chunks.extend(sub_chunks)
             continue
 
@@ -2774,21 +2779,21 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
     return [chunk for chunk in chunks if chunk.strip()]
 
 
-def _force_split_block(text, target_size):
+def _force_split_block(text, target_size, btype):
     """Force-split an oversized block by paragraph (empty lines), then by lines.
 
     For fenced code blocks, each resulting chunk gets proper opening/closing fences
     so it remains valid Markdown.
     """
-    stripped = text.strip()
-    fence = _CODE_FENCE_RE.match(stripped)
-    is_fenced_code = fence is not None
+    is_fenced_code = btype == 'code_block'
 
     # Extract fence info for code blocks
     fence_opener = ''
     if is_fenced_code:
-        first_line = stripped.split('\n', 1)[0]
-        fence_opener = first_line  # e.g. "```python"
+        first_line = text.split('\n', 1)[0]
+        fence_opener = first_line.strip()  # e.g. "```python"
+        fence = opening_fence(fence_opener)
+        margin = '' if opening_fence(first_line) else _indentation(first_line)
 
     # Try splitting by empty lines first (not applicable for code blocks — no empty lines expected)
     if not is_fenced_code:
@@ -2818,7 +2823,7 @@ def _force_split_block(text, target_size):
         # Remove opening fence line
         content_lines = lines[1:]
         # Remove closing fence line if present
-        if content_lines and _closes_fence(content_lines[-1], fence.group(1)):
+        if content_lines and closes_fence(content_lines[-1], fence, margin):
             content_lines = content_lines[:-1]
         lines = content_lines
 
@@ -2839,7 +2844,7 @@ def _force_split_block(text, target_size):
 
     # Re-wrap each chunk in fences for code blocks
     if is_fenced_code:
-        chunks = [f"{fence_opener}\n{chunk}\n{fence.group(1)}" for chunk in chunks]
+        chunks = [f"{fence_opener}\n{chunk}\n{fence}" for chunk in chunks]
 
     return chunks
 
