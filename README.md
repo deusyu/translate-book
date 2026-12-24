@@ -15,7 +15,7 @@
 Start with an EPUB, PDF, DOCX or Markdown file. Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Alice’s Adventures in Wonderland, Chapter I, in English and Simplified Chinese">
@@ -23,7 +23,7 @@ Start with an EPUB, PDF, DOCX or Markdown file. Compare the original and transla
 </a>
 </p>
 
-**[Read Alice’s Adventures in Wonderland · Chapter I (EN / 中文)](assets/alice/README.md)** · [English EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[Read Alice’s Adventures in Wonderland · Chapter I (EN / 中文)](https://translate.dyu.sh/en/demo/alice/)** · [English EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## Quick Start
 
