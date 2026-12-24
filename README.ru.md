@@ -1,6 +1,15 @@
 # Rainman Translate Book
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Русский** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[Сайт](https://translate.dyu.sh/en/) · [Руководство на английском](docs/guide.md)
+[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
+[![Русский (текущий язык)](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-e9c13f)](#rainman-translate-book)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
+[![Сайт · translate.dyu.sh/en](https://img.shields.io/badge/%D0%A1%D0%B0%D0%B9%D1%82-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [Руководство на английском](docs/guide.md)
 
 `translate-book` — проект с открытым исходным кодом для перевода целых книг с помощью ИИ. В него входят навык для агента (Agent Skill) и утилиты командной строки (CLI).<br>
 Загрузите книгу в формате EPUB, PDF, DOCX или Markdown. На двуязычной HTML-странице можно сверить перевод с оригиналом абзац за абзацем. Перевод можно сохранить в формате EPUB, Word или PDF.
@@ -78,6 +87,8 @@ npx skills add deusyu/translate-book
 <summary>Спонсорство и коммерческое сотрудничество</summary>
 
 Поддержать проект можно через [GitHub Sponsors](https://github.com/sponsors/deusyu). По вопросам коммерческого спонсорства [напишите нам](mailto:rainman.deus@gmail.com). Проект не обращается к API моделей напрямую. В README и документации мы не публикуем инструкции по настройке сторонних платформ для работы с моделями и API-прокси, их базовые URL и переменные окружения.
+
+[![Sponsor](https://img.shields.io/github/sponsors/deusyu?label=Sponsor&logo=github)](https://github.com/sponsors/deusyu)
 
 </details>
 
