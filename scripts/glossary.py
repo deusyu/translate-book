@@ -451,12 +451,12 @@ def _table_rows(lines, code):
 
 
 def _table_text(line, rule):
-    """Split fixed-width cells before folding spaces. Pipes already separate cells."""
+    """Fold spaces only where pipes separate the cells. In other tables a tab or
+    a run of spaces is the gap between two columns. The rule cannot tell where to
+    cut a row: Pandoc aligns columns by display width, not by characters."""
     if '|' in rule:
         return surface_key(line)
-    line = line.expandtabs(4)
-    cuts = [0] + [m.end() for m in re.finditer(r'- +(?=-)', rule.expandtabs(4))] + [len(line)]
-    return '\n'.join(surface_key(line[a:b]) for a, b in zip(cuts, cuts[1:]))
+    return re.sub(r'[^\S\t]', ' ', line)
 
 
 def _search_text(text):

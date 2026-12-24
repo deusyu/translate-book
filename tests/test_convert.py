@@ -2056,6 +2056,9 @@ class MarkdownFenceTests(unittest.TestCase):
             '```{.python title="use `pip`"}\n# sample\n```',
             '```{.py title="say \\"`pip`\\" now"}\n# sample\n```',
             '```{.py title=use-`pip`}\n# sample\n```',
+            '```js title="a.js"\n# sample\n\nmore\n```',
+            "``` python linenums\n# sample\n```",
+            '~~~sh title="run"\n# sample\n~~~',
         ):
             with self.subTest(sample=sample):
                 text = f"{sample}\n\n# The Book"
@@ -2111,9 +2114,12 @@ class MarkdownFenceTests(unittest.TestCase):
             "Intro.\n\n\t~~~",
             "Term\n:   Definition\n\n        ~~~",
             "Intro.\n\n    ```sh\n    # comment\n    echo hello\n    ```",
+            '```js title="a.js"\nconst a = 1\n```',
+            "``` python linenums\nx = 1\n```",
         ):
             with self.subTest(intro=intro), tempfile.TemporaryDirectory() as tmp:
-                text = f"{intro}\n\n# The Book\n\n{prose}\n"
+                # A closing fence taken for an opening one runs on to the last sample.
+                text = f"{intro}\n\n# The Book\n\n{prose}\n\n```\nlast\n```\n\n# Next\n"
                 (Path(tmp) / "book.md").write_text(text, encoding="utf-8")
                 result = process_guard.run_script(
                     "convert.py", "book.md", "--olang", "zh", "--chunk-size", "128", cwd=tmp)

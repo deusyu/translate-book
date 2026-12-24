@@ -2526,7 +2526,7 @@ class HeadingOutlineTests(unittest.TestCase):
                 "output_chunk0001.md": (
                     "# 第一章 标题\n"
                     "\n"
-                    "```bash\n"
+                    "```bash title=\"setup.sh\"\n"
                     "# install deps\n"
                     "```\n"
                     "\n"

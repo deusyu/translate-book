@@ -33,7 +33,9 @@ def _opening_fence(line):
         return ''
     fence, info = match.groups()
     info = info.strip()
-    if ('`' in info or ' ' in info) and not _ATTRIBUTES.fullmatch(info):
+    # ```js title="a.js" opens a block although Pandoc wants braces: were it
+    # rejected, its closing fence would open one and hide the text after it.
+    if '`' in info and not _ATTRIBUTES.fullmatch(info):
         return ''
     return fence
 

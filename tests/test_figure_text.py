@@ -231,6 +231,7 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
             "```pip install demo``` installs the package.",
             '```{.python title="use `pip`"}\n![](example.svg)\n```',
             "````md\n```\n![](example.svg)\n````",
+            '```md title="a.md"\n![](example.svg)\n```',
             "~~~\n    ~~~\n![](example.svg)\n~~~",
             "- Item\n\n  ```md\n  ![](example.svg)\n    ```",
         ):

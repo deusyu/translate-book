@@ -111,11 +111,27 @@ class CountFrequenciesTests(unittest.TestCase):
             glossary.count_frequencies(path, tmp)
             self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], 0)
 
-    def test_spaces_inside_a_table_cell_and_between_cells_are_distinct(self):
+    def test_spaces_between_table_columns_are_not_part_of_a_term(self):
         g = make_glossary(('New York', '纽约'), top_n=0)
         table = 'City        State\n----------  -------\n'
-        self.assertEqual(glossary.select_terms_for_chunk(g, table + 'New         York'), [])
-        self.assertEqual(glossary.select_terms_for_chunk(g, table + 'New  York   NY'), g['terms'])
+        for row, terms in [('New         York', []), ('New\tYork', []),
+                           ('New York    NY', g['terms']), ('New\u00a0York    NY', g['terms'])]:
+            with self.subTest(row=row):
+                self.assertEqual(glossary.select_terms_for_chunk(g, table + row), terms)
+
+    def test_terms_in_a_table_with_wide_characters(self):
+        # Pandoc pads columns to the display width: a Chinese character takes two columns.
+        table = ('  姓名       英文名              地点\n'
+                 '  ---------- ------------------- ------------\n'
+                 '  伊丽莎白   Elizabeth Bennet    彭伯利庄园\n'
+                 '  达西       Fitzwilliam Darcy   伦敦\n')
+        g = make_glossary(('伊丽莎白', 'a'), ('Elizabeth Bennet', 'b'), ('彭伯利庄园', 'c'),
+                          ('Fitzwilliam Darcy', 'd'), ('伦敦', 'e'), top_n=0)
+        with temp_book_dir({'chunk0001.md': table}, g) as (tmp, path):
+            glossary.count_frequencies(path, tmp)
+            saved = glossary.load_glossary(path)
+        self.assertEqual([t['frequency'] for t in saved['terms']], [1] * 5)
+        self.assertEqual(len(glossary.select_terms_for_chunk(saved, table)), 5)
 
     def test_preserved_text_does_not_contribute_frequencies_or_receive_a_term_table(self):
         chunks = {"chunk0001.md": "Tai Tai Tai", "chunk0002.md": "Tai went home."}
