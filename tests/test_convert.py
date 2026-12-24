@@ -2065,6 +2065,33 @@ class MarkdownFenceTests(unittest.TestCase):
                 self.assertIn((sample, "code_block"), convert.parse_structural_blocks(text))
                 self.assertEqual(convert.markdown_metadata(text), {"title": "The Book"})
 
+    def test_tildes_that_open_no_fence_do_not_hide_a_chapter(self):
+        # Pandoc reads a line of tildes within a paragraph, and one with loose words, as text.
+        for text in ("Intro.\n~~~", "- Item\n  ~~~", "~~~ End of Part One ~~~", "~~~ End of Part One",
+                     "~~~ `code`", "[^1]: Note\n~~~", "> Quote.\n~~~", "- Item\n\n  > Quote.\n~~~",
+                     "Prose.\n- Item\n~~~", "Prose.\n***\n~~~"):
+            with self.subTest(text=text):
+                book = f"{text}\n\n# The Book\n\nProse.\n\n~~~sh\n# sample\n~~~\n\n# Next"
+                blocks = convert.parse_structural_blocks(book)
+                self.assertEqual([t for t, kind in blocks if kind == "heading"], ["# The Book", "# Next"])
+                self.assertIn(("~~~sh\n# sample\n~~~", "code_block"), blocks)
+                self.assertEqual(convert.markdown_metadata(book), {"title": "The Book"})
+
+    def test_braces_in_a_fence_title_do_not_hide_the_next_chapter(self):
+        for info in ('js {1,4} title="a.js"', 'js title="a.js" {1,4}', "js {1,4}", "{.sh"):
+            with self.subTest(info=info):
+                sample = f"```{info}\n# sample\n```"
+                blocks = convert.parse_structural_blocks(f"{sample}\n\n# Next\n\n```sh\n# more\n```\n\n# Last")
+                self.assertIn((sample, "code_block"), blocks)
+                self.assertEqual([t for t, kind in blocks if kind == "heading"], ["# Next", "# Last"])
+
+    def test_a_tilde_fence_can_follow_another_block_without_a_blank(self):
+        sample = "~~~sh\n# sample\n~~~"
+        for above in ("# The Book", "Title\n=====", "Title\n-----", "***", "::: note", "<div>", "<!-- tb:0001.001 -->",
+                      "```\nx\n```", "- Item"):
+            with self.subTest(above=above):
+                self.assertIn((sample, "code_block"), convert.parse_structural_blocks(f"{above}\n{sample}"))
+
     def test_list_margin_does_not_count_towards_closing_fence_indent(self):
         text = "- Item\n\n  ```sh\n  ls\n    ```\n\n# The Book"
         self.assertEqual(convert.markdown_metadata(text), {"title": "The Book"})
@@ -2164,6 +2191,8 @@ class MarkdownFenceTests(unittest.TestCase):
         for intro in (
             "```pip install demo``` installs the package.",
             "Intro.\n\n~~~",
+            "Intro.\n~~~",
+            "~~~ End of Part One ~~~",
             "Intro.\n\n    ~~~",
             "Intro.\n\n\t~~~",
             "Term\n:   Definition\n\n        ~~~",
@@ -2176,6 +2205,8 @@ class MarkdownFenceTests(unittest.TestCase):
             with self.subTest(intro=intro), tempfile.TemporaryDirectory() as tmp:
                 # A closing fence taken for an opening one runs on to the last sample.
                 text = f"{intro}\n\n# The Book\n\n{prose}\n\n```\nlast\n```\n\n# Next\n"
+                if "~~~" in intro and "\n\n" not in intro:
+                    text += "\n~~~sh\nlast\n~~~\n\n# Last\n"
                 (Path(tmp) / "book.md").write_text(text, encoding="utf-8")
                 result = process_guard.run_script(
                     "convert.py", "book.md", "--olang", "zh", "--chunk-size", "128", cwd=tmp)

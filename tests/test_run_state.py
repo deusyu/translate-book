@@ -351,13 +351,24 @@ class TermRetranslationTests(unittest.TestCase):
     def test_only_a_real_wrap_queues_a_previous_translation(self):
         self.book({'chunk0001': ('# New\nYork is in England.', '# 新\n约克在英国。'),
                    'chunk0002': ('    New\n    York', '    New\n    York'),
-                   'chunk0003': ('> Near New\n> York.', '> 靠近新约克。')})
+                   'chunk0003': ('> Near New\n> York.\n\n- Item', '> 靠近新约克。\n\n- 项目'),
+                   'chunk0004': ('    Near New\n    York.', '    靠近新约克。')})
         self.glossary([])
-        self.record('chunk0001', 'chunk0002', 'chunk0003')
+        self.record('chunk0001', 'chunk0002', 'chunk0003', 'chunk0004')
         self.glossary([term('NYC', '纽约', aliases=['New\u00a0York'])])
         self.assertUnchanged('chunk0001')
         self.assertUnchanged('chunk0002')
         self.assertPlanned('chunk0003', 'translate', self.mismatch('NYC'))
+        self.assertPlanned('chunk0004', 'translate', self.mismatch('NYC'))
+
+    def test_a_file_not_named_like_a_chunk_stops_nothing(self):
+        self.book({'chunk0001': ('New York.', '纽约。')})
+        self.glossary([term('New York', '纽约')])
+        (self.dir / 'chunk0001 copy.md').write_text('x', encoding='utf-8')
+        self.record('chunk0001')
+        self.assertUnchanged('chunk0001')
+        result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', str(self.dir), 'chunk0001.md')
+        self.assertIn('| New York |', result.stdout, result.stderr)
 
     # I2
     def test_alias_or_category_edits_of_a_term_in_the_chunk_are_not_a_change(self):

@@ -14,6 +14,9 @@ LIST_MARKER = r'(?:[*+-]|\(?(?:\d+|#|[A-Za-z]|[ivxlcdmIVXLCDM]+|@[\w-]*)[.)])'
 _ITEM = re.compile(rf'(?:{LIST_MARKER}|[:~]) +')
 _NOTE = re.compile(r'\[\^[^\]\s]+\]:')
 _BLOCK_END = re.compile(r'#{1,6}(?: |$)|(?:[-*_] *){3,}$')
+# These end a paragraph, unlike the lines above: the line under a heading, the
+# edge of a div, a line of HTML and a table row.
+_PARAGRAPH_END = re.compile(r'(?:=+|-+)\s*$|:{3,}|<.*>\s*$|\|.*\|\s*$')
 # Pandoc handles quoting and escapes inside attributes. Backticks outside
 # the braces (as in ```pip install demo```) still disqualify an opener.
 _ATTRIBUTES = re.compile(r'[^`{}\s]*\s*\{.*\}')
@@ -26,8 +29,11 @@ class CodeBlock(NamedTuple):
     nested: bool
 
 
-def _opening_fence(line):
-    """Return the delimiter alone, after container prefixes have been removed."""
+def _opening_fence(line, in_paragraph):
+    """Return the delimiter alone, after container prefixes have been removed.
+
+    in_paragraph says that the line before it is part of a paragraph.
+    """
     match = _FENCE.match(line)
     if not match:
         return ''
@@ -37,6 +43,11 @@ def _opening_fence(line):
     # rejected, its closing fence would open one and hide the text after it.
     if '`' in info and not _ATTRIBUTES.fullmatch(info):
         return ''
+    if fence[0] == '~':
+        # Tildes cannot interrupt a paragraph, and they also decorate
+        # prose: ~~~ End of Part One ~~~
+        if in_paragraph or ' ' in info and not re.search('[={]', info):
+            return ''
     return fence
 
 
@@ -78,6 +89,7 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
     margins = [0]
     parents = []
     block_start = after_blank = True
+    in_paragraph = in_note = False
     i = 0
     while i < len(lines):
         depth, indent, body = _line(lines[i])
@@ -88,19 +100,25 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
                 margins = [0]
             while depth < len(parents):
                 margins = parents.pop()
+            # Not in_paragraph: unquoted text goes on with the quote's paragraph.
             block_start = after_blank = True
         if not body:
             block_start = after_blank = True
+            in_paragraph = False
             i += 1
             continue
 
         # Without a blank line before it, unindented text still belongs to
-        # the item above. Only another item, note or fence ends that item.
-        if (indent < margins[-1] and not after_blank and not _ITEM.match(body) and not _NOTE.match(body)
-                and not _opening_fence(body)):
-            block_start = False
-            i += 1
-            continue
+        # the item above. Only another item, note or fence ends that item, and
+        # only another note or a backtick fence ends the text of a note.
+        if indent < margins[-1]:
+            if not (after_blank or _NOTE.match(body) or _opening_fence(body, in_note)
+                    or _ITEM.match(body) and not in_note):
+                block_start, in_paragraph = False, True
+                i += 1
+                continue
+            if not after_blank or _ITEM.match(body) or _NOTE.match(body):
+                in_paragraph = False
         after_blank = False
 
         # A list continuation can have four leading spaces without being
@@ -121,15 +139,25 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
                         stop = j + 1
                 yield CodeBlock(i, stop, '', bool(depth or margin))
                 i = stop
+                in_paragraph = False
                 continue
         else:
-            item = _ITEM.match(body)
-            if item or _NOTE.match(body):
-                width = item.end() if item and body[0] not in ':~' else 4
-                margin = indent + width
+            margin = indent
+            label = _ITEM.match(body) or _NOTE.match(body)
+            # Not a rule such as * * *, nor text: only a definition or an
+            # item of the same list can follow a paragraph's line.
+            if _BLOCK_END.match(body) or in_paragraph and len(margins) == 1 and body[0] not in ':~':
+                label = None
+            while label:
+                # An item or note can start with an item or a fence: - - ~~~
+                in_note = body[0] == '['
+                margin += 4 if body[0] in ':~[' else label.end()
                 margins.append(margin)
-                body = body[item.end():] if item else ''
-            fence = _opening_fence(body)
+                body = body[label.end():].lstrip(' ')
+                in_paragraph = False
+                label = _ITEM.match(body) or _NOTE.match(body)
+            margin = margins[-1]
+            fence = _opening_fence(body, in_paragraph)
             if fence:
                 nested = bool(depth or margin)
                 stop = None
@@ -142,9 +170,10 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
                 if stop:
                     yield CodeBlock(i, stop, fence, nested)
                     i = stop
-                    block_start = True
+                    block_start, in_paragraph = True, False
                     continue
         block_start = bool(_BLOCK_END.match(body))
+        in_paragraph = bool(body) and not _PARAGRAPH_END.match(body) and (in_paragraph or not block_start)
         i += 1
 
 

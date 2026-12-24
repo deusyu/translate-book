@@ -418,7 +418,7 @@ def save_glossary(path, glossary):
 # only at a wrap. A list marker always starts a new item.
 _PREFIX = re.compile(r'(?:> ?|(?:[-+*:~]|\(?\d+[.)]|\[\^[^]]+\]:) )*')
 _BLOCK = re.compile(r'(?:#{1,6}(?: |$)|:{3,}|\||<!--)')
-_COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?\| ?:?-+:?)+\|?')
+_COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?[|+] ?:?-+:?)+\|?')
 
 
 def _table_rows(lines, code):
@@ -454,16 +454,25 @@ def _table_text(line, rule):
     """Fold spaces only where pipes separate the cells. In other tables a tab or
     a run of spaces is the gap between two columns. The rule cannot tell where to
     cut a row: Pandoc aligns columns by display width, not by characters."""
-    if '|' in rule:
+    if '|' in rule or '+' in rule:
         return surface_key(line)
     return re.sub(r'[^\S\t]', ' ', line)
 
 
-def _search_text(text):
+class _SearchText(str):
+    """Text that _search_text has folded."""
+
+
+def _search_text(text, code=None):
     """Fold paragraph wraps once per chunk. Retain a newline at block boundaries
-    so a normalized term containing spaces can never match across them."""
+    so a normalized term containing spaces can never match across them.
+
+    code holds the indices of the chunk's code lines. Without it, a chunk that
+    starts with indented text is taken for the rest of a long list item."""
+    if isinstance(text, _SearchText):
+        return text
     lines = text.split('\n')
-    separate = code_lines(lines)
+    separate = code_lines(lines, fenced_only=text.startswith('    ')) if code is None else set(code)
     rows = [surface_key(line) for line in lines]
     prefixes = [_PREFIX.match(row).group() for row in rows]
     bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
@@ -483,7 +492,33 @@ def _search_text(text):
         else:
             parts.extend((' ', body))
         previous_depth = None if standalone or lines[i].endswith(('  ', '\\')) else depth
-    return ''.join(parts)
+    return _SearchText(''.join(parts))
+
+
+def search_texts(chunks_dir):
+    """The text of each source chunk as the matcher reads it, by file name.
+    A file that is unreadable or not named like a chunk is left out.
+
+    Code is looked for in the whole book: a chunk can start inside a long list
+    item, where only the chunks before it tell indented text from code."""
+    names = {}
+    for path in Path(chunks_dir).glob('chunk*.md'):
+        try:
+            names[path.name] = int(chunk_id_from_file_name(path.name)[len('chunk'):])
+        except ValueError:
+            continue
+    chunks, book = {}, []
+    for name in sorted(names, key=names.get):
+        try:
+            text = (Path(chunks_dir) / name).read_text(encoding='utf-8')
+        except OSError as e:
+            print(f"Warning: could not read {name}: {e}", file=sys.stderr)
+            continue
+        chunks[name] = text, len(book)
+        book += text.split('\n') + ['']
+    code = code_lines(book)
+    return {name: _search_text(text, {i for i in range(text.count('\n') + 1) if start + i in code})
+            for name, (text, start) in chunks.items()}
 
 
 def _count_in_text(source, text):
@@ -523,22 +558,15 @@ def count_frequencies(glossary_path, chunks_dir):
     double-count translated text.
     """
     glossary = load_glossary(glossary_path)
-    chunks_dir_path = Path(chunks_dir)
-
     preserved = preserved_ids(chunks_dir)
-    chunk_paths = [chunks_dir_path / name for name in list_chunk_files(chunks_dir)
-                   if chunk_id_from_file_name(name) not in preserved]
+    list_chunk_files(chunks_dir)  # Raises for a stray file, before anything is counted.
+    texts = [text for name, text in search_texts(chunks_dir).items()
+             if chunk_id_from_file_name(name) not in preserved]
 
-    if not chunk_paths and not preserved:
+    if not texts and not preserved:
         print(f"Warning: no chunk*.md files found under {chunks_dir}", file=sys.stderr)
 
-    all_text_parts = []
-    for p in chunk_paths:
-        try:
-            all_text_parts.append(_search_text(p.read_text(encoding='utf-8')))
-        except OSError as e:
-            print(f"Warning: could not read {p}: {e}", file=sys.stderr)
-    all_text = '\n'.join(all_text_parts)
+    all_text = '\n'.join(texts)
 
     for term in glossary['terms']:
         total = 0
@@ -642,9 +670,9 @@ def main():
             if chunk_id_from_file_name(args.chunk_filename) in preserved_ids(args.temp_dir):
                 return  # No translation prompt, even for book-wide top terms.
             glossary = load_glossary(glossary_path)
-            chunk_path = os.path.join(args.temp_dir, args.chunk_filename)
-            with open(chunk_path, 'r', encoding='utf-8') as f:
-                chunk_text = f.read()
+            chunk_text = search_texts(args.temp_dir).get(args.chunk_filename)
+            if chunk_text is None:
+                raise FileNotFoundError(f"cannot read {args.chunk_filename} in {args.temp_dir}")
             terms = select_terms_for_chunk(
                 glossary, chunk_text, top_n=args.top_n, max_terms=args.max_terms
             )

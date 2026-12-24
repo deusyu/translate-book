@@ -101,7 +101,9 @@ class CountFrequenciesTests(unittest.TestCase):
             'New\n> York', '> New\n>> York', '- New\n- York', '1. New\n2. York',
             'Intro\n\n    New\n    York', '~~~\n    ~~~\nNew\nYork\n~~~',
             '```{.text title="use `pip`"}\nNew\nYork\n```', '> ~~~\n> New\n> York\n> ~~~',
-            'City | State\n---- | -----\nA | New\nYork | B', 'A  B\n--- ---\nA  New\nYork  B',
+            'City | State\n---- | -----\nA | New\nYork | B', 'City | State\n----+-----\nA | New\nYork | B',
+            '[^1]: ~~~\n    New\n    York\n    ~~~', '[^1]: Note\n[^2]: ~~~\n    New\n    York\n    ~~~', '[^1]:\n    ~~~\n    New\n    York\n    ~~~',
+            '- - ```\n    New\n    York\n    ```', 'A  B\n--- ---\nA  New\nYork  B',
             '--------\nA  B\n--- ---\nX  Y\n\nA  New\nYork  B\n--------',
         ]
         for text in examples:
@@ -110,6 +112,27 @@ class CountFrequenciesTests(unittest.TestCase):
         with temp_book_dir({'chunk0001.md': 'New', 'chunk0002.md': 'York'}, g) as (tmp, path):
             glossary.count_frequencies(path, tmp)
             self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], 0)
+
+    def test_a_chunk_that_starts_with_indented_text_is_read_as_part_of_the_book(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        text = '    Near New\n    York.\n'
+        for before, found in [('- Item\n\n    Step.\n', True), ('- Item\nwrapped\n', True), ('Prose.\n', False)]:
+            chunks = {'chunk0001.md': before, 'chunk0002.md': text}
+            with self.subTest(before=before), temp_book_dir(chunks, g) as (tmp, path):
+                glossary.count_frequencies(path, tmp)
+                self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], int(found))
+                self.assertEqual(glossary.select_terms_for_chunk(g, glossary.search_texts(tmp)['chunk0002.md']),
+                                 g['terms'] if found else [])
+                result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, 'chunk0002.md')
+                self.assertEqual('New York' in result.stdout, found, result.stderr)
+
+    def test_wraps_match_in_a_note_or_item_that_follows_without_a_blank(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for above in ('[^1]: Note\n[^2]: Note', '- Item\n\n  > Quote.\n- Item', '[^1]: Note\n\n- Item', '[^1]: Note\n- text',
+                      '[^1]: Note\n\n    > Quote.\n[^2]: Note'):
+            with self.subTest(above=above):
+                text = f'{above}\n\n    Near New\n    York.'
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
 
     def test_spaces_between_table_columns_are_not_part_of_a_term(self):
         g = make_glossary(('New York', '纽约'), top_n=0)
