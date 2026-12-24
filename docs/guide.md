@@ -403,7 +403,9 @@ Each chunk is translated by a fresh-context sub-agent, which means the same prop
 }
 ```
 
-Existing v1 `glossary.json` files are auto-upgraded to v2 on first load. v2 forbids the same surface form (source or alias) appearing in two different terms; if a v1 file has polysemous duplicate sources, the upgrade aborts with a disambiguation message — fix the file by hand and reload.
+The glossary matches `New York` even when the words are separated by extra spaces, a nonbreaking space or a soft line break within a paragraph. Aliases that differ only in whitespace count once per occurrence. The glossary keeps the original spelling.
+
+Existing v1 `glossary.json` files upgrade to v2 on first load. If two entries share a source or alias after whitespace is normalized, loading stops and leaves the file unchanged. Merge the entries or give them distinct names and reload.
 
 Edit `glossary.json` between runs to fix translations; existing `glossary.json` is never overwritten — delete it to rebuild from scratch. `scripts/run_state.py` records which glossary terms each chunk used and their `target`s, so a glossary edit on a later run re-translates mainly the chunks where an edited term occurs. For Chinese, Japanese and Korean (going by the primary subtag of `output_lang`), the planner compares those chunks' output with the edited terms; a `target` that is blank or a single Chinese character, kana or Hangul syllable cannot be compared, so it re-translates the chunk. For other languages, or when `output_lang` cannot be read, it re-translates those chunks without comparing. The exact rules, including new aliases, letter case and chunks recorded by older versions, are in SKILL.md before Step 3.7.
 

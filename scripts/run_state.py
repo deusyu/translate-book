@@ -226,10 +226,6 @@ def _candidate_terms(record, local_terms, text, categories, cache):
     return candidates
 
 
-def _surfaces(term):
-    return [term.get('source', '')] + list(term.get('aliases', []) or [])
-
-
 def _meta_renderings(temp_dir, output_file):
     """Renderings in the chunk's output_chunk<NNNN>.meta.json, by source
     surface: (target proposals for new entities, those plus both sides of
@@ -244,7 +240,7 @@ def _meta_renderings(temp_dir, output_file):
 
     def add(found, surface, rendering):
         if isinstance(surface, str) and isinstance(rendering, str) and rendering.strip():
-            found.setdefault(surface, set()).add(_nfc(rendering.strip()))
+            found.setdefault(glossary_mod.surface_key(surface), set()).add(_nfc(rendering.strip()))
 
     if isinstance(data, dict):
         for entity in data.get('new_entities') or []:
@@ -319,7 +315,7 @@ def _term_matches_output(term, old_target, output_text, named, other_targets):
     current target and always possibly there as an old one."""
     current = _nfc(term.get('target', '').strip())
     old = {_nfc(old_target.strip())} if isinstance(old_target, str) else set()
-    for surface in _surfaces(term):
+    for surface in glossary_mod.surface_keys(term):
         old |= named.get(surface, set())
     old.discard(current)
     if _unverifiable(current) or not _rendering_found(current, output_text, old | other_targets):
@@ -520,7 +516,7 @@ def plan(temp_dir, retranslate_untracked=False):
                 for term, old_target in candidates:
                     target = _nfc(term.get('target', ''))
                     if old_target is None and any(
-                            target in proposed.get(surface, ()) for surface in _surfaces(term)):
+                            target in proposed.get(surface, ()) for surface in glossary_mod.surface_keys(term)):
                         code = "glossary_term_proposed_by_chunk"
                     elif old_target is _UNKNOWN or not target_is_cjk:
                         code = "glossary_term_changed"

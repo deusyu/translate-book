@@ -348,6 +348,17 @@ class TermRetranslationTests(unittest.TestCase):
                                term("Dodo", "渡渡鸟", 20), term("Two", "二", 30)], top_n=2)
                 self.assertUnchanged("chunk0001")
 
+    def test_only_a_real_wrap_queues_a_previous_translation(self):
+        self.book({'chunk0001': ('# New\nYork is in England.', '# 新\n约克在英国。'),
+                   'chunk0002': ('    New\n    York', '    New\n    York'),
+                   'chunk0003': ('> Near New\n> York.', '> 靠近新约克。')})
+        self.glossary([])
+        self.record('chunk0001', 'chunk0002', 'chunk0003')
+        self.glossary([term('NYC', '纽约', aliases=['New\u00a0York'])])
+        self.assertUnchanged('chunk0001')
+        self.assertUnchanged('chunk0002')
+        self.assertPlanned('chunk0003', 'translate', self.mismatch('NYC'))
+
     # I2
     def test_alias_or_category_edits_of_a_term_in_the_chunk_are_not_a_change(self):
         for lang in ("zh", "de"):
@@ -377,6 +388,14 @@ class TermRetranslationTests(unittest.TestCase):
         self.assertPlanned("chunk0001", "translate", self.changed("Tai"))
 
     # I3
+    def test_an_adopted_proposal_with_different_spacing_is_only_recorded(self):
+        self.book({"chunk0001": ("In New\nYork.", "In New York.")}, "de")
+        self.glossary([])
+        self.propose("chunk0001", ("New\u00a0York", "New York"))
+        self.record("chunk0001")
+        self.glossary([term("New York", "New York")])
+        self.assertPlanned("chunk0001", "record", self.proposed("New York"))
+
     def test_a_term_the_chunk_proposed_and_adopted_as_is_is_only_recorded(self):
         for lang, output, target in (("zh", "「五！」七说。\n", "五"), ("de", "Der Hund bellt.\n", "Hund"),
                                      ("ru", "Кот улыбнулся.\n", "Кот")):

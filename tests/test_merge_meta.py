@@ -108,6 +108,22 @@ def run_status(temp_dir):
 
 
 class PrepareMergeBasicTests(unittest.TestCase):
+    def test_existing_and_pending_whitespace_variants_are_not_auto_added_twice(self):
+        g = make_glossary(make_term('New\u00a0York', '纽约'))
+        m = empty_meta(new_entities=[
+            {'source': 'New York', 'target_proposal': '新约克', 'evidence': 'A'},
+            {'source': 'San Francisco', 'target_proposal': '旧金山', 'evidence': 'B'},
+            {'source': 'San  Francisco', 'target_proposal': '三藩市', 'evidence': 'C'},
+        ])
+        with temp_workspace(g, {'chunk0001': m}) as tmp:
+            plan, _ = run_prepare_merge(tmp)
+            self.assertEqual(plan['auto_apply'], [])
+            first, second = plan['decisions_needed']
+            self.assertEqual(first['kind'], 'existing_entity_conflict')
+            self.assertEqual(first['entity_source'], 'New\u00a0York')
+            self.assertEqual(second['kind'], 'conflicting_new_entity_proposals')
+            self.assertEqual(len(second['variants']), 2)
+
     def test_no_metas_returns_empty(self):
         with temp_workspace(glossary=make_glossary()) as tmp:
             out, _ = run_prepare_merge(tmp)
@@ -579,6 +595,29 @@ class ApplyMergeDecisionTests(unittest.TestCase):
         self.assertIsNotNone(apple)
         self.assertEqual(apple['target'], '苹果')
 
+    def test_promotion_moves_all_equivalent_spellings_to_the_new_owner(self):
+        existing = make_term('NYC', '纽约市', aliases=['New\u00a0York', 'Big Apple', 'New York', 'New  York'])
+        meta = empty_meta(new_entities=[{
+            'source': 'New York', 'target_proposal': '纽约州', 'evidence': 'The state of New York.',
+        }])
+        with temp_workspace(make_glossary(existing), {'chunk0001': meta}) as tmp:
+            plan, _ = run_prepare_merge(tmp)
+            decision, = plan['decisions_needed']
+            self.assertEqual(decision['kind'], 'new_entity_existing_alias')
+            self.assertEqual(decision['proposed_source'], 'New\u00a0York')
+            _, err, code = run_apply_merge(tmp, {
+                'decisions': [dict(decision, choice='use_variant_0')],
+                'consumed_chunk_ids': plan['consumed_chunk_ids'],
+            })
+            self.assertEqual(code, 0, err)
+            saved = glossary_mod.load_glossary(Path(tmp, 'glossary.json'))
+        terms = {t['id']: t for t in saved['terms']}
+        self.assertEqual(terms['NYC']['aliases'], ['Big Apple'])
+        promoted = terms['New\u00a0York']
+        self.assertEqual(promoted['source'], 'New\u00a0York')
+        self.assertEqual(promoted['aliases'], ['New York', 'New  York'])
+        self.assertEqual(saved['applied_meta_hashes'], {'chunk0001': meta_mod.meta_content_hash(meta)})
+
     def test_keep_as_alias_is_noop_but_consumed(self):
         existing = make_term('Banana', '香蕉', aliases=['Apple'])
         m = empty_meta(new_entities=[{
@@ -711,6 +750,20 @@ class DecisionErrorAtomicityTests(unittest.TestCase):
     """Bug fix: a bad decision payload must not leave hashes recorded, otherwise
     on retry the affected metas are silently skipped and the unresolved
     decisions are lost permanently."""
+
+    def test_whitespace_collision_in_a_stale_plan_does_not_consume_observations(self):
+        m = empty_meta(new_entities=[
+            {'source': 'New York', 'target_proposal': '新约克', 'evidence': 'A'},
+        ])
+        with temp_workspace(make_glossary(), {'chunk0001': m}) as tmp:
+            plan, _ = run_prepare_merge(tmp)
+            path = Path(tmp, 'glossary.json')
+            glossary_mod.save_glossary(path, make_glossary(make_term('NYC', '纽约', aliases=['New\u00a0York'])))
+            before = path.read_bytes()
+            _, err, code = run_apply_merge(tmp, plan)
+            self.assertEqual(code, 2)
+            self.assertIn('whitespace', err)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_bad_decision_choice_aborts_without_recording_hashes(self):
         existing = make_term('Tai', '太一')
@@ -1492,6 +1545,41 @@ class MultiAliasCandidateTests(unittest.TestCase):
         self.assertEqual(len(alias_decisions), 1)
         self.assertEqual(alias_decisions[0]['variant'], 'Taig')
         self.assertEqual(alias_decisions[0]['candidate_source'], 'Tai')
+
+    def test_candidate_spacing_keeps_one_choice_and_all_evidence(self):
+        for standalone in (False, True):
+            metas = {
+                chunk: empty_meta(alias_hypotheses=[{
+                    'variant': 'NYC', 'may_be_alias_of_source': spelling, 'evidence': spelling,
+                }])
+                for chunk, spelling in [('chunk0001', 'New\u00a0York'), ('chunk0002', 'New York')]
+            }
+            if standalone:
+                metas['chunk0003'] = empty_meta(new_entities=[{
+                    'source': 'NYC', 'target_proposal': '纽约市', 'evidence': 'NYC.',
+                }])
+            g = make_glossary(make_term('New York', '纽约'))
+            with self.subTest(standalone=standalone), temp_workspace(g, metas) as tmp:
+                plan, _ = run_prepare_merge(tmp)
+                decision, = plan['decisions_needed']
+                if standalone:
+                    candidate, = decision['alias_candidates']
+                    self.assertEqual(candidate['evidence_chunks'], ['chunk0001', 'chunk0002'])
+                    choice = 'use_alias_0'
+                else:
+                    self.assertEqual(decision['kind'], 'alias')
+                    candidate = decision
+                    choice = 'yes_alias'
+                self.assertEqual(candidate['candidate_source'], 'New\u00a0York')
+                _, err, code = run_apply_merge(tmp, {
+                    'decisions': [dict(decision, choice=choice)],
+                    'consumed_chunk_ids': plan['consumed_chunk_ids'],
+                })
+                self.assertEqual(code, 0, err)
+                saved = glossary_mod.load_glossary(Path(tmp, 'glossary.json'))
+                self.assertEqual(saved['terms'][0]['aliases'], ['NYC'])
+                self.assertEqual(saved['applied_meta_hashes'],
+                                 {chunk: meta_mod.meta_content_hash(m) for chunk, m in metas.items()})
 
     def test_multi_alias_decision_apply_skip_marks_all_chunks_consumed(self):
         # If orchestrator picks skip on the multi-candidate decision, all
