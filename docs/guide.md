@@ -63,6 +63,8 @@ All formats below support full translation and [bilingual HTML](#outputs). Only 
 
 Use DRM-free files. KFX is unsupported. Markdown imports directly. Other formats use Calibre and Pandoc, so your installed version of Calibre must be able to read the file. For PDFs with complex formulas or tables, you can instead use a [layout-aware PDF parser](#convert).
 
+For illustrated RTF files, save the original document as DOCX and import that copy if possible. Even when an RTF import succeeds, Calibre can omit images or replace them with a placeholder saying WMF is unsupported. Check the illustrations against the original before translating.
+
 If you need a navigable table of contents, check the headings in `input.md` before translating. Some older MOBI books retain the printed contents page but lose chapter heading levels during conversion.
 
 > Translate `book.mobi` into Chinese and include a bilingual HTML page.

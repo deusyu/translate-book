@@ -239,6 +239,10 @@ already told you that you may install missing tools. Once it is installed,
 run Step 2 again: the temp dir is reused, and the book's title and author are
 kept in `config.txt`.
 
+If `convert.py` warns about missing RTF pictures or a failed WMF conversion,
+tell the user before translating. Suggest checking the illustrations or
+importing a DOCX copy saved from the original document.
+
 For PDFs, Calibre reflows text by coordinate heuristics, which shatters math
 formulas, flattens tables, and interleaves multi-column layouts before
 translation starts. If the PDF is an academic or technical document and a

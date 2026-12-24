@@ -63,6 +63,8 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 
 请使用无 DRM 保护的文件。暂不支持 KFX。Markdown 可直接导入，其他格式默认通过 Calibre 和 Pandoc 转换，需要本机的 Calibre 版本能读取源文件。遇到公式或表格密集的 PDF，也可使用[能识别版面的 PDF 解析器](#convert)。
 
+如果 RTF 含有插图，建议先将原文档另存为 DOCX 再导入。即使 RTF 导入成功，Calibre 也可能漏掉插图，或用提示“不支持 WMF”的占位图替代原图。翻译前请对照原文档核对插图。
+
 如果需要可跳转的目录，翻译前请检查 `input.md` 中的标题层级。部分旧版 MOBI 转换后会保留书里的目录页，但章标题可能变成普通段落。
 
 > 把 `book.mobi` 翻译成中文，同时生成双语 HTML 对照页。

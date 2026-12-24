@@ -2604,6 +2604,21 @@ class WholeBookInputTests(unittest.TestCase):
                     self.assertIn(f"<p>{line}</p>", html.stdout)
 
     @process_guard.needs("pandoc")
+    def test_wrapped_padding_cannot_hide_a_markdown_list_marker(self):
+        body = ('<p>&nbsp;\n- Hello there.</p><p>&nbsp;\n5. Five</p><p>&nbsp;\n7. Seven</p>'
+                '<p>Soft\nwrap.</p><p>Hard<br/>break.</p><ol><li>Real list.</li></ol>')
+        for ext in ("azw3", "kepub"):
+            with self.subTest(ext=ext):
+                md, _ = self._convert_html(ext, body)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                for line in ("- Hello there.", "5. Five", "7. Seven", "Soft wrap."):
+                    self.assertIn(f"<p>{line}</p>", html.stdout)
+                self.assertIn("Hard<br", html.stdout)
+                self.assertIn("<li>Real list.</li>", html.stdout)
+                self.assertEqual(html.stdout.count("<li>"), 1)
+
+    @process_guard.needs("pandoc")
     def test_fb2_scene_breaks_keep_their_text_without_starting_chapters(self):
         scenes = '<h5 class="subtitle">* * *</h5><p>Scene.</p>' * 5
         body = "".join(f"<h1>{n}</h1><p>Chapter.</p>{scenes}" for n in range(1, 11))
@@ -2718,11 +2733,47 @@ class WholeBookInputTests(unittest.TestCase):
         cache.mkdir()
         (cache / "input.md").write_text("# 1")
         identity = convert.run_identity(book, "zh")
-        previous = dict(identity, reader_rules=1)
-        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(previous))
-        status, reason = convert.check_source_cache(cache, identity)
-        self.assertEqual(status, "unknown")
-        self.assertIn("reader rules", reason)
+        for rules in (1, 2):
+            previous = dict(identity, reader_rules=rules)
+            (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(previous))
+            status, reason = convert.check_source_cache(cache, identity)
+            self.assertEqual(status, "unknown")
+            self.assertIn("reader rules", reason)
+
+    def test_rtf_picture_check_counts_references_and_excludes_fallback_copies(self):
+        book = self.root / "book.rtf"
+        html = self.root / "index.html"
+        shape = rb"{\*\shppict{\pict\pngblip 00}}"
+        fallback = rb"{\nonshppict{\pict\wmetafile8 00}}"
+        plain = rb"{\pict\pngblip 00}"
+        for source, images, warning in ((shape, 0, True), (plain + shape, 1, True),
+                                        (shape + fallback, 1, False), (plain * 2, 2, False),
+                                        (fallback, 0, True), (fallback, 1, False),
+                                        (rb"Literal \\shppict", 0, False)):
+            with self.subTest(source=source):
+                book.write_bytes(rb"{\rtf1 " + source + b"}")
+                html.write_text('<img src="same.png"/>' * images)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    convert._check_rtf_pictures(book, html)
+                self.assertEqual("Warning:" in out.getvalue(), warning)
+                if warning:
+                    self.assertIn("DOCX", out.getvalue())
+
+    def test_calibre_wmf_failure_warns_even_on_successful_rtf_conversion(self):
+        output = self.root / "result.htmlz"
+        output.write_bytes(b"result")
+        failure = "Failed to convert WMF image '0001.wmf'"
+        for ext, stdout, stderr in (("RTF", failure, ""), ("rtf", "", failure), ("mobi", failure, "")):
+            result = mock.Mock(returncode=0, stdout=stdout, stderr=stderr)
+            out = io.StringIO()
+            with mock.patch.object(convert, "run_tree", return_value=result), contextlib.redirect_stdout(out):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+            if ext.lower() == "rtf":
+                self.assertIn("WMF", out.getvalue())
+                self.assertIn("DOCX", out.getvalue())
+            else:
+                self.assertNotIn("Warning:", out.getvalue())
 
     def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
         book = self.root / "book.TXT"

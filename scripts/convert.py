@@ -23,11 +23,12 @@ import errno
 import glob
 import hashlib
 import json
+import mmap
 import re
 import stat
 import unicodedata
 import urllib.parse
-from collections import namedtuple
+from collections import Counter, namedtuple
 from html.parser import HTMLParser
 
 from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION, SELECTION_FORMATS, chunk_file_name,
@@ -84,6 +85,36 @@ def _check_plain_text(path):
         raise ValueError("TXT has no content to translate.")
 
 
+_RTF_PICTURE_GROUP = re.compile(rb"\{\s*(?:\\\*\s*)?\\(shppict|nonshppict|pict)\b", re.I)
+_RTF_PICTURE_ADVICE = ("Check the illustrations against the original before translating. "
+                       "If possible, save the original as DOCX and import that copy.")
+
+
+def _check_rtf_pictures(source, html_file):
+    """Warn about likely image loss without decoding or rewriting the RTF."""
+    try:
+        # The private source copy may be large because pictures use hex text.
+        with open(source, "rb") as f:
+            if not os.fstat(f.fileno()).st_size:
+                return
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                counts = Counter(m[1].lower() for m in _RTF_PICTURE_GROUP.finditer(data))
+        # A nonshppict fallback normally repeats a shppict image. Plain pict
+        # groups can also occur alongside the paired pictures.
+        fallbacks = min(counts[b"shppict"], counts[b"nonshppict"])
+        expected = max(counts[b"shppict"], counts[b"pict"] - fallbacks)
+        if not expected:
+            return
+        with open(html_file, encoding="utf-8") as f:
+            found = sum(1 for _ in _HTML_IMG_RE.finditer(f.read()))
+    except (OSError, ValueError) as e:
+        print(f"Warning: Could not check RTF illustrations ({e}). {_RTF_PICTURE_ADVICE}")
+        return
+    if found < expected:
+        print(f"Warning: RTF pictures may be missing. Expected at least {expected} from the source, "
+              f"found {found} in Calibre's HTML. {_RTF_PICTURE_ADVICE}")
+
+
 def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=False):
     """Convert input file to HTMLZ using Calibre"""
     try:
@@ -105,6 +136,10 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
         if result.returncode == 0:
             file_size = os.path.getsize(htmlz_file)
             print(f"HTMLZ conversion successful: {htmlz_file} ({file_size} bytes)")
+            if extension == ".rtf" and any("Failed to convert WMF image" in log
+                                           for log in (result.stdout, result.stderr)):
+                print("Warning: Calibre failed to convert a WMF image in this RTF. "
+                      f"A placeholder may have replaced the picture. {_RTF_PICTURE_ADVICE}")
             return True
         else:
             print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
@@ -374,7 +409,7 @@ def source_fingerprint(input_file):
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
 _FULL_CALIBRE_VERSION = 8
-_FULL_CALIBRE_RULES = 2
+_FULL_CALIBRE_RULES = 3
 _SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, _FULL_CALIBRE_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
@@ -1859,7 +1894,7 @@ def _prepare_paragraph_starts(blocks):
                 item["c"] = item["c"].lstrip(" \t\u00a0\u3000\ufeff")
                 if item["c"]:
                     break
-            elif item["t"] != "Space":
+            elif item["t"] not in ("Space", "SoftBreak"):
                 break
             start += 1
         del inlines[:start]
@@ -3996,13 +4031,15 @@ def main():
             # <book>.htmlz, which Calibre would overwrite and we would delete.
             extract_dir = scratch.make_dir("htmlz")
             htmlz_file = os.path.join(extract_dir, "input.htmlz")
-            if not convert_to_htmlz(copy_source(input_file, scratch, identity), htmlz_file,
-                                    calibre_path):
+            source = copy_source(input_file, scratch, identity)
+            if not convert_to_htmlz(source, htmlz_file, calibre_path):
                 sys.exit(1)
 
             html_file, images_dir = extract_htmlz(htmlz_file, extract_dir)
             if not html_file:
                 sys.exit(1)
+            if file_ext == ".rtf":
+                _check_rtf_pictures(source, html_file)
 
             metadata = extract_metadata_from_htmlz(extract_dir)
 
