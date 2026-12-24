@@ -15,7 +15,7 @@
 Importa un archivo EPUB, PDF, DOCX o Markdown. Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Capítulo I de Alicia en el país de las maravillas en inglés y chino simplificado">
@@ -23,7 +23,7 @@ Importa un archivo EPUB, PDF, DOCX o Markdown. Puedes comparar cada párrafo con
 </a>
 </p>
 
-**[Leer el capítulo I de Alicia en el país de las maravillas (inglés y chino)](assets/alice/README.md)** · [EPUB en inglés](assets/alice/alice-ch01.epub?raw=true)
+**[Leer el capítulo I de Alicia en el país de las maravillas (inglés y chino)](https://translate.dyu.sh/en/demo/alice/)** · [EPUB en inglés](assets/alice/alice-ch01.epub?raw=true)
 
 ## Primeros pasos
 

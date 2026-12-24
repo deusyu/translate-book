@@ -15,7 +15,7 @@
 Importez un fichier EPUB, PDF, DOCX ou Markdown. Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Premier chapitre d’Alice au pays des merveilles, en anglais et en chinois simplifié">
@@ -23,7 +23,7 @@ Importez un fichier EPUB, PDF, DOCX ou Markdown. Comparez chaque paragraphe à l
 </a>
 </p>
 
-**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](assets/alice/README.md)** · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
+**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](https://translate.dyu.sh/en/demo/alice/)** · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
 
 ## Démarrage rapide
 

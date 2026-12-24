@@ -15,7 +15,7 @@ O `translate-book` é um projeto de código aberto que reúne uma Agent Skill e 
 Importe um arquivo EPUB, PDF, DOCX ou Markdown. Compare a tradução com o original, parágrafo por parágrafo, em uma página HTML bilíngue ou exporte a tradução em EPUB, Word ou PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Capítulo I de Alice no País das Maravilhas em inglês e chinês simplificado">
@@ -23,7 +23,7 @@ Importe um arquivo EPUB, PDF, DOCX ou Markdown. Compare a tradução com o origi
 </a>
 </p>
 
-**[Leia o capítulo I de Alice no País das Maravilhas (inglês e chinês)](assets/alice/README.md)** · [EPUB em inglês](assets/alice/alice-ch01.epub?raw=true)
+**[Leia o capítulo I de Alice no País das Maravilhas (inglês e chinês)](https://translate.dyu.sh/en/demo/alice/)** · [EPUB em inglês](assets/alice/alice-ch01.epub?raw=true)
 
 ## Primeiros passos
 

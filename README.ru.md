@@ -15,7 +15,7 @@
 Загрузите книгу в формате EPUB, PDF, DOCX или Markdown. На двуязычной HTML-странице можно сверить перевод с оригиналом абзац за абзацем. Перевод можно сохранить в формате EPUB, Word или PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Первая глава «Алисы в Стране чудес» на английском и китайском (упрощённые иероглифы)">
@@ -23,7 +23,7 @@
 </a>
 </p>
 
-**[Читать первую главу «Алисы в Стране чудес» на английском и китайском](assets/alice/README.md)** · [EPUB на английском](assets/alice/alice-ch01.epub?raw=true)
+**[Читать первую главу «Алисы в Стране чудес» на английском и китайском](https://translate.dyu.sh/en/demo/alice/)** · [EPUB на английском](assets/alice/alice-ch01.epub?raw=true)
 
 ## Быстрый старт
 

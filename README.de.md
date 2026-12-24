@@ -15,7 +15,7 @@ Das Open-Source-Projekt `translate-book` bietet einen Agent Skill und CLI-Tools,
 Importiere eine EPUB-, PDF-, DOCX- oder Markdown-Datei. Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="Erstes Kapitel aus „Alice im Wunderland“ auf Englisch und Chinesisch (vereinfachte Schriftzeichen)">
@@ -23,7 +23,7 @@ Importiere eine EPUB-, PDF-, DOCX- oder Markdown-Datei. Vergleiche die Übersetz
 </a>
 </p>
 
-**[„Alice im Wunderland“ lesen · Kapitel I auf Englisch und Chinesisch](assets/alice/README.md)** · [Englisches EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[„Alice im Wunderland“ lesen · Kapitel I auf Englisch und Chinesisch](https://translate.dyu.sh/en/demo/alice/)** · [Englisches EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## Schnellstart
 

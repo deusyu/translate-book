@@ -15,7 +15,7 @@
 EPUB、PDF、DOCX、Markdown を読み込み、対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="『不思議の国のアリス』第1章の英中対訳">
@@ -23,7 +23,7 @@ EPUB、PDF、DOCX、Markdown を読み込み、対訳 HTML で原文と訳文を
 </a>
 </p>
 
-**[『不思議の国のアリス』第1章を読む · 英中対訳](assets/alice/README.md)**　·　[英語原文の EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[『不思議の国のアリス』第1章を読む · 英中対訳](https://translate.dyu.sh/en/demo/alice/)**　·　[英語原文の EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## クイックスタート
 

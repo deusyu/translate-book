@@ -15,7 +15,7 @@
 导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
 
 <p>
-<a href="assets/alice/README.md">
+<a href="https://translate.dyu.sh/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
     <img src="assets/alice/preview.jpg" alt="《爱丽丝梦游仙境》第一章，英文原文与中文译文逐段对照">
@@ -23,7 +23,7 @@
 </a>
 </p>
 
-**[试读《爱丽丝梦游仙境》第一章 · 英中对照](assets/alice/README.md)** · [英文 EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[试读《爱丽丝梦游仙境》第一章 · 英中对照](https://translate.dyu.sh/demo/alice/)** · [英文 EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## 快速开始
 
