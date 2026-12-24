@@ -27,6 +27,7 @@ Lives at <temp_dir>/glossary.json and is meant to be hand-edited.
 """
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -401,46 +402,109 @@ def save_glossary(path, glossary):
         raise
 
 
-# A space inside a term, as the text may have it: spaces of any width, or the
-# line break of a hard-wrapped paragraph or block quote, but no blank line.
-_TERM_SPACE = r'(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*(?:>[^\S\n]*)*)'
+# What stands before the text of a line: indentation, list markers and quote marks.
+_LINE_PREFIX_RE = re.compile(r'\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*')
+_ONE_LINE_BLOCK_RE = re.compile(r'#{1,6}(?:\s|$)|:{3,}')  # a heading, or a fenced div's edge
+# The line under a table's header, where its columns may not be marked in the
+# rows: `--- | ---` of a pipe table, `----- -----` of Pandoc's other tables.
+_TABLE_RULE_RE = re.compile(r'(?=.*\|)\|?\s*:?-+:?\s*(?:[|+]\s*:?-+:?\s*)*\|?\s*|-{2,}(?:\s+-{2,})+\s*')
+_DASHES_RE = re.compile(r'-{2,}(?:\s+-{2,})*\s*')
+_CODE_FENCE_RE = re.compile(r'(`{3,}(?!.*`)|~{3,})')
 
 
-def _count_in_text(source, text):
-    """Count occurrences of source in text. CJK uses substring; ASCII uses
-    boundary-aware regex so 'C++' and '.NET' work and 'cat' doesn't match
-    'category'. A term of several words may be wrapped onto two lines."""
-    if _contains_cjk(source) and len(source) <= 1:
+def _table_span(bodies, start, rule, stop):
+    """(start, stop) of the table with its header rule at bodies[rule], in the
+    lines bodies[start:stop] without a blank one. Pandoc's multiline tables
+    start and end with a line of dashes and have blank lines between the rows."""
+    if _DASHES_RE.fullmatch(bodies[start]):
+        for i in range(start + 1, len(bodies)):
+            if _DASHES_RE.fullmatch(bodies[i]) and not ''.join(bodies[i + 1:i + 2]):
+                return start, i + 1
+    return max(start, rule - 1), stop
+
+
+def _code_end(bodies, start, fence):
+    """Index after the code block that fence opens in bodies[start]; without
+    a closing fence it is an ordinary line."""
+    for i in range(start + 1, len(bodies)):
+        if len(bodies[i].strip()) >= len(fence) and set(bodies[i].strip()) == {fence[0]}:
+            return i + 1
+    return start + 1
+
+
+@functools.lru_cache(maxsize=1)
+def _join_wrapped_lines(text):
+    """text with a space for each line break inside a paragraph, also one of a
+    list item or block quote. The breaks between blocks stay, and so do those
+    of headings, tables and fenced code."""
+    lines = text.split('\n')
+    prefixes = [_LINE_PREFIX_RE.match(line).group() for line in lines]
+    bodies = [line[len(prefix):] for line, prefix in zip(lines, prefixes)]
+
+    # Whether a line is on its own, so that no block goes on from or to it.
+    alone = [not body or bool(_ONE_LINE_BLOCK_RE.match(body)) for body in bodies]
+    i = 0
+    while i < len(lines):
+        if not bodies[i]:
+            i += 1
+            continue
+        fence = _CODE_FENCE_RE.match(bodies[i])
+        if fence:
+            end = _code_end(bodies, i, fence.group(1))
+            alone[i:end] = [True] * (end - i)
+            i = end
+            continue
+        stop = i
+        while stop < len(lines) and bodies[stop] and not _CODE_FENCE_RE.match(bodies[stop]):
+            stop += 1
+        rule = next((j for j in range(i, stop) if _TABLE_RULE_RE.fullmatch(bodies[j])), None)
+        if rule is not None:
+            start, stop = _table_span(bodies, i, rule, stop)
+            alone[start:stop] = [True] * (stop - start)
+        i = stop
+
+    parts = [lines[0]]
+    for i in range(1, len(lines)):
+        starts_block = (re.search(r'[^\s>]', prefixes[i])  # a list marker
+                        or prefixes[i].count('>') > prefixes[i - 1].count('>'))
+        if alone[i - 1] or alone[i] or starts_block:
+            parts.append('\n' + lines[i])
+        else:
+            parts.append(' ' + bodies[i])
+    return ''.join(parts)
+
+
+def _surfaces(term):
+    """The term's source and aliases with single spaces, each spelling once."""
+    surfaces = (' '.join(s.split()) for s in [term.get('source', ''), *term.get('aliases', [])])
+    return list(dict.fromkeys(s for s in surfaces if s))
+
+
+def _count_in_text(surface, text):
+    """Count occurrences of a surface form (see _surfaces) in text (see
+    _join_wrapped_lines). CJK uses substring; ASCII uses boundary-aware regex
+    so 'C++' and '.NET' work and 'cat' doesn't match 'category'."""
+    if _contains_cjk(surface) and len(surface) <= 1:
         return 0
-    pattern = _TERM_SPACE.join(re.escape(word) for word in source.split())
-    if not pattern:
-        return 0
-    if source.isascii():
+    pattern = r'[^\S\n]+'.join(re.escape(word) for word in surface.split(' '))
+    if surface.isascii():
         pattern = rf'(?<!\w){pattern}(?!\w)'
     return len(re.findall(pattern, text))
 
 
-def _appears_in_text(source, text):
-    """Boundary-aware presence check. Single-CJK-char sources return False
-    (would over-match)."""
-    return _count_in_text(source, text) > 0
-
-
 def _term_appears_in_text(term, text):
     """True if the term's source OR any alias appears in text. Each surface
-    form is checked via the same boundary-aware matcher."""
-    if _appears_in_text(term.get('source', ''), text):
-        return True
-    for alias in term.get('aliases', []):
-        if _appears_in_text(alias, text):
-            return True
-    return False
+    form is checked via the same boundary-aware matcher. Single-CJK-char
+    forms never do (would over-match)."""
+    text = _join_wrapped_lines(text)
+    return any(_count_in_text(surface, text) for surface in _surfaces(term))
 
 
 def count_frequencies(glossary_path, chunks_dir):
     """Count terms in the source chunks selected for translation.
 
-    Frequency = sum of source-occurrences plus every alias-occurrence. Source
+    Frequency = sum of source-occurrences plus every alias-occurrence; forms
+    that differ only in whitespace count as one. Source
     chunk discovery excludes `output_chunk*.md` files so re-runs don't
     double-count translated text.
     """
@@ -457,16 +521,14 @@ def count_frequencies(glossary_path, chunks_dir):
     all_text_parts = []
     for p in chunk_paths:
         try:
-            all_text_parts.append(p.read_text(encoding='utf-8'))
+            all_text_parts.append(_join_wrapped_lines(p.read_text(encoding='utf-8')))
         except OSError as e:
             print(f"Warning: could not read {p}: {e}", file=sys.stderr)
     all_text = '\n'.join(all_text_parts)
 
     for term in glossary['terms']:
         total = 0
-        for surface in [term.get('source', '')] + list(term.get('aliases', [])):
-            if not surface:
-                continue
+        for surface in _surfaces(term):
             if _contains_cjk(surface) and len(surface) <= 1:
                 print(
                     f"Warning: skipping frequency count for single-character CJK surface "

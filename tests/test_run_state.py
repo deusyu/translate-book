@@ -348,6 +348,15 @@ class TermRetranslationTests(unittest.TestCase):
                                term("Dodo", "渡渡鸟", 20), term("Two", "二", 30)], top_n=2)
                 self.assertUnchanged("chunk0001")
 
+    def test_words_of_two_blocks_are_no_term_of_the_chunk(self):
+        self.book({"chunk0001": ("# New\nYork is a city in England.\n", "# 新\n约克是英格兰的一座城市。\n"),
+                   "chunk0002": ("He lives in New\nYork.\n", "他住在新约克。\n")})
+        self.glossary([])
+        self.record("chunk0001", "chunk0002")
+        self.glossary([term("New York", "纽约")])
+        self.assertUnchanged("chunk0001")
+        self.assertPlanned("chunk0002", "translate", self.mismatch("New York"))
+
     # I2
     def test_alias_or_category_edits_of_a_term_in_the_chunk_are_not_a_change(self):
         for lang in ("zh", "de"):

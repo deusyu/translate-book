@@ -161,6 +161,80 @@ class CountFrequenciesTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(glossary.select_terms_for_chunk(g, text), [])
 
+    def test_wrapped_terms_stay_within_one_block(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        apart = {
+            "heading": "# New\nYork is a city in England.",
+            "heading in a list item": "- ## New\n  York",
+            "heading below": "New\n# York",
+            "list items": "- New\n- York",
+            "numbered items": "1. New\n2. York",
+            "quote below a paragraph": "New\n> York",
+            "nested quote": "> New\n> > York",
+            "underlined heading": "New\n===\nYork",
+            "thematic break": "New\n***\nYork",
+            "code fence": "```\nNew\n```\nYork",
+            "code": "~~~\nNew\nYork\n~~~",
+            "fenced div": "::: New\nYork\n:::",
+            "pipe table": "| a | New |\n|---|---|\n| York | b |",
+            "pipe table without outer pipes": "a | New\n--- | ---\nYork | New\nYork | b",
+            "simple table": "a     New\n----- -----\nYork  New\nYork  b",
+            "multiline table": "-----------\na     b\n----- -----\nc     d\n\ne     New\nYork  f\n-----------",
+        }
+        for name, text in apart.items():
+            with self.subTest(apart=name):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), [])
+        wrapped = {
+            "paragraph": "He saw New\nYork.",
+            "after a heading": "# Title\nHe saw New\nYork.",
+            "list item": "- He saw New\n  York.\n- Then he left.",
+            "list item without indentation": "1. He saw New\nYork.",
+            "nested list item": "- a\n    - New\n      York",
+            "footnote": "[^1]: He saw New\n    York.",
+            "quote": "> He saw New\n> York.",
+            "quote with the second mark left out": "> He saw New\nYork.",
+            "nested quote": "> > New\n> > York",
+            "quote in a list item": "- > New\n  > York",
+            "after code": "```\n# a\n```\nNew\nYork",
+            "after inline code": "```a``` is code.\n\nNew\nYork",
+            "after a fence that is code text": "    ~~~\n\nNew\nYork",
+            "after a table": "a | b\n--- | ---\nc | d\n\nNew\nYork",
+            "between a table and a thematic break": "a     b\n----- -----\nc     d\n\nNew\nYork\n\n---",
+        }
+        for name, text in wrapped.items():
+            with self.subTest(wrapped=name):
+                self.assertEqual(len(glossary.select_terms_for_chunk(g, text)), 1)
+
+    def _frequency(self, text, source, aliases=()):
+        g = make_glossary()
+        g['terms'].append(make_term(source, 'x', 'person', aliases=list(aliases)))
+        with temp_book_dir(chunks={'chunk0001.md': text}, glossary_data=g) as (tmp, gpath):
+            glossary.count_frequencies(gpath, tmp)
+            return glossary.load_glossary(gpath)['terms'][0]['frequency']
+
+    def test_spellings_that_differ_in_whitespace_count_once(self):
+        aliases = ['Mr.\u00a0Darcy', ' Mr.  Darcy ']
+        self.assertEqual(self._frequency("Mr. Darcy bowed.", 'Mr. Darcy', aliases), 1)
+        self.assertEqual(self._frequency("Mr.\u00a0Darcy bowed to Mr.\nDarcy.", 'Mr. Darcy', aliases), 2)
+
+    def test_term_with_a_no_break_space_keeps_its_word_boundaries(self):
+        self.assertEqual(self._frequency("The Mr. Darcys and Mr.\u00a0Darcys.", 'Mr. Darcy', ['Mr.\u00a0Darcy']), 0)
+        self.assertEqual(self._frequency("The Mr. Darcys met Mr. Darcy.", 'Mr.\u00a0Darcy'), 1)
+
+    def test_single_cjk_character_with_a_space_never_matches(self):
+        for source in ("中 ", "\u3000中"):
+            with self.subTest(source=source), mock.patch('sys.stderr', new_callable=StringIO) as err:
+                self.assertEqual(self._frequency("中国自古为中华。", source), 0)
+                self.assertIn("single-character CJK", err.getvalue())
+                g = make_glossary((source, 'middle'), top_n=0)
+                self.assertEqual(glossary.select_terms_for_chunk(g, "中国自古为中华。"), [])
+
+    def test_chunks_are_counted_apart(self):
+        g = make_glossary(('New York', '纽约'))
+        with temp_book_dir(chunks={'chunk0001.md': "New", 'chunk0002.md': "York"}, glossary_data=g) as (tmp, gpath):
+            glossary.count_frequencies(gpath, tmp)
+            self.assertEqual(glossary.load_glossary(gpath)['terms'][0]['frequency'], 0)
+
     def test_handles_cjk_source_terms(self):
         chunks = {
             'chunk0001.md': "他在曼哈顿散步。曼哈顿很热闹。",
