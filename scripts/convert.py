@@ -47,7 +47,8 @@ from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_t
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
 # These readers only support whole books. Section selection needs a reader
 # that can identify the original boundaries before conversion loses them.
-FULL_ONLY_EXTENSIONS = ('.mobi', '.azw', '.azw3', '.prc', '.kepub', '.fb2', '.fbz', '.lit', '.lrf',
+FB2_EXTENSIONS = ('.fb2', '.fbz')
+FULL_ONLY_EXTENSIONS = ('.mobi', '.azw', '.azw3', '.prc', '.kepub', *FB2_EXTENSIONS, '.lit', '.lrf',
                         '.odt', '.rtf', '.txt')
 CALIBRE_EXTENSIONS = ('.pdf', '.docx', '.epub') + FULL_ONLY_EXTENSIONS
 INPUT_EXTENSIONS = CALIBRE_EXTENSIONS + MARKDOWN_EXTENSIONS
@@ -88,10 +89,14 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
     try:
         print(f"Converting {input_file} to HTMLZ...")
         cmd = [calibre_path, input_file, htmlz_file]
-        if os.path.splitext(input_file)[1].lower() == ".txt":
+        extension = os.path.splitext(input_file)[1].lower()
+        if extension == ".txt":
             _check_plain_text(input_file)
             # Do not let markup-like prose switch Calibre to Markdown or Textile.
             cmd.extend(["--formatting-type", "plain", "--input-encoding", "utf-8"])
+        elif extension in FB2_EXTENSIONS:
+            # Calibre otherwise prepends a list of all sections, even individual notes.
+            cmd.append("--no-inline-fb2-toc")
         if keep_docx_cover:
             # A selected cover must stay between its markers in the book.
             cmd.append("--docx-no-cover")
@@ -103,7 +108,7 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
             return True
         else:
             print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
-            if os.path.splitext(input_file)[1].lower() in FULL_ONLY_EXTENSIONS:
+            if extension in FULL_ONLY_EXTENSIONS:
                 print("Check that this file is DRM-free and that your version of Calibre can read it.")
             return False
     except TimedOut:
@@ -369,6 +374,7 @@ def source_fingerprint(input_file):
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
 _FULL_CALIBRE_VERSION = 8
+_FULL_CALIBRE_RULES = 1
 _SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, _FULL_CALIBRE_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
@@ -396,7 +402,7 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
     elif extension in FULL_ONLY_EXTENSIONS:
         # Calibre chooses a reader by the supplied extension. The real path
         # in the fingerprint may be the target of a differently named link.
-        identity.update(version=_FULL_CALIBRE_VERSION, input_extension=extension)
+        identity.update(version=_FULL_CALIBRE_VERSION, input_extension=extension, reader_rules=_FULL_CALIBRE_RULES)
     return identity
 
 
@@ -652,7 +658,7 @@ def _fingerprint_problem(data):
         if data["version"] in SELECTION_FORMATS:
             expected = expected | _SELECTIVE_KEYS
         elif data["version"] == _FULL_CALIBRE_VERSION:
-            expected = expected | {"input_extension"}
+            expected = expected | {"input_extension", "reader_rules"}
     else:
         expected = _OLDER_FINGERPRINT_KEYS
     if set(data) != expected:
@@ -670,6 +676,8 @@ def _fingerprint_problem(data):
     if data["version"] == _FULL_CALIBRE_VERSION:
         if data["parser"] is not None or data["input_extension"] not in FULL_ONLY_EXTENSIONS:
             return "its Calibre input extension or parser is invalid"
+        if type(data["reader_rules"]) is not int or data["reader_rules"] != _FULL_CALIBRE_RULES:
+            return "its Calibre reader rules are unsupported"
     if data["version"] in SELECTION_FORMATS:
         digest = data["preservation_digest"]
         if (data["parser"] is not None and data["version"] != PDF_SELECTION
@@ -1119,7 +1127,7 @@ _FORMATTING_TYPES = frozenset({
 })
 # Digits or note symbols, optionally bracketed and/or followed by a period:
 # "1", "[12]", "(3)", "4.", "*", "†".
-_FOOTNOTE_MARKER_RE = re.compile(r'^[\[(]?(\d{1,4}|[*†‡§¶‖]{1,3})[\])]?\.?$')
+_FOOTNOTE_MARKER_RE = re.compile(r'^[\[(]?(\d+|[*†‡§¶‖]{1,3})[\])]?\.?$')
 _NOTE_MARKER_TRAILERS = frozenset({".", ")", "]", ":"})
 
 
@@ -1175,9 +1183,12 @@ def _is_filler(inline):
     return all(_is_filler(x) for x in inline["c"][1])
 
 
-def _footnote_marker(inlines):
+def _footnote_marker(inlines, *, in_notes=False):
     match = _FOOTNOTE_MARKER_RE.match(_inline_text(inlines).strip())
-    return match.group(1) if match else None
+    # Only an explicit notes body makes long numbers unambiguous.
+    if match and (in_notes or len(match.group(1)) <= 4):
+        return match.group(1)
+    return None
 
 
 def _footnote_link(inline):
@@ -1784,8 +1795,73 @@ def _fence_section_wrappers(blocks, nonce):
     return found
 
 
+def _prepare_paragraph_starts(blocks):
+    """Remove Calibre's paragraph padding before Pandoc escapes Markdown syntax.
+
+    Four leading NBSPs become a code block when we normalize spaces after
+    writing Markdown. Leave code nodes and whitespace inside prose alone.
+    """
+    for block in _walk(blocks):
+        if block.get("t") not in ("Para", "Plain"):
+            continue
+        inlines = block["c"]
+        start = 0
+        for item in inlines:
+            if item["t"] == "Str":
+                item["c"] = item["c"].lstrip(" \t\u00a0\u3000\ufeff")
+                if item["c"]:
+                    break
+            elif item["t"] != "Space":
+                break
+            start += 1
+        del inlines[:start]
+        if inlines and inlines[0]["t"] == "Str":
+            text = inlines[0]["c"]
+            # Pandoc leaves these literal prefixes unescaped. They would be
+            # dropped as a Div fence or read back as a horizontal rule.
+            if text.startswith(":::") or re.fullmatch(r"-{3,}", text):
+                inlines[0]["c"] = text[1:]
+                inlines.insert(0, {"t": "RawInline", "c": ["markdown", f"&#{ord(text[0])};"]})
+
+
+def _format_fb2_notes(blocks):
+    """Keep FB2 endnotes in place without splitting the book at every note.
+
+    Calibre starts each named body with an h4 and separates bodies with hr.
+    Only interpret numeric headings as note labels inside the notes body.
+    """
+    in_notes = False
+    result = []
+    for i, block in enumerate(blocks):
+        kind = block["t"]
+        if kind == "Div":
+            _format_fb2_notes(block["c"][1])
+        elif kind == "HorizontalRule":
+            in_notes = False
+        elif kind == "Header":
+            level, _, title = block["c"]
+            following = blocks[i + 1] if i + 1 < len(blocks) else None
+            if level == 4 and (i == 0 or blocks[i - 1]["t"] == "HorizontalRule"):
+                in_notes = _inline_text(title).strip().casefold() == "notes"
+                # Prefer the author's title to a separate chunk for the body name.
+                if (in_notes and following and following["t"] == "Header"
+                        and not _footnote_marker(following["c"][2], in_notes=True)):
+                    continue
+            elif in_notes and _footnote_marker(title, in_notes=True):
+                while title and title[-1]["t"] in _SPACE_TYPES:
+                    title.pop()
+                label = {"t": "Strong", "c": title}
+                if following and following["t"] == "Para":
+                    following["c"][:0] = [label, {"t": "Space"}]
+                    continue
+                block = {"t": "Para", "c": [label]}
+        result.append(block)
+    blocks[:] = result
+
+
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
-                             selection=None, epub=False, legacy_titles=False, docx_markers=None, pdf_selection=None):
+                             selection=None, input_extension=None, legacy_titles=False,
+                             docx_markers=None, pdf_selection=None):
     """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
     try:
         with open(html_file, encoding='utf-8') as f:
@@ -1804,12 +1880,17 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
         elif selection is not None:
             categories, spans = selection
             html, state = sections.annotate(html, categories)
-        elif epub:
+        elif input_extension == ".epub" or input_extension in FULL_ONLY_EXTENSIONS:
+            # Calibre can retain titlepage and halftitlepage in other formats too.
             html, _ = sections.annotate(html, ())
         elif legacy_titles:
             html = sections.protect_legacy_titles(html)
         doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
         footnotes = clean_calibre_ast(doc)
+        if input_extension in FULL_ONLY_EXTENSIONS:
+            _prepare_paragraph_starts(doc["blocks"])
+        if input_extension in FB2_EXTENSIONS:
+            _format_fb2_notes(doc["blocks"])
         if spans is not None and state:
             _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
@@ -2769,7 +2850,8 @@ def _restore_full_epub(temp_dir, input_md, legacy, **options):
         for reader in readers:
             candidate = os.path.join(work, reader + ".md")
             if not convert_html_to_markdown(os.path.join(temp_dir, "input.html"), candidate,
-                                            epub=reader == "current", legacy_titles=reader == "draft",
+                                            input_extension=".epub" if reader == "current" else None,
+                                            legacy_titles=reader == "draft",
                                             **options):
                 raise ValueError("Cannot rebuild EPUB Markdown.")
             with open(candidate, "rb") as f:
@@ -3855,7 +3937,7 @@ def main():
                 _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
                                    **options)
             elif not selected and not convert_html_to_markdown(
-                    os.path.join(temp_dir, "input.html"), input_md, epub=full_epub, **options):
+                    os.path.join(temp_dir, "input.html"), input_md, input_extension=file_ext, **options):
                 sys.exit(1)
 
         chunk_count = _do_split_and_manifest(temp_dir, input_md, args.chunk_size, request["bilingual"],

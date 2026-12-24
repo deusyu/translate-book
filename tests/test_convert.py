@@ -1724,8 +1724,8 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
 
         calls = []
 
-        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, epub=False):
-            self.assertEqual(epub, filename.endswith(".epub"))
+        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, input_extension=None):
+            self.assertEqual(input_extension, Path(filename).suffix.lower())
             calls.append(detect_page_numbers)
             Path(md_file).write_text("# Title\n\nBody text.\n", encoding="utf-8")
             return True
@@ -2526,6 +2526,86 @@ class WholeBookInputTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
 
+    def _convert_html(self, ext, body):
+        book = self.root / ("book-" + ext + "." + ext)
+        book.write_bytes(b"book")
+        cache = self.root / (book.stem + "_temp")
+        cache.mkdir()
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(book, "zh")))
+        (cache / "input.html").write_text('<html><body><div class="calibre">' + body + '</div></body></html>',
+                                         encoding="utf-8")
+        result = process_guard.run_script("convert.py", book, "--bilingual", cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        chunks = [p.read_text(encoding="utf-8") for p in sorted(cache.glob("chunk*.md"))]
+        return (cache / "input.md").read_text(encoding="utf-8"), chunks
+
+    @process_guard.needs("pandoc")
+    def test_title_pages_reach_the_markdown_and_chunks(self):
+        body = ('<section type="halftitlepage"><p>Half title</p></section>'
+                '<section type="titlepage"><h1>Real title</h1><p>By Author</p></section>'
+                '<p>First chapter</p>')
+        for ext in ("kepub", "azw3", "mobi"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                for text in (md, "".join(chunks)):
+                    for phrase in ("Half title", "Real title", "By Author", "First chapter"):
+                        self.assertEqual(text.count(phrase), 1)
+
+    @process_guard.needs("pandoc")
+    def test_indented_paragraphs_remain_separate_bilingual_blocks(self):
+        pads = ["&nbsp;" * 4, "\u3000\u3000", "&nbsp; &nbsp; "]
+        body = "".join(f"<p>{pads[n % 3]}Paragraph {n}.</p>" for n in range(19))
+        for ext in ("txt", "mobi", "azw3", "fb2", "rtf"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(md.strip().split("\n\n"), [f"Paragraph {n}." for n in range(19)])
+                self.assertEqual("".join(chunks).count("<!-- tb:"), 19)
+
+    @process_guard.needs("pandoc")
+    def test_indent_cleanup_preserves_code_and_escapes_literal_markdown(self):
+        md, _ = self._convert_html("txt", '<p>&nbsp;&nbsp;&nbsp;&nbsp;# Literal&nbsp; text</p>'
+                                   '<p>&nbsp;&nbsp;&nbsp;&nbsp;::: Intro</p><p>---</p>'
+                                   '<pre><code>    indented code</code></pre>')
+        html = process_guard.run_tool("pandoc", "-f", "markdown-smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p># Literal text</p>", html.stdout)
+        self.assertIn("<p>::: Intro</p>", html.stdout)
+        self.assertIn("<p>---</p>", html.stdout)
+        self.assertIn("<pre><code>    indented code", html.stdout)
+
+    def test_only_fb2_readers_disable_the_generated_contents(self):
+        output = self.root / "result.htmlz"
+        output.write_bytes(b"result")
+        with mock.patch.object(convert, "run_tree", return_value=mock.Mock(returncode=0)) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            for ext in ("FB2", "fbz", "mobi"):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+                self.assertEqual("--no-inline-fb2-toc" in run.call_args.args[0], ext != "mobi")
+
+    @process_guard.needs("pandoc")
+    def test_only_fb2_note_labels_stop_starting_chunks(self):
+        chapters = "".join(f"<h1>{n}</h1><p>Chapter {n}.</p>" for n in range(1, 11))
+        notes = "".join(f'<h1><a id="n{n}"></a>{n} <br/></h1><p>Note text {n}.</p>' for n in range(1, 201))
+        body = (chapters + '<hr/><h4>notes</h4><h1>Footnotes</h1>' + notes +
+                '<p>More detail.</p><img src="images/1.png"/><hr/><h1>11</h1><p>Last chapter.</p>')
+        for ext in ("fb2", "fbz"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 12)
+                self.assertEqual(re.findall(r"^# (.+)$", md, re.M),
+                                 [str(n) for n in range(1, 11)] + ["Footnotes", "11"])
+                for n in range(1, 201):
+                    self.assertIn(f"**{n}** Note text {n}.", chunks[10])
+                self.assertIn("More detail.", chunks[10])
+                self.assertIn("images/1.png", chunks[10])
+
+    @process_guard.needs("pandoc")
+    def test_fb2_notes_without_a_title_keep_the_body_label_and_long_numbers(self):
+        md, chunks = self._convert_html("fb2", "<h4>notes</h4><h1>10000</h1><p>Last note.</p>")
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("#### notes", md)
+        self.assertIn("**10000** Last note.", md)
+
     def test_whole_book_formats_accept_bilingual_but_not_selection_or_pdf_parsers(self):
         for ext in ("mobi", "azw", "azw3", "prc", "kepub", "fb2", "fbz", "lit", "lrf", "odt", "rtf", "txt"):
             with self.subTest(ext=ext):
@@ -2539,6 +2619,7 @@ class WholeBookInputTests(unittest.TestCase):
                 self.assertEqual(identity["input_extension"], "." + ext)
                 self.assertIsNone(convert._fingerprint_problem(identity))
                 self.assertIsNotNone(convert._fingerprint_problem(dict(identity, parser="marker")))
+                self.assertIsNotNone(convert._fingerprint_problem(dict(identity, reader_rules=True)))
                 for check in (convert._check_request, convert.check_stored_request):
                     with self.assertRaisesRegex(ValueError, "preserve_sections only supports"):
                         check(dict(request, preserve_sections=["index"]))
