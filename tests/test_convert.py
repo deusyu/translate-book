@@ -291,6 +291,12 @@ class CleanCalibreMarkersTests(unittest.TestCase):
         self.assertNotIn(":::", cleaned)
         self.assertEqual(digit_lines(cleaned), ["4", "1", "2", "3", "4"])
 
+    def test_superscript_note_numbers_survive_with_or_without_page_detection(self):
+        text = "Chapter\n\n¹\n\nText."
+        for detect in (False, True):
+            with self.subTest(detect=detect):
+                self.assertEqual(convert.clean_calibre_markers(text, detect_page_numbers=detect), text)
+
     def test_strip_page_numbers_flag_restores_legacy(self):
         content = "\n".join(
             [
@@ -1744,6 +1750,8 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
         self.assertTrue(self._detect_flag("book.pdf"))
         self.assertFalse(self._detect_flag("book.epub"))
         self.assertFalse(self._detect_flag("book.docx"))
+        self.assertFalse(self._detect_flag("book.mobi"))
+        self.assertFalse(self._detect_flag("book.TXT"))
 
     def test_flag_enables_detection_for_epub(self):
         self.assertTrue(self._detect_flag("book.epub", "--detect-page-numbers"))
@@ -2514,6 +2522,107 @@ class MarkdownInputEndToEndTests(unittest.TestCase):
             self.assertFalse((workdir / "blank_temp" / "input.md").exists())
 
 
+class WholeBookInputTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+
+    def test_whole_book_formats_accept_bilingual_but_not_selection_or_pdf_parsers(self):
+        for ext in ("mobi", "azw", "azw3", "prc", "kepub", "fb2", "fbz", "lit", "lrf", "odt", "rtf", "txt"):
+            with self.subTest(ext=ext):
+                book = self.root / ("book." + ext.upper())
+                book.write_bytes(b"book")
+                data = {"input": str(book), "bilingual": True, "preserve_sections": []}
+                request = convert._check_request(data)
+                self.assertTrue(convert.check_stored_request(request)["bilingual"])
+                self.assertNotIn("preserve_sections", request)
+                identity = convert.run_identity(book, "zh")
+                self.assertEqual(identity["input_extension"], "." + ext)
+                self.assertIsNone(convert._fingerprint_problem(identity))
+                self.assertIsNotNone(convert._fingerprint_problem(dict(identity, parser="marker")))
+                for check in (convert._check_request, convert.check_stored_request):
+                    with self.assertRaisesRegex(ValueError, "preserve_sections only supports"):
+                        check(dict(request, preserve_sections=["index"]))
+                    with self.assertRaisesRegex(ValueError, "only reads PDF"):
+                        check(dict(request, parser="marker"))
+
+    def test_same_bytes_use_different_caches_for_plain_text_and_markdown(self):
+        text, md = self.root / "note.txt", self.root / "note.md"
+        md.write_text("# Heading\n", encoding="utf-8")
+        text.symlink_to(md)
+        cache = self.root / "note_temp"
+        cache.mkdir()
+        (cache / "input.md").write_text("Body")
+        plain = convert.run_identity(text, "zh")
+        markdown = convert.run_identity(md, "zh")
+        for stored, other in ((plain, markdown), (markdown, plain)):
+            (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(stored))
+            self.assertEqual(convert.check_source_cache(cache, stored), (None, None))
+            status, reason = convert.check_source_cache(cache, other)
+            self.assertEqual(status, "mismatch")
+            self.assertIn("input format", reason)
+
+    def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
+        book = self.root / "book.TXT"
+        output = self.root / "result.htmlz"
+        book.write_text("# Literal **text**\n\n中文", encoding="utf-8-sig")
+        with mock.patch.object(convert, "run_tree", return_value=mock.Mock(returncode=0)) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            output.write_bytes(b"result")
+            self.assertTrue(convert.convert_to_htmlz(str(book), str(output), "ebook-convert"))
+            self.assertEqual(run.call_args.args[0][3:],
+                             ["--formatting-type", "plain", "--input-encoding", "utf-8"])
+            for data, message in ((b"\xff", "UTF-8"), (b"a\0b", "NUL"), (b" \n", "no content")):
+                book.write_bytes(data)
+                out = io.StringIO()
+                with self.subTest(data=data), contextlib.redirect_stdout(out):
+                    self.assertFalse(convert.convert_to_htmlz(str(book), str(output), "ebook-convert"))
+                    self.assertIn(message, out.getvalue())
+            run.assert_called_once()
+
+    @process_guard.needs("pandoc")
+    def test_mobi_request_uses_calibre_and_cli_resumes_the_bilingual_split(self):
+        book = self.root / "Book.MoBi"
+        book.write_bytes(b"sample")
+        request = self.root / convert.REQUEST_FILE_NAME
+        request.write_text(json.dumps({"input": str(book), "temp_root": str(self.root), "bilingual": True}))
+
+        def calibre(cmd, timeout):
+            executable, source, htmlz = cmd
+            self.assertEqual(executable, "ebook-convert")
+            self.assertEqual(Path(source).name, book.name)
+            self.assertNotEqual(Path(source), book)
+            with zipfile.ZipFile(htmlz, "w") as z:
+                z.writestr("index.html", '<p>First</p><p>第二段</p><img src="images/000.jpg">')
+                z.writestr("images/000.jpg", b"picture")
+            return mock.Mock(returncode=0)
+
+        with process_guard.library_processes("pandoc"), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(convert, "find_calibre_convert", return_value="ebook-convert"), \
+                mock.patch.object(convert, "run_tree", side_effect=calibre) as run:
+            with mock.patch.object(sys, "argv", ["convert.py", "--request", str(request)]):
+                convert.main()
+            cache = self.root / "Book_temp"
+            self.assertTrue(convert.load_stored_request(cache)["bilingual"])
+            chunk = cache / "chunk0001.md"
+            content = chunk.read_text(encoding="utf-8")
+            self.assertIn("<!-- tb:0001.001 -->", content)
+            self.assertIn("第二段", content)
+            self.assertIn("images/000.jpg", content)
+            self.assertEqual((cache / "images/000.jpg").read_bytes(), b"picture")
+            with mock.patch.object(sys, "argv", ["convert.py", str(book), "--temp-root", str(self.root)]):
+                convert.main()
+            run.assert_called_once()
+            self.assertEqual(chunk.read_text(encoding="utf-8"), content)
+
+    def test_empty_extraction_does_not_record_a_bilingual_split(self):
+        md = self.root / "input.md"
+        md.write_text("  \n")
+        with self.assertRaisesRegex(ValueError, "no content"):
+            convert._do_split_and_manifest(str(self.root), str(md), 6000, bilingual=True)
+        self.assertFalse((self.root / "bilingual.json").exists())
+        self.assertFalse((self.root / "manifest.json").exists())
+
+
 class CalibreHtmlzLocationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2801,13 +2910,13 @@ class StoreRequestTests(unittest.TestCase):
         convert.store_request(str(self.temp_dir), str(path), request or self.request, read_from)
 
     def test_only_a_request_convert_stored_is_read_back(self):
-        full = dict(self.request, temp_root="work/a", cover="/books/c.png", parser="marker",
+        full = dict(self.request, input="/books/a.pdf", temp_root="work/a", cover="/books/c.png", parser="marker",
                     target_lang="pt-BR")
         for data in (self.request, full):
             self.assertEqual(convert.check_stored_request(data), data)
         bad = [[], None, {}, dict(self.request, parser_args=[]), dict(self.request, extra=1),
                dict(self.request, input="a.epub"), dict(self.request, input=7),
-               dict(self.request, input="/books/a.txt"), dict(self.request, target_lang="zh_TW"),
+               dict(self.request, input="/books/a.kfx"), dict(self.request, target_lang="zh_TW"),
                dict(self.request, target_lang=None), dict(self.request, temp_root="../x"),
                dict(self.request, temp_root=""), dict(self.request, cover="c.png"),
                dict(self.request, cover="/books/c.txt"), dict(self.request, cover=7),

@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[公式サイト](https://translate.dyu.sh/en/) · [使い方](docs/guide.ja.md)
 
 `translate-book` は、AI で本を一冊丸ごと翻訳するためのオープンソースの Agent Skill と CLI ツールを提供します。<br>
-EPUB、PDF、DOCX、Markdown を読み込み、対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
+EPUB、MOBI、AZW3、PDF、DOCX、TXT、Markdown などの[入力形式](docs/guide.ja.md#input-formats)に対応。対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
 
 <p>
 <a href="assets/alice/README.md">
@@ -49,7 +49,7 @@ translate-book を使って alice-ch01.epub を日本語に訳してください
 
 - **中断したところから再開。** チャンクごとに進捗を記録するので、再開時には有効な訳文をそのまま使えます。
 - **人名や地名の訳を統一。** 共通の用語集で訳語を変更したら、影響を受けるチャンクを確認して再翻訳の範囲を決められます。
-- **一部を原文のまま残す。** 「本文を訳して、著作権表示と索引は英語のまま残して」と依頼できます。[章の判定方法](docs/guide.ja.md#sections)はファイル形式によって異なります。
+- **一部を原文のまま残す。** 「本文を訳して、著作権表示と索引は英語のまま残して」と依頼できます。[選択翻訳](docs/guide.ja.md#sections)は EPUB、PDF、DOCX、Markdown でのみ使えます。
 - **複雑な PDF を訳す。** スキャンした PDF には OCR が必要です。数式や表が多い場合は、レイアウトを解析できるツールで先に [Markdown に変換](docs/guide.ja.md#convert)できます。変換後はレイアウトが変わることがあります。
 
 ## 活用事例

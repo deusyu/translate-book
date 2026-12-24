@@ -2,7 +2,7 @@
 
 [← README](../README.md) · **English** · [简体中文](guide.zh-CN.md) · [日本語](guide.ja.md)
 
-- [How it works](#overview) · [Features](#features) · [Requirements](#requirements) · [Installation](#install)
+- [How it works](#overview) · [Features](#features) · [Input formats](#input-formats) · [Requirements](#requirements) · [Installation](#install)
 - [Translating a book](#usage) · [Keeping sections in the original language](#sections) · [Outputs](#outputs) · [Compatibility](#compatibility) · [Testing](#testing)
 - [Pipeline](#pipeline) · [Project structure](#structure) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
@@ -11,7 +11,7 @@
 ## How It Works
 
 ```
-Input (PDF/DOCX/EPUB/Markdown)
+Input (e-book, document, plain text or Markdown)
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
@@ -46,7 +46,26 @@ Each chunk goes to a separate subagent with a fresh context window. This limits 
 - **Bilingual page (optional)** — request a bilingual edition on the first run to get `book_bilingual.html` with each paragraph alongside its translation.
 - **Shell commands** — the skill passes file paths, titles and other book text to the scripts through files, keeping that text out of the commands.
 - **Multi-language** — any language code, e.g. zh, en, ja, ko, fr, de, es, it (Italian), or one with a region such as zh-TW or pt-BR
-- **Input formats** — Calibre converts PDFs, DOCX files and EPUBs. Markdown skips this step. For PDFs with complex formulas or tables, you can first extract Markdown with a layout-aware parser (see [Step 1](#convert)).
+
+<a id="input-formats"></a>
+
+## Input formats
+
+All formats below support full translation and [bilingual HTML](#outputs). Only EPUB, PDF, DOCX and Markdown support [keeping selected sections in the original language](#sections).
+
+| Source | File extensions |
+|---|---|
+| Kindle and Mobipocket | `.mobi`, `.azw`, `.azw3`, `.prc` (Mobipocket books only) |
+| Other e-books | `.epub`, `.kepub`, `.fb2`, `.fbz`, `.lit`, `.lrf` |
+| Documents | `.pdf`, `.docx`, `.odt`, `.rtf` |
+| Plain text | `.txt` (UTF-8) |
+| Markdown | `.md`, `.markdown` |
+
+Use DRM-free files. KFX is unsupported. Markdown imports directly. Other formats use Calibre and Pandoc, so your installed version of Calibre must be able to read the file. For PDFs with complex formulas or tables, you can instead use a [layout-aware PDF parser](#convert).
+
+If you need a navigable table of contents, check the headings in `input.md` before translating. Some older MOBI books retain the printed contents page but lose chapter heading levels during conversion.
+
+> Translate `book.mobi` into Chinese and include a bilingual HTML page.
 
 <a id="requirements"></a>
 
@@ -315,6 +334,8 @@ The HTML → Markdown step also cleans Calibre's markup structurally. EPUB footn
 
 By default the working directory is `{book_name}_temp/` under the current directory, where `{book_name}` keeps only the letters, digits, `.`, `_` and `-` of the file name, so the path is safe in a shell command. Use `--temp-root /path/to/work` to keep the same leaf directory name under a different parent; that path may contain only letters, digits, `.`, `_`, `-` and `/`. When two file names reduce to the same temp dir name, `source_fingerprint.json`, written as soon as the directory is created, tells the books apart: the second is refused and needs another `--temp-root`. A run that fails before converting anything removes the fingerprint again, so a re-run with corrected settings is not refused. A temp dir that an earlier version named after the raw file name is renamed to the new name when it verifiably holds the same book, and left alone otherwise.
 
+Use separate `--temp-root` directories for `book.txt` and `book.md`, even if their contents are identical. TXT treats Markdown syntax as plain text.
+
 The skill never puts the book's path in a command. Its agent writes `translate-book-request.json` (keys `input`, `target_lang`, `temp_root`, `cover`, `parser`, `bilingual`, `preserve_sections`) and runs `python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json`; after a successful run `convert.py` keeps a copy as `<temp_dir>/request.json` (with `bilingual` only when it is true; a copy without it means false) and deletes the request file if it still holds what was read. Run by hand, the positional form above works as before.
 
 For PDF, EPUB, DOCX or Markdown, add `--preserve-sections cover titlepage copyright contents preface acknowledgments index` after the input path, listing only the categories you want. In the request file use an array such as `"preserve_sections": ["contents", "index"]`. For EPUB, a marked back cover belongs to `cover`, a half title to `titlepage`, publication and license notices to `copyright`, and a foreword to `preface`. Introductions are translated. Preservation cannot be combined with page-number removal flags.
@@ -492,7 +513,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | A few passages need fixing after the build | Fix the affected `output_chunkNNNN.md` instead of `output.md`, then re-run `merge_and_build.py` (see [Step 3](#build)) |
 | Changed title/template/assets but output didn't update | Run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`, then re-run `merge_and_build.py` |
 | `--delete-outputs` left files and exited with an error | It deletes only the outputs a build recorded, and only while they are unchanged; it names every file it left and why. Delete or move those files yourself, then run it again |
-| Remove page numbers from PDF text | Full PDF translation with Calibre automatically drops increasing page-number sequences and keeps isolated numbers such as years. EPUB and DOCX keep standalone numbers by default. For full translations with Calibre, `--detect-page-numbers` enables detection on EPUB or DOCX and `--strip-page-numbers` removes every digits-only line, including years and chapter numbers. Use a new `--temp-root` for either flag. Selective translation rejects both flags and keeps standalone numbers present after extraction. Calibre may already have removed some. |
+| Remove page numbers from PDF text | Only full PDF translation with Calibre automatically drops increasing page-number sequences and keeps isolated numbers such as years. Other formats keep standalone numbers by default. For full translations with Calibre, `--detect-page-numbers` enables detection on other formats and `--strip-page-numbers` removes every digits-only line, including years and chapter numbers. Use a new `--temp-root` for either flag. Selective translation rejects both flags and keeps standalone numbers present after extraction. Calibre may already have removed some. |
 | `output.md exists but manifest invalid` | Stale output — the script auto-deletes and re-merges |
 | `Glossary upgrade rejected: duplicate source` | v2 disallows two terms sharing a source/alias surface form. Edit `glossary.json` to disambiguate (e.g., rename one source from `Apple` to `Apple (Inc.)`) and reload. |
 | PDF export in the Codex sandbox on macOS | The build keeps Calibre settings in its working directory unless you supplied them. For text books it can print with the same installation’s `calibre-debug` and offscreen Qt. Pagination can change and there are no chapter bookmarks. Images, tables and MathML still need WebEngine. If the build reports `.pdf: FAILED (macOS sandbox)`, rerun the build in a permitted desktop session with the same temp directory to reuse your translations. |

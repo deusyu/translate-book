@@ -2,7 +2,7 @@
 
 [← プロジェクトに戻る](../README.ja.md) · [English](guide.md) · [简体中文](guide.zh-CN.md) · **日本語**
 
-- [仕組み](#overview) · [特長](#features) · [前提条件](#requirements) · [インストール](#install)
+- [仕組み](#overview) · [特長](#features) · [入力形式](#input-formats) · [前提条件](#requirements) · [インストール](#install)
 - [書籍の翻訳](#usage) · [選択翻訳](#sections) · [出力](#outputs) · [互換性](#compatibility) · [テスト](#testing)
 - [パイプライン](#pipeline) · [プロジェクト構成](#structure) · [トラブルシューティング](#troubleshooting) · [ロードマップ](#roadmap)
 
@@ -11,7 +11,7 @@
 ## 仕組み
 
 ```
-入力（PDF/DOCX/EPUB/Markdown）
+入力（電子書籍、文書、プレーンテキスト、Markdown）
   │
   ▼
 Calibre ebook-convert → HTMLZ → HTML → Markdown
@@ -46,7 +46,26 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **対訳ページ（オプション）** — 最初の変換時に対訳版を指定すると、原文と訳文を段落ごとに並べた `book_bilingual.html` も生成します。
 - **シェルコマンドと書籍データの分離** — スキルは書籍のパス、タイトル、本文をファイル経由でスクリプトに渡します。これらをコマンドに埋め込むことはありません。
 - **多言語対応** — 任意の言語コードを指定できます。例：zh、en、ja、ko、fr、de、es、イタリア語の it、地域付きの zh-TW や pt-BR
-- **PDF/DOCX/EPUB/Markdown 入力** — 変換の重い処理は Calibre が担います。数式や表の多い PDF は、レイアウトを理解するパーサーで先に Markdown へ抽出できます（[ステップ 1](#convert) を参照）
+
+<a id="input-formats"></a>
+
+## 入力形式
+
+以下の形式はすべて全文翻訳と[対訳 HTML の出力](#outputs)に対応しています。[指定した部分を原文のまま残す機能](#sections)は EPUB、PDF、DOCX、Markdown でのみ使えます。
+
+| 種類 | 拡張子 |
+|---|---|
+| Kindle と Mobipocket | `.mobi`、`.azw`、`.azw3`、`.prc`（Mobipocket の電子書籍のみ） |
+| その他の電子書籍 | `.epub`、`.kepub`、`.fb2`、`.fbz`、`.lit`、`.lrf` |
+| 文書 | `.pdf`、`.docx`、`.odt`、`.rtf` |
+| プレーンテキスト | `.txt`（UTF-8） |
+| Markdown | `.md`、`.markdown` |
+
+DRM のかかっていないファイルを使ってください。KFX には対応していません。Markdown は直接取り込みます。その他の形式は通常 Calibre と Pandoc で変換するため、インストール済みの Calibre で読み込めることが条件です。数式や表が多い PDF には、[レイアウトを解析できる PDF パーサー](#convert)も使えます。
+
+各章に移動できる目次が必要な場合は、翻訳前に `input.md` の見出しの階層を確認してください。古い MOBI では、変換後に目次ページが残っていても、章の見出しが通常の段落になることがあります。
+
+> `book.mobi` を日本語に翻訳して、対訳 HTML も作成してください。
 
 <a id="requirements"></a>
 
@@ -317,6 +336,8 @@ HTML → Markdown の段階では、Calibre のマークアップも構造的に
 
 デフォルトの作業ディレクトリは、カレントディレクトリの下の `{book_name}_temp/` です。`{book_name}` はファイル名の各言語の文字や数字、`.`、`_`、`-` だけを残したものなので、このパスはシェルのコマンドに入れても安全です。`--temp-root /path/to/work` を使うと、同じ名前のディレクトリを別の親ディレクトリの下に作れます。このパスに使えるのは各言語の文字や数字、`.`、`_`、`-`、`/` だけです。2 つのファイル名が同じ一時ディレクトリ名になる場合は、ディレクトリを作った直後に書き込まれる `source_fingerprint.json` で書籍を見分け、2 冊目は拒否されます。別の `--temp-root` を使ってください。何も変換しないうちに失敗した実行はこのフィンガープリントを取り消すので、設定を直して再実行しても拒否されません。以前のバージョンが元のファイル名のまま付けた一時ディレクトリは、同じ書籍のものと確認できた場合に新しい名前へ変更され、そうでなければそのまま残ります。
 
+TXT では Markdown の記号もプレーンテキストとして扱います。`book.txt` と `book.md` の内容が同じでも、`--temp-root` で別々の作業ディレクトリを指定してください。
+
 スキルは書籍のパスをコマンドに入れません。エージェントが `translate-book-request.json`（キーは `input`、`target_lang`、`temp_root`、`cover`、`parser`、`bilingual`、`preserve_sections`）を書き、`python3 "{baseDir}/scripts/convert.py" --request translate-book-request.json` を実行します。変換に成功すると、`convert.py` はコピーを `<temp_dir>/request.json` に残し（`bilingual` は true のときだけ書き、このフィールドがなければ false です）、リクエストファイルの内容が読み込んだときのままならそれを削除します。手動で実行する場合は、上の位置引数の形がこれまでどおり使えます。
 
 手動で実行する場合は PDF、EPUB、DOCX または Markdown のパスの後に `--preserve-sections cover titlepage copyright contents preface acknowledgments index` を追加し、必要な項目だけを指定します。リクエストファイルには `"preserve_sections": ["contents", "index"]` のように配列で書きます。EPUB では、表紙には裏表紙として明示された箇所、扉には中扉、著作権表示には出版情報とライセンス、序文には推薦の辞も含まれます。導入章は翻訳します。選択翻訳ではページ番号を削除するオプションを併用できません。
@@ -494,7 +515,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 | ビルド後に数か所だけ直したい | `output.md` ではなく該当する `output_chunkNNNN.md` を直し、`merge_and_build.py` を再実行してください（[ステップ 3](#build) を参照） |
 | タイトル、テンプレート、アセットを変えたのに出力が更新されない | `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してから、`merge_and_build.py` を再実行してください |
 | `--delete-outputs` がファイルを残してエラーで終了した | ビルドが記録し、その後変更されていない成果物だけを削除します。残したファイルとその理由はすべて表示されます。それらを自分で削除または移動してから、もう一度実行してください |
-| PDF 本文中のページ番号を取り除きたい | Calibre 経由の PDF 全文翻訳では、昇順に並ぶページ番号を自動で削除し、西暦などの単独の数字は残します。EPUB と DOCX では既定で数字だけの行を残します。Calibre 経由の全文翻訳では `--detect-page-numbers` で EPUB や DOCX のページ番号を検出でき、`--strip-page-numbers` で西暦や章番号も含めて数字だけの行をすべて削除できます。いずれも新しい `--temp-root` を使ってください。選択翻訳では両方の指定を禁止し、抽出後に残った数字だけの行を維持します。Calibre が抽出時に一部のページ番号を削除している場合があります。 |
+| PDF 本文中のページ番号を取り除きたい | Calibre 経由で PDF を全文翻訳する場合に限り、昇順に並ぶページ番号を自動で削除し、西暦などの単独の数字は残します。他の形式では既定で数字だけの行を残します。Calibre 経由の全文翻訳では `--detect-page-numbers` で他の形式でもページ番号を検出でき、`--strip-page-numbers` で西暦や章番号も含めて数字だけの行をすべて削除できます。いずれも新しい `--temp-root` を使ってください。選択翻訳では両方の指定を禁止し、抽出後に残った数字だけの行を維持します。Calibre が抽出時に一部のページ番号を削除している場合があります。 |
 | `output.md exists but manifest invalid` | 古い出力です — スクリプトが自動で削除して再マージします |
 | `Glossary upgrade rejected: duplicate source` | v2 では、2 つの用語が同じ原語や別名の表記を共有できません。`glossary.json` を編集して曖昧さを解消し（例: 一方の原語を `Apple` から `Apple (Inc.)` に変える）、再読み込みしてください。 |
 | macOS の Codex サンドボックスで PDF を出力する | Calibre の設定先を指定していない場合は、作業ディレクトリを使います。テキスト中心の本は同じ Calibre に付属の `calibre-debug` と Qt でオフスクリーン出力できます。改ページ位置が変わる場合があり、章のしおりは付きません。画像、表、MathML を含む本には WebEngine が必要です。`.pdf: FAILED (macOS sandbox)` と表示されたら、グラフィックサービスへのアクセスが許可されたデスクトップ環境で、同じ一時ディレクトリを指定してビルドを再実行します。翻訳はそのまま使えます。 |

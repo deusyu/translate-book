@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-convert.py - Convert PDF/DOCX/EPUB to Markdown chunks via Calibre HTMLZ
+convert.py - Convert e-books and documents to Markdown chunks via Calibre HTMLZ
 Combines the original steps 1-2 into a single script.
 
 Markdown input (.md/.markdown) skips Calibre entirely. Use it for PDFs that
@@ -44,6 +44,16 @@ if os.name == "nt":
 from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
 
 
+MARKDOWN_EXTENSIONS = ('.md', '.markdown')
+# These readers only support whole books. Section selection needs a reader
+# that can identify the original boundaries before conversion loses them.
+FULL_ONLY_EXTENSIONS = ('.mobi', '.azw', '.azw3', '.prc', '.kepub', '.fb2', '.fbz', '.lit', '.lrf',
+                        '.odt', '.rtf', '.txt')
+CALIBRE_EXTENSIONS = ('.pdf', '.docx', '.epub') + FULL_ONLY_EXTENSIONS
+INPUT_EXTENSIONS = CALIBRE_EXTENSIONS + MARKDOWN_EXTENSIONS
+INPUT_FORMATS = ', '.join(ext[1:].upper() for ext in CALIBRE_EXTENSIONS) + ' or Markdown (.md, .markdown)'
+
+
 def require_calibre():
     """find_calibre_convert(), or exit 1 saying whether Calibre is missing or does not run."""
     try:
@@ -58,11 +68,30 @@ def require_calibre():
     return calibre_path
 
 
+def _check_plain_text(path):
+    """Reject binary or misencoded TXT before Calibre can silently replace characters."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            has_text = False
+            for block in iter(lambda: f.read(65536), ""):
+                if "\0" in block:
+                    raise ValueError("TXT contains NUL characters. Save the text as UTF-8 and try again.")
+                has_text = has_text or bool(block.strip())
+    except UnicodeDecodeError:
+        raise ValueError("TXT must be UTF-8. Save a UTF-8 copy and try again.") from None
+    if not has_text:
+        raise ValueError("TXT has no content to translate.")
+
+
 def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=False):
     """Convert input file to HTMLZ using Calibre"""
     try:
         print(f"Converting {input_file} to HTMLZ...")
         cmd = [calibre_path, input_file, htmlz_file]
+        if os.path.splitext(input_file)[1].lower() == ".txt":
+            _check_plain_text(input_file)
+            # Do not let markup-like prose switch Calibre to Markdown or Textile.
+            cmd.extend(["--formatting-type", "plain", "--input-encoding", "utf-8"])
         if keep_docx_cover:
             # A selected cover must stay between its markers in the book.
             cmd.append("--docx-no-cover")
@@ -73,7 +102,9 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
             print(f"HTMLZ conversion successful: {htmlz_file} ({file_size} bytes)")
             return True
         else:
-            print(f"HTMLZ conversion failed: {result.stderr}")
+            print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
+            if os.path.splitext(input_file)[1].lower() in FULL_ONLY_EXTENSIONS:
+                print("Check that this file is DRM-free and that your version of Calibre can read it.")
             return False
     except TimedOut:
         print("HTMLZ conversion timed out")
@@ -337,7 +368,8 @@ def source_fingerprint(input_file):
 
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
-_SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, *SELECTION_FORMATS))
+_FULL_CALIBRE_VERSION = 8
+_SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, _FULL_CALIBRE_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
 # What versions before 2 wrote; they converted without a parser and kept the
@@ -361,6 +393,10 @@ def run_identity(input_file, target_lang, parser=None, preserve_sections=(), chu
                         section_rules=selection_rules(version), chunk_size=chunk_size, preservation_digest=None)
     elif parser is None and extension == ".epub":
         identity["version"] = _FULL_EPUB_VERSION
+    elif extension in FULL_ONLY_EXTENSIONS:
+        # Calibre chooses a reader by the supplied extension. The real path
+        # in the fingerprint may be the target of a differently named link.
+        identity.update(version=_FULL_CALIBRE_VERSION, input_extension=extension)
     return identity
 
 
@@ -615,6 +651,8 @@ def _fingerprint_problem(data):
         expected = _FINGERPRINT_KEYS
         if data["version"] in SELECTION_FORMATS:
             expected = expected | _SELECTIVE_KEYS
+        elif data["version"] == _FULL_CALIBRE_VERSION:
+            expected = expected | {"input_extension"}
     else:
         expected = _OLDER_FINGERPRINT_KEYS
     if set(data) != expected:
@@ -629,6 +667,9 @@ def _fingerprint_problem(data):
         return None
     if data["version"] == _FULL_EPUB_VERSION and data["parser"] is not None:
         return "a full EPUB fingerprint cannot specify a PDF parser"
+    if data["version"] == _FULL_CALIBRE_VERSION:
+        if data["parser"] is not None or data["input_extension"] not in FULL_ONLY_EXTENSIONS:
+            return "its Calibre input extension or parser is invalid"
     if data["version"] in SELECTION_FORMATS:
         digest = data["preservation_digest"]
         if (data["parser"] is not None and data["version"] != PDF_SELECTION
@@ -781,7 +822,7 @@ def check_source_cache(temp_dir, identity, input_file=None):
                               or files translate-book did not write.
 
     Source content is compared by sha256 and size, so moving or renaming the
-    source file does not invalidate the cache.
+    source file within the same format does not invalidate the cache.
     """
     if not os.path.isdir(temp_dir):
         return None, None
@@ -813,6 +854,8 @@ def check_source_cache(temp_dir, identity, input_file=None):
         if identity.get("preserve_sections"):
             format_name = SELECTION_FORMATS[identity["version"]]
             return 'unknown', f"{temp_dir}/ has no fingerprint for this {format_name} selection."
+        if "input_extension" in identity:
+            return 'unknown', f"{temp_dir}/ has no fingerprint for this {identity['input_extension']} book."
         return _check_unfingerprinted_cache(temp_dir, identity, input_file)
 
     if stored["sha256"] != identity["sha256"] or stored["size"] != identity["size"]:
@@ -823,6 +866,9 @@ def check_source_cache(temp_dir, identity, input_file=None):
             f"would translate the wrong book. Two books can get the same temp directory name "
             f"because the name keeps only letters, digits, '.', '_' and '-' and is shortened."
         )
+    # The same bytes can mean different things in, for example, TXT and Markdown.
+    if stored.get("input_extension") != identity.get("input_extension"):
+        return 'mismatch', f"{temp_dir}/ was created for a different input format."
     if not _has_reusable_source_cache(temp_dir):
         return (None, None) if stored == identity else ('restart', None)
     previous = SELECTION_FORMATS.get(stored.get("version"))
@@ -1834,7 +1880,8 @@ def _detect_page_number_lines(lines):
     digit_values = []
     for i, line in enumerate(lines):
         s = line.strip()
-        if s.isdigit():
+        # Superscript footnote marks such as ¹ pass isdigit() but not int().
+        if s.isdecimal():
             digit_indices.append(i)
             digit_values.append(int(s))
 
@@ -1933,7 +1980,7 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 
     lines = content.split('\n')
 
-    page_number_lines = set() if strip_page_numbers else _detect_page_number_lines(lines)
+    page_number_lines = _detect_page_number_lines(lines) if detect_page_numbers and not strip_page_numbers else set()
     code_lines = _fenced_code_line_indices(lines)
 
     def is_calibre_noise(line):
@@ -1993,7 +2040,6 @@ def clean_calibre_markers(content, strip_page_numbers=False, detect_page_numbers
 # Markdown input: pre-extracted Markdown (e.g. from MinerU / Marker / docling) skips Calibre
 # =============================================================================
 
-MARKDOWN_EXTENSIONS = ('.md', '.markdown')
 _SELECTION_VERSIONS = {'.epub': EPUB_SELECTION, '.docx': DOCX_SELECTION, '.pdf': PDF_SELECTION,
                        **dict.fromkeys(MARKDOWN_EXTENSIONS, MARKDOWN_SELECTION)}
 CALIBRE_CONVERSION_METHOD = "calibre_htmlz"
@@ -3076,6 +3122,8 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
             split, marked, plan = split_selected()
         else:
             split, marked = _split_chunks(input_md, chunk_size, numbered)
+            if not split:
+                raise ValueError(f"{input_md} has no content to translate. Check the source and conversion.")
     elif selection:
         plan = manifest["preservation"]
         if not os.path.lexists(input_md) or missing_preserved_images(temp_dir, plan):
@@ -3238,7 +3286,6 @@ _REQUEST_KEYS = ("input", "target_lang", "temp_root", "cover", "parser", "biling
 # Requests stored before "bilingual" existed lack it; it was false for them.
 _REQUIRED_STORED_KEYS = frozenset(_REQUEST_KEYS) - {"bilingual", "preserve_sections"}
 _REQUEST_MAX_BYTES = 64 * 1024
-INPUT_EXTENSIONS = ('.pdf', '.docx', '.epub') + MARKDOWN_EXTENSIONS
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
 _LANG_TAG_RE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*')
 
@@ -3267,7 +3314,7 @@ def check_input_file(path):
         raise ValueError(f"Input file not found: {path}")
     ext = os.path.splitext(path)[1].lower()
     if ext not in INPUT_EXTENSIONS:
-        raise ValueError(f"Unsupported file type: {ext or '(none)'}; use PDF, DOCX, EPUB or Markdown (.md, .markdown)")
+        raise ValueError(f"Unsupported file type: {ext or '(none)'}; use {INPUT_FORMATS}")
     return path
 
 
@@ -3429,10 +3476,11 @@ def check_stored_request(data):
                          f"{data['temp_root']!r} is not in the form convert.py stores") from None
     if data['parser'] is not None and not (isinstance(data['parser'], str) and data['parser'] in PARSERS):
         raise ValueError(f"its parser {data['parser']!r} is not one of {', '.join(PARSERS)} or null")
+    if data["parser"] is not None and not data["input"].lower().endswith(".pdf"):
+        raise ValueError(f"parser {data['parser']!r} only reads PDF input")
     if "preserve_sections" in data:
         selected = _selection(data["input"], data["preserve_sections"])
-        if (not selected or selected != data["preserve_sections"]
-                or data["parser"] is not None and not data["input"].lower().endswith(".pdf")):
+        if not selected or selected != data["preserve_sections"]:
             raise ValueError("invalid stored preserve_sections settings")
     return data
 
@@ -3573,12 +3621,12 @@ def _parse(parser, executable, input_pdf, parsed):
 def main():
     """Main conversion function"""
     parser = argparse.ArgumentParser(
-        description="Convert PDF/DOCX/EPUB (via Calibre HTMLZ) or Markdown to markdown chunks"
+        description="Split a DRM-free book into Markdown chunks. Calibre reads all formats except Markdown."
     )
     parser.add_argument(
         "input_file", nargs="?",
-        help="Input file: PDF, DOCX, or EPUB (converted by Calibre), or Markdown (.md/.markdown), "
-             "e.g. the output of a layout-aware PDF parser such as MinerU, Marker or docling",
+        help=f"Input file: {INPUT_FORMATS}. Use UTF-8 for TXT and Markdown. "
+             "PRC must be a Mobipocket book.",
     )
     parser.add_argument(
         "--request", metavar="FILE",
@@ -3604,7 +3652,7 @@ def main():
     parser.add_argument(
         "--detect-page-numbers",
         action="store_true",
-        help="Drop detected page-number lines from full EPUB/DOCX translations too. "
+        help="Drop detected page-number lines from other full translations through Calibre too. "
              "Only full PDF translation through Calibre does this by default.",
     )
 
@@ -3664,8 +3712,7 @@ def main():
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
         print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
         sys.exit(1)
-    # Only PDFs carry page numbers as text. EPUB page numbers are invisible
-    # anchors and Calibre drops DOCX footers, so their digit lines are content.
+    # Outside PDF a standalone number may well be a chapter or verse.
     detect_page_numbers = args.detect_page_numbers or file_ext == '.pdf'
 
     if is_markdown:

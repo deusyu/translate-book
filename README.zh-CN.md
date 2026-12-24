@@ -3,7 +3,7 @@
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[官网](https://translate.dyu.sh/) · [使用指南](docs/guide.zh-CN.md)
 
 `translate-book` 提供开源的 Agent Skill 和 CLI 工具，让你用 AI 翻译整本书。<br>
-导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
+支持 EPUB、MOBI、AZW3、PDF、DOCX、TXT、Markdown 等[输入格式](docs/guide.zh-CN.md#input-formats)。你可以在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
 
 <p>
 <a href="assets/alice/README.md">
@@ -48,7 +48,7 @@ npx skills add deusyu/translate-book
 
 - **中断后接着译。** 工具会逐块记录进度。重新运行时，仍然有效的译文可以直接复用。
 - **统一全书译名。** 人名和地名可以记在同一份术语表里。改了译名，先看看哪些分块受影响，再决定重译哪些。
-- **保留部分原文。** 可以要求“翻译正文，版权页和索引保留英文”。[选译规则](docs/guide.zh-CN.md#sections)说明不同格式如何识别章节。
+- **保留部分原文。** 可以要求“翻译正文，版权页和索引保留英文”。[选译](docs/guide.zh-CN.md#sections)仅适用于 EPUB、PDF、DOCX 和 Markdown。
 - **处理复杂 PDF。** 扫描件需要 OCR，公式或表格密集的书可以先[解析为 Markdown](docs/guide.zh-CN.md#convert)。转换后版式可能变化。
 
 ## 社区案例
