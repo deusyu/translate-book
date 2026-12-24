@@ -2,6 +2,19 @@
   "schema": 1,
   "releases": [
     {
+      "tag": "v2.5.0",
+      "date": "2026-12-24",
+      "zh": [
+        "直接翻译 MOBI、AZW3 等格式的电子书",
+        "无 DRM 保护的 MOBI、AZW3 和 FB2 电子书不用手动转成 EPUB，就能整本翻译并生成双语对照网页。这次新增支持的 12 种文件扩展名还包括 ODT、RTF 和 TXT（UTF-8）。"
+      ],
+      "en": [
+        "Translate MOBI and AZW3 books directly",
+        "Translate a DRM-free MOBI, AZW3 or FB2 book and get bilingual HTML without converting it to EPUB first. The 12 newly supported file extensions also include ODT, RTF and TXT (UTF-8)."
+      ],
+      "milestone": true
+    },
+    {
       "tag": "v2.4.0",
       "date": "2026-12-22",
       "zh": [
