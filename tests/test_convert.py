@@ -2527,14 +2527,15 @@ class WholeBookInputTests(unittest.TestCase):
         self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
 
     def _convert_html(self, ext, body):
-        book = self.root / ("book-" + ext + "." + ext)
+        work = Path(tempfile.mkdtemp(dir=self.root))
+        book = work / ("book." + ext)
         book.write_bytes(b"book")
-        cache = self.root / (book.stem + "_temp")
+        cache = work / "book_temp"
         cache.mkdir()
         (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(book, "zh")))
         (cache / "input.html").write_text('<html><body><div class="calibre">' + body + '</div></body></html>',
                                          encoding="utf-8")
-        result = process_guard.run_script("convert.py", book, "--bilingual", cwd=self.root)
+        result = process_guard.run_script("convert.py", book, "--bilingual", cwd=work)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         chunks = [p.read_text(encoding="utf-8") for p in sorted(cache.glob("chunk*.md"))]
         return (cache / "input.md").read_text(encoding="utf-8"), chunks
@@ -2572,6 +2573,55 @@ class WholeBookInputTests(unittest.TestCase):
         self.assertIn("<p>::: Intro</p>", html.stdout)
         self.assertIn("<p>---</p>", html.stdout)
         self.assertIn("<pre><code>    indented code", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_nonbreaking_spaces_cannot_turn_prose_into_lists_or_headings(self):
+        body = ('<p><i>&nbsp;&nbsp;&nbsp;&nbsp;Italic opening</i> then prose.</p>'
+                '<p><strong><em>&nbsp;Nested&nbsp;</em>bold&nbsp;</strong>text.</p>'
+                '<p>Before<i>&nbsp;between&nbsp;</i>after.</p>'
+                '<p>5.&nbsp;Fifth rule.</p><p>7.&nbsp;Seventh rule.</p>'
+                '<p>-&nbsp;Hello?</p><p><b>&nbsp;</b>#&nbsp;hashtag</p>'
+                '<p>---&nbsp;</p><p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>')
+        for ext in ("azw3", "mobi", "kepub"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 1)
+                self.assertEqual(md.count("a\u00a0b"), 2)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                for line in ("<em>Italic opening</em> then prose.", "<strong><em>Nested</em> bold</strong> text.",
+                             "Before <em>between</em> after.", "5. Fifth rule.", "7. Seventh rule.",
+                             "- Hello?", "# hashtag", "---"):
+                    self.assertIn(f"<p>{line}</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_fb2_scene_breaks_keep_their_text_without_starting_chapters(self):
+        scenes = '<h5 class="subtitle">* * *</h5><p>Scene.</p>' * 5
+        body = "".join(f"<h1>{n}</h1><p>Chapter.</p>{scenes}" for n in range(1, 11))
+        body += '<h5>⁂</h5><h5>夜 · 2</h5><p>Evening.</p>'
+        for ext in ("fb2", "fbz"):
+            with self.subTest(ext=ext):
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(len(chunks), 11)
+                self.assertIn("##### 夜 · 2", md)
+                html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+                self.assertEqual(html.returncode, 0, html.stderr)
+                self.assertEqual(html.stdout.count("<p>* * *</p>"), 50)
+                self.assertIn("<p>⁂</p>", html.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_fb2_note_bodies_and_labels_keep_group_headings(self):
+        labels = ("1", "{2}", "Примечание 3", "[ 4 ]", "Note 5")
+        notes = "".join(f"<h2>{label} <br/></h2><p>Body {i}.</p>" for i, label in enumerate(labels))
+        for ext, name in (("fb2", "comments"), ("fbz", "Footnotes"), ("fb2", "notes")):
+            with self.subTest(name=name):
+                body = ('<h1>1</h1><p>Start.</p><hr/>' + f'<h4>{name}</h4><h1>Endnotes</h1>'
+                        '<h1>Part 1</h1>' + notes + '<hr/><h1>Примечание 6</h1><p>After.</p>')
+                md, chunks = self._convert_html(ext, body)
+                self.assertEqual(re.findall(r"^#+ (.+)$", md, re.M), ["1", "Endnotes", "Part 1", "Примечание 6"])
+                self.assertEqual(len(chunks), 4)
+                for i, label in enumerate(labels):
+                    self.assertIn(f"**{label}** Body {i}.", chunks[2].replace("\\", ""))
 
     def test_only_fb2_readers_disable_the_generated_contents(self):
         output = self.root / "result.htmlz"
@@ -2651,6 +2701,19 @@ class WholeBookInputTests(unittest.TestCase):
             status, reason = convert.check_source_cache(cache, other)
             self.assertEqual(status, "mismatch")
             self.assertIn("input format", reason)
+
+    def test_new_readers_do_not_reuse_chunks_from_before_the_heading_and_space_fixes(self):
+        book = self.root / "book.fb2"
+        book.write_bytes(b"book")
+        cache = self.root / "book_temp"
+        cache.mkdir()
+        (cache / "input.md").write_text("# 1")
+        identity = convert.run_identity(book, "zh")
+        previous = dict(identity, reader_rules=1)
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(previous))
+        status, reason = convert.check_source_cache(cache, identity)
+        self.assertEqual(status, "unknown")
+        self.assertIn("reader rules", reason)
 
     def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
         book = self.root / "book.TXT"
