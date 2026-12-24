@@ -2081,12 +2081,13 @@ class MarkdownFenceTests(unittest.TestCase):
 
     @process_guard.needs("pandoc")
     def test_tilde_fences_open_where_pandoc_opens_them(self):
+        # Not here, as Pandoc releases differ: a definition and an unclosed div.
         cases = [(above, "~~~sh") for above in (
             "Prose.", "Prose.\n# Text", "Prose.\n***", "Prose.\n- text", "One.\nTwo.\n===", "Title\n===", "Title\n---",
-            "# Title", "***", "- Item", "[^1]: Note", "> Quote.", "> Quote.\n</div>", "Term\n:   Definition",
+            "# Title", "***", "- Item", "[^1]: Note", "> Quote.", "> Quote.\n</div>",
             "<https://example.org>", "<em>Part</em>", "<br>", "<div><em>Part</em>", "<hr>", "<P>Part</P>", "Prose.\n</div>",
             "<!-- note -->", "Prose. <!-- note -->", "<video></video>", "Prose.\n<video></video>",
-            "[ref]: https://example.org", "Prose.\n[ref]: https://example.org", "::: note", "::: {.note}",
+            "[ref]: https://example.org", "Prose.\n[ref]: https://example.org",
             "| A | B |\n|---|---|\n| c | d |", "| Verse", "\\newpage", "![](a.png)")]
         cases += [("", opener) for opener in (
             "~~~", "~~~ sh", "~~~a=b", "~~~Part~~~", "~~~ Part One", "~~~ python linenums", "~~~ a = b", "~~~ `a`",
@@ -2130,8 +2131,8 @@ class MarkdownFenceTests(unittest.TestCase):
 
     def test_a_tilde_fence_can_follow_another_block_without_a_blank(self):
         sample = "~~~sh\n# sample\n~~~"
-        for above in ("# The Book", "Title\n=====", "Title\n-----", "***", "::: note", "<div>", "<!-- tb:0001.001 -->",
-                      "```\nx\n```", "- Item"):
+        for above in ("# The Book", "Title\n=====", "Title\n-----", "***", "::: note", "::: {.note}", "<div>", "<!-- tb:0001.001 -->",
+                      "```\nx\n```", "- Item", "Term\n:   Definition"):
             with self.subTest(above=above):
                 self.assertIn((sample, "code_block"), convert.parse_structural_blocks(f"{above}\n{sample}"))
 
