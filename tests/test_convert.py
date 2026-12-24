@@ -2566,7 +2566,7 @@ class WholeBookInputTests(unittest.TestCase):
         md, _ = self._convert_html("txt", '<p>&nbsp;&nbsp;&nbsp;&nbsp;# Literal&nbsp; text</p>'
                                    '<p>&nbsp;&nbsp;&nbsp;&nbsp;::: Intro</p><p>---</p>'
                                    '<pre><code>    indented code</code></pre>')
-        html = process_guard.run_tool("pandoc", "-f", "markdown-smart", "-t", "html", input=md)
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
         self.assertEqual(html.returncode, 0, html.stderr)
         self.assertIn("<p># Literal text</p>", html.stdout)
         self.assertIn("<p>::: Intro</p>", html.stdout)

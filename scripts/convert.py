@@ -1819,9 +1819,12 @@ def _prepare_paragraph_starts(blocks):
             text = inlines[0]["c"]
             # Pandoc leaves these literal prefixes unescaped. They would be
             # dropped as a Div fence or read back as a horizontal rule.
-            if text.startswith(":::") or re.fullmatch(r"-{3,}", text):
+            if text.startswith(":::"):
                 inlines[0]["c"] = text[1:]
-                inlines.insert(0, {"t": "RawInline", "c": ["markdown", f"&#{ord(text[0])};"]})
+                inlines.insert(0, {"t": "RawInline", "c": ["markdown", "&#58;"]})
+            elif len(inlines) == 1 and re.fullmatch(r"-{3,}", text):
+                # Escape every dash so the book's smart punctuation keeps them literal.
+                inlines[0] = {"t": "RawInline", "c": ["markdown", r"\-" * len(text)]}
 
 
 def _format_fb2_notes(blocks):
