@@ -2,7 +2,7 @@
 
 Lewis Carroll · Illustrations by John Tenniel · [Standard Ebooks](https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel)
 
-[原文 EPUB](alice-ch01.epub?raw=true) · [离线 HTML](book_bilingual.html?raw=true) · [Notes / 译本说明](#notes)
+[English EPUB · 英文原文](alice-ch01.epub?raw=true) · [Read offline · 离线阅读](#offline) · [Notes · 译本说明](#notes)
 
 ## I. Down the Rabbit-Hole · 第一章 掉进兔子洞
 
@@ -110,6 +110,14 @@ Lewis Carroll · Illustrations by John Tenniel · [Standard Ebooks](https://stan
 
 ---
 
+<a id="offline"></a>
+
+### Read offline · 离线阅读
+
+On GitHub, open the [file page for `book_bilingual.html`](book_bilingual.html) and select **Download raw file**. Open the saved file in your browser to read the two languages side by side on a wide screen. All three illustrations are included.
+
+在 GitHub 上打开 [`book_bilingual.html` 文件页](book_bilingual.html)，点击右上角的 **Download raw file** 下载文件。用浏览器打开下载好的文件，宽屏上就能左右对照阅读。三幅插图都在文件里，离线也能看。
+
 <a id="notes"></a>
 
 ### About this translation · 译本说明
@@ -118,8 +126,6 @@ This is the complete first chapter of the [full English EPUB](../../tests/baseli
 
 Codex ran [translate-book v2.4.0](https://github.com/deusyu/translate-book/tree/v2.4.0) on [alice-ch01.epub](alice-ch01.epub?raw=true) with bilingual output enabled. Three parallel subagents translated one chunk each into Simplified Chinese. Codex then revised the wording and rebuilt the chapter. The exact model snapshot was not recorded.
 
-On GitHub, each English paragraph appears above its Chinese translation. To read them side by side on a wide screen, save [book_bilingual.html](book_bilingual.html?raw=true) and open it in a browser. The file includes all three illustrations.
-
-Codex 使用 translate-book v2.4.0 将第一章分成三块，交给三个子代理并行翻译，再校订译文、生成双语网页。在 GitHub 上，每段英文下方紧跟中文译文。下载 HTML 后用浏览器打开，宽屏上就能左右对照阅读。三幅插图都在文件里，离线也能看。
+Codex 使用 translate-book v2.4.0 将第一章分成三块，交给三个子代理并行翻译，再校订译文、生成双语网页。在 GitHub 上，每段英文下方紧跟中文译文。
 
 [English](../../README.md) · [简体中文](../../README.zh-CN.md) · [日本語](../../README.ja.md) · [한국어](../../README.ko.md) · [Русский](../../README.ru.md) · [Español](../../README.es.md) · [Deutsch](../../README.de.md) · [Français](../../README.fr.md) · [Português (BR)](../../README.pt-BR.md)

@@ -2,8 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · **Deutsch** · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[Website](https://translate.dyu.sh/en/) · [Anleitung auf Englisch](docs/guide.md)
 
-Übersetze ein ganzes Buch mit KI und vergleiche die Übersetzung auf einer zweisprachigen HTML-Seite Absatz für Absatz mit dem Original.<br>
-Als Eingabe eignen sich EPUB-, PDF-, DOCX- und Markdown-Dateien. Die Übersetzung kannst du als EPUB, Word-Dokument oder PDF exportieren.
+Das Open-Source-Projekt `translate-book` bietet einen Agent Skill und CLI-Tools, mit denen du ganze Bücher mit KI übersetzen kannst.<br>
+Importiere eine EPUB-, PDF-, DOCX- oder Markdown-Datei. Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@ Als Eingabe eignen sich EPUB-, PDF-, DOCX- und Markdown-Dateien. Die Übersetzun
 </a>
 </p>
 
-**[„Alice im Wunderland“ lesen · Kapitel I auf Englisch und Chinesisch](assets/alice/README.md)** · [HTML zum Offline-Lesen](assets/alice/book_bilingual.html?raw=true) · [Englisches EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[„Alice im Wunderland“ lesen · Kapitel I auf Englisch und Chinesisch](assets/alice/README.md)** · [Englisches EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## Schnellstart
 

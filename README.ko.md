@@ -2,8 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[공식 사이트](https://translate.dyu.sh/en/) · [사용 가이드(영어)](docs/guide.md)
 
-AI로 책 한 권을 통째로 번역하고, HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽을 수 있습니다.<br>
-EPUB, PDF, DOCX, Markdown 파일을 불러와 번역한 뒤 EPUB, Word 문서, PDF로 내보낼 수 있습니다.
+`translate-book`은 AI로 책 한 권을 통째로 번역할 수 있는 에이전트 스킬(Agent Skill)과 CLI 도구를 제공하는 오픈 소스 프로젝트입니다.<br>
+EPUB, PDF, DOCX, Markdown 파일을 불러와 HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽거나 번역문을 EPUB, Word 문서, PDF로 내보낼 수 있습니다.
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@ EPUB, PDF, DOCX, Markdown 파일을 불러와 번역한 뒤 EPUB, Word 문서, P
 </a>
 </p>
 
-**[『이상한 나라의 앨리스』 1장 미리 읽기 · 영어 원문과 중국어 번역](assets/alice/README.md)** · [오프라인용 대역 HTML](assets/alice/book_bilingual.html?raw=true) · [영어 원문 EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[『이상한 나라의 앨리스』 1장 미리 읽기 · 영어 원문과 중국어 번역](assets/alice/README.md)** · [영어 원문 EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## 빠른 시작
 

@@ -2,8 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français** · [Português (BR)](README.pt-BR.md)　|　[Site web](https://translate.dyu.sh/en/) · [Guide en anglais](docs/guide.md)
 
-Traduisez un livre entier avec l’IA et comparez chaque paragraphe à l’original sur une page HTML bilingue.<br>
-Importez un fichier EPUB, PDF, DOCX ou Markdown et exportez la traduction au format EPUB, Word ou PDF.
+`translate-book` est un projet open source qui propose un Agent Skill et des outils en ligne de commande (CLI) pour traduire des livres entiers avec l’IA.<br>
+Importez un fichier EPUB, PDF, DOCX ou Markdown. Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@ Importez un fichier EPUB, PDF, DOCX ou Markdown et exportez la traduction au for
 </a>
 </p>
 
-**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](assets/alice/README.md)** · [HTML hors ligne](assets/alice/book_bilingual.html?raw=true) · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
+**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](assets/alice/README.md)** · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
 
 ## Démarrage rapide
 

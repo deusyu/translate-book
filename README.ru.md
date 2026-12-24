@@ -2,8 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Русский** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[Сайт](https://translate.dyu.sh/en/) · [Руководство на английском](docs/guide.md)
 
-Переведите целую книгу с помощью ИИ и сверьте перевод с оригиналом абзац за абзацем на двуязычной HTML-странице.<br>
-Откройте файл EPUB, PDF, DOCX или Markdown и сохраните перевод в формате EPUB, Word или PDF.
+`translate-book` — проект с открытым исходным кодом для перевода целых книг с помощью ИИ. В него входят навык для агента (Agent Skill) и утилиты командной строки (CLI).<br>
+Загрузите книгу в формате EPUB, PDF, DOCX или Markdown. На двуязычной HTML-странице можно сверить перевод с оригиналом абзац за абзацем. Перевод можно сохранить в формате EPUB, Word или PDF.
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@
 </a>
 </p>
 
-**[Читать первую главу «Алисы в Стране чудес» на английском и китайском](assets/alice/README.md)** · [HTML для чтения офлайн](assets/alice/book_bilingual.html?raw=true) · [EPUB на английском](assets/alice/alice-ch01.epub?raw=true)
+**[Читать первую главу «Алисы в Стране чудес» на английском и китайском](assets/alice/README.md)** · [EPUB на английском](assets/alice/alice-ch01.epub?raw=true)
 
 ## Быстрый старт
 

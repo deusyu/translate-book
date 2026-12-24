@@ -2,8 +2,8 @@
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[官网](https://translate.dyu.sh/) · [使用指南](docs/guide.zh-CN.md)
 
-用 AI 翻译整本书，逐段对照原文和译文。<br>
-导入 EPUB、PDF、DOCX 或 Markdown，生成双语网页，也可导出 EPUB、Word 和 PDF。
+`translate-book` 提供开源的 Agent Skill 和 CLI 工具，让你用 AI 翻译整本书。<br>
+导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@
 </a>
 </p>
 
-**[试读《爱丽丝梦游仙境》第一章 · 英中对照](assets/alice/README.md)** · [离线 HTML](assets/alice/book_bilingual.html?raw=true) · [英文 EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[试读《爱丽丝梦游仙境》第一章 · 英中对照](assets/alice/README.md)** · [英文 EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## 快速开始
 

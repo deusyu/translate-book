@@ -2,8 +2,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[公式サイト](https://translate.dyu.sh/en/) · [使い方](docs/guide.ja.md)
 
-AI で本を一冊丸ごと翻訳し、対訳 HTML で原文と訳文を段落ごとに見比べられます。<br>
-EPUB、PDF、DOCX、Markdown を読み込み、EPUB、Word、PDF で出力できます。
+`translate-book` は、AI で本を一冊丸ごと翻訳するためのオープンソースの Agent Skill と CLI ツールを提供します。<br>
+EPUB、PDF、DOCX、Markdown を読み込み、対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@ EPUB、PDF、DOCX、Markdown を読み込み、EPUB、Word、PDF で出力でき
 </a>
 </p>
 
-**[『不思議の国のアリス』第1章を読む · 英中対訳](assets/alice/README.md)**　·　[対訳 HTML](assets/alice/book_bilingual.html?raw=true)　·　[英語原文の EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[『不思議の国のアリス』第1章を読む · 英中対訳](assets/alice/README.md)**　·　[英語原文の EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## クイックスタート
 

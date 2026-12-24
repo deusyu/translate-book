@@ -2,8 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[Website](https://translate.dyu.sh/en/) · [Guide](docs/guide.md)
 
-Translate an entire book with AI, then compare the translation with the original paragraph by paragraph in bilingual HTML.<br>
-Start with an EPUB, PDF, DOCX or Markdown file and export an EPUB, Word document or PDF.
+`translate-book` is an open-source Agent Skill and CLI toolkit for translating entire books with AI.<br>
+Start with an EPUB, PDF, DOCX or Markdown file. Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
 
 <p>
 <a href="assets/alice/README.md">
@@ -14,7 +14,7 @@ Start with an EPUB, PDF, DOCX or Markdown file and export an EPUB, Word document
 </a>
 </p>
 
-**[Read Alice’s Adventures in Wonderland · Chapter I (EN / 中文)](assets/alice/README.md)** · [Offline HTML](assets/alice/book_bilingual.html?raw=true) · [English EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[Read Alice’s Adventures in Wonderland · Chapter I (EN / 中文)](assets/alice/README.md)** · [English EPUB](assets/alice/alice-ch01.epub?raw=true)
 
 ## Quick Start
 
