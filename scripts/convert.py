@@ -1594,6 +1594,7 @@ def clean_calibre_ast(doc):
 # Navigation that an EPUB's nav document holds; Calibre keeps it as body text
 # when the nav document is in the spine. Values of type (epub:type) or role.
 _NAV_KINDS = frozenset({"toc", "doc-toc", "page-list", "doc-pagelist", "landmarks"})
+_PLAIN_PRE = re.compile(r"([^<]+)</pre\s*>", re.I)
 _VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
     "param", "source", "track", "wbr",
@@ -1618,6 +1619,7 @@ class _CalibreHtmlScan(HTMLParser):
         self._stack = []        # (tag, role attribute or None)
         self._nav = None        # [start, nav depth] of the nav block being dropped
         self.navs = []          # (start, end)
+        self.plain_pre = []     # contents of a pre with no nested markup
         self.noterefs = []      # (start, start tag text, target id)
         self.endnote_ids = set()
 
@@ -1656,6 +1658,10 @@ class _CalibreHtmlScan(HTMLParser):
                 self._nav = [start, 1]
         elif self._nav is not None:
             pass
+        elif tag == "pre":
+            match = _PLAIN_PRE.match(self._text, start + len(self.get_starttag_text()))
+            if match:
+                self.plain_pre.append(match.span(1))
         elif tag == "a" and values.get("role") == "doc-noteref":
             # Pandoc reads a link as a note only when role is exactly this.
             href = values.get("href") or ""
@@ -1703,7 +1709,7 @@ def _without_role(tag):
         pos = m.end()
 
 
-def prepare_calibre_html(html):
+def prepare_calibre_html(html, *, protect_pre=False):
     """Take out of Calibre's HTML what pandoc would turn into the wrong Markdown.
 
     - The table of contents, page list and landmarks of an EPUB's nav document
@@ -1721,6 +1727,11 @@ def prepare_calibre_html(html):
     scan.feed(html)
     scan.close()
     edits = [(start, end, "") for start, end in scan.navs]
+    if protect_pre:
+        # Pandoc 3.15 reads a bare pre as prose with NBSP padding. Give
+        # plain preformatted text the same CodeBlock as in earlier readers.
+        for start, end in scan.plain_pre:
+            edits.append((start, end, "<code>" + html[start:end] + "</code>"))
     for start, tag, target in scan.noterefs:
         if target not in scan.endnote_ids and html.startswith(tag, start):
             edits.append((start, start + len(tag), _without_role(tag)))
@@ -1959,7 +1970,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             html, _ = sections.annotate(html, ())
         elif legacy_titles:
             html = sections.protect_legacy_titles(html)
-        doc = json.loads(_pandoc_html_to_json(prepare_calibre_html(html)))
+        html = prepare_calibre_html(html, protect_pre=input_extension in FULL_ONLY_EXTENSIONS)
+        doc = json.loads(_pandoc_html_to_json(html))
         if input_extension in FB2_EXTENSIONS:
             _flatten_fb2_note_links(doc["blocks"])
         footnotes = clean_calibre_ast(doc)

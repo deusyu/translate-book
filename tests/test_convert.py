@@ -1005,6 +1005,13 @@ class ConvertFootnotesInvariantTests(unittest.TestCase):
 
 
 class PrepareCalibreHtmlTests(unittest.TestCase):
+    def test_pre_protection_is_opt_in_and_only_wraps_plain_text(self):
+        nested = '<pre><code>    code</code></pre><pre><i>Formatted</i></pre>'
+        source = '<pre class="calibre">  a &lt; b\n    c</pre>' + nested
+        self.assertEqual(convert.prepare_calibre_html(source), source)
+        self.assertEqual(convert.prepare_calibre_html(source, protect_pre=True),
+                         '<pre class="calibre"><code>  a &lt; b\n    c</code></pre>' + nested)
+
     def test_drops_the_contents_page_list_and_landmarks_navs(self):
         html = (
             '<p>Before.</p>'
@@ -2576,24 +2583,21 @@ class WholeBookInputTests(unittest.TestCase):
 
     @process_guard.needs("pandoc")
     def test_nonbreaking_spaces_cannot_turn_prose_into_lists_or_headings(self):
-        # Pandoc versions differ in how they serialize NBSP in code. Require
-        # both code forms to match this writer's output without our cleanup.
-        code = '<p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>'
-        baseline = process_guard.run_tool("pandoc", "-f", "html", "-t", "markdown-smart", "--wrap=none", input=code)
-        self.assertEqual(baseline.returncode, 0, baseline.stderr)
         body = ('<p><i>&nbsp;&nbsp;&nbsp;&nbsp;Italic opening</i> then prose.</p>'
                 '<p><strong><em>&nbsp;Nested&nbsp;</em>bold&nbsp;</strong>text.</p>'
                 '<p>Before<i>&nbsp;between&nbsp;</i>after.</p>'
                 '<p>5.&nbsp;Fifth rule.</p><p>7.&nbsp;Seventh rule.</p>'
                 '<p>-&nbsp;Hello?</p><p><b>&nbsp;</b>#&nbsp;hashtag</p>'
-                '<p>---&nbsp;</p>' + code)
+                '<p>---&nbsp;</p><p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>')
         for ext in ("azw3", "mobi", "kepub"):
             with self.subTest(ext=ext):
                 md, chunks = self._convert_html(ext, body)
                 self.assertEqual(len(chunks), 1)
-                self.assertIn(baseline.stdout.strip(), md)
+                self.assertIn("Keep `a\u00a0b`.", md)
+                self.assertEqual(md.count("a\u00a0b"), 2)
                 html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
                 self.assertEqual(html.returncode, 0, html.stderr)
+                self.assertIn("<pre><code>  a", html.stdout)
                 for line in ("<em>Italic opening</em> then prose.", "<strong><em>Nested</em> bold</strong> text.",
                              "Before <em>between</em> after.", "5. Fifth rule.", "7. Seventh rule.",
                              "- Hello?", "# hashtag", "---"):
