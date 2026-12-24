@@ -80,11 +80,11 @@ Verify: all output_chunk*.md files exist, manifest validation passes, output for
 - SKILL.md defines `{baseDir}` right under its title (the directory containing SKILL.md); only OpenClaw substitutes it, other hosts rely on that definition
 - When the host cannot spawn sub-agents, SKILL.md tells the user and stops; it never falls back to translating chunks sequentially in the main context
 - `.claude-plugin/marketplace.json` has no `version` field, so hosts use the commit SHA as the version and releases need no manifest bump
-- README host tables mark an agent "Verified" only after it passes the minimal test in the README's Compatibility section
+- The host tables in `docs/guide*.md` mark an agent "Verified" only after it passes the minimal test in the guide’s compatibility section
 - Subagent instructions in SKILL.md must be platform-neutral (work on Codex, Claude Code, OpenClaw)
 - Checked-in baseline inputs live under `tests/baselines/<book-id>/`; generated full-pipeline outputs live under `tests/.artifacts/`
 - `scripts/` and `tests/` must run on Python 3.9: no syntax or standard-library API added after it, such as `match`, `X | Y` types, `zip(strict=True)`, `tomllib`, `contextlib.chdir` or `TestCase.enterContext` (`tests/compat.py` stands in for the last two). The CI job "macOS, system Python" runs everything on the `/usr/bin/python3` of macOS (3.9.6)
-- README changes must be synced to README.md, README.zh-CN.md, and README.ja.md
+- Keep the README versions linked at the top of `README.md` in sync. The detailed guides are `docs/guide.md`, `docs/guide.zh-CN.md` and `docs/guide.ja.md`.
 - The package published to ClawHub contains only `SKILL.md`, `LICENSE` and `scripts/`; new docs, assets and tests must also be added to `.clawhubignore`
 - Releases follow `.claude/commands/release.md`; agents that cannot run it as a slash command (Codex, Cursor, OpenClaw) read the file directly and follow it, replacing `$1` with the version number
 

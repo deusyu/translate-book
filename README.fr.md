@@ -1,0 +1,85 @@
+# Rainman Translate Book
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français** · [Português (BR)](README.pt-BR.md)　|　[Site web](https://translate.dyu.sh/en/) · [Guide en anglais](docs/guide.md)
+
+`translate-book` est un projet open source qui propose un Agent Skill et des outils en ligne de commande (CLI) pour traduire des livres entiers avec l’IA.<br>
+Importez un fichier EPUB, PDF, DOCX ou Markdown. Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
+
+<p>
+<a href="assets/alice/README.md">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
+    <img src="assets/alice/preview.jpg" alt="Premier chapitre d’Alice au pays des merveilles, en anglais et en chinois simplifié">
+  </picture>
+</a>
+</p>
+
+**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](assets/alice/README.md)** · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
+
+## Démarrage rapide
+
+Installez le skill dans Claude Code, Codex, Cursor, OpenClaw ou tout autre agent compatible. Vous pouvez aussi [utiliser les outils en ligne de commande avec votre propre agent](#utiliser-son-propre-agent).
+
+```bash
+npx skills add deusyu/translate-book
+```
+
+Enregistrez [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) dans votre dossier de travail, puis envoyez cette demande à votre agent.
+
+```text
+Utilise translate-book pour traduire alice-ch01.epub en français.
+Crée aussi une page HTML bilingue avec chaque paragraphe en anglais à côté de sa traduction.
+```
+
+Demandez la version bilingue dès la première conversion pour que l’outil repère les limites de chaque paragraphe. Une fois la traduction terminée, ouvrez `alice-ch01_temp/book_bilingual.html`.
+
+### Compatibilité
+
+Votre agent doit pouvoir lancer plusieurs sous-agents en parallèle. [Installez Python 3.9 ou une version ultérieure, Pandoc et Calibre](docs/guide.md#requirements) sous macOS, Linux ou WSL sous Windows. La traduction utilise le modèle de votre agent, ce qui peut entraîner des frais.
+
+[Autres méthodes d’installation](docs/guide.md#install) · [Commandes par agent et test rapide](docs/guide.md#compatibility) · [Fichiers produits](docs/guide.md#outputs) · [Dépannage](docs/guide.md#troubleshooting)
+
+## Utiliser son propre agent
+
+Parmi les [outils en ligne de commande](scripts/), `convert.py` découpe le livre en segments et `run_state.py plan` indique lesquels traduire. Votre agent répartit le travail et enregistre, pour chaque segment, la traduction dans `output_chunkNNNN.md` et les métadonnées dans `output_chunkNNNN.meta.json`. Après chaque lot, il met à jour le glossaire et l’état d’avancement. Lancez ensuite `merge_and_build.py` pour vérifier et exporter le livre.
+
+[Consignes de traduction par segment](SKILL.md#4-parallel-translation-with-sub-agents) · [Toutes les étapes](docs/guide.md#pipeline)
+
+## Traduire un livre long
+
+- **Reprendre après une interruption.** L’outil suit la progression segment par segment. À la reprise, il peut réutiliser les traductions encore valides.
+- **Harmoniser les noms d’un chapitre à l’autre.** Les noms et les termes sont réunis dans un glossaire commun. Si vous modifiez une entrée, vous pouvez voir quels segments sont concernés avant de les retraduire.
+- **Garder certaines sections dans la langue d’origine.** Vous pouvez demander de traduire le corps du texte et de laisser la page de copyright et l’index en anglais. [La détection des sections dépend du format](docs/guide.md#sections).
+- **Traiter les PDF complexes.** Les documents numérisés nécessitent une reconnaissance optique de caractères (OCR). Si le livre contient beaucoup de tableaux ou de formules, vous pouvez d’abord le [convertir en Markdown](docs/guide.md#convert) avec un outil qui analyse la mise en page. Celle-ci peut changer lors de la conversion.
+
+## Exemples de la communauté
+
+- [Shitao Wu (en chinois)](https://shitao5.org/posts/ai-book-translation-workflow/) explique comment il a utilisé Codex pour confier 207 segments à un modèle de traduction spécialisé, vérifier le résultat et recréer l’EPUB.
+- [Le tutoriel d’Álex Ochoa (en espagnol)](https://artificialmente.substack.com/p/leccion-26-traducir-libros-completos) montre comment installer le skill dans Codex, traduire un livre et vérifier les fichiers exportés.
+
+## Feuille de route
+
+Nous développons une application pour macOS et prévoyons ensuite une version native pour Windows. Nous étudions aussi la possibilité de lire et de comparer les deux textes sur téléphone. [Améliorations prévues pour la traduction](docs/guide.md#roadmap)
+
+## Retours et contributions
+
+Commencez par [ouvrir une issue](https://github.com/deusyu/translate-book/issues). Décrivez le résultat attendu, le résultat obtenu et les étapes pour reproduire le problème. Précisez le format du fichier, le système et la version des outils. Joignez les journaux ou un extrait que vous pouvez partager. Si vous avez déjà un correctif, ajoutez les principales modifications et les résultats des tests à l’issue. Les pull requests envoyées sans discussion préalable peuvent être fermées pour poursuivre les échanges dans une issue.
+
+[Tests du projet](docs/guide.md#testing) · [X](https://x.com/0xdeusyu) · [Telegram](https://t.me/DeusThink) · [Groupe en chinois](https://t.me/talkdeusyu) · [Chaîne en chinois](https://t.me/lovedesuyu) · [E-mail](mailto:rainman.deus@gmail.com)
+
+## Star History
+
+Si ce projet vous est utile, vous pouvez lui donner une étoile sur GitHub.
+
+[![Star History Chart](https://api.star-history.com/svg?repos=deusyu/translate-book&type=Date)](https://star-history.com/#deusyu/translate-book&Date)
+
+<details>
+<summary>Soutien financier et partenariats</summary>
+
+Vous pouvez soutenir la maintenance du projet sur [GitHub Sponsors](https://github.com/sponsors/deusyu) ou [nous écrire](mailto:rainman.deus@gmail.com) pour discuter d’un partenariat commercial. Le projet n’appelle directement aucune API de modèle. Le README et la documentation ne publient ni instructions de configuration, ni URL de base, ni variables d’environnement pour les plateformes de modèles ou les relais d’API tiers.
+
+</details>
+
+---
+
+Projet indépendant inspiré de [claude_translater](https://github.com/wizlijun/claude_translater) · [Licence MIT](LICENSE)
