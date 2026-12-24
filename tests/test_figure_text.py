@@ -94,6 +94,12 @@ class SvgTextTests(unittest.TestCase):
         self.assertEqual(figure_text.svg_text_blocks(b"<svg><text>open"), [])
 
 
+class ImageLinesTests(unittest.TestCase):
+    def test_images_after_inline_code_with_three_backticks(self):
+        lines = ["```x``` is inline code.", "", "![](images/a.png)", "", "```", "![](images/b.png)", "```"]
+        self.assertEqual(list(figure_text._image_lines(lines)), [(2, ["images/a.png"])])
+
+
 class EscapeTests(unittest.TestCase):
     CASES = [
         "Client *req* [1] <b> $5 and $10 x_1 a~b~ c^2^ `code`",

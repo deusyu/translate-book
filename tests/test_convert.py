@@ -2039,6 +2039,50 @@ class DisplayMathBlockTests(unittest.TestCase):
         self.assertEqual(sum(formula in chunk for chunk in chunks), 1)
 
 
+class CodeFenceBlockTests(unittest.TestCase):
+    INLINE = "```pip install demo``` installs the package."
+
+    def _chunks(self, content, target_size):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return convert.merge_blocks_to_chunks(convert.parse_structural_blocks(content), target_size)
+
+    def test_inline_code_with_three_backticks_opens_no_block(self):
+        body = "\n\n".join(f"Paragraph {i} of the book." for i in range(40))
+        content = f"{self.INLINE}\n\n{body}\n\n# Next\n\nLast words."
+
+        blocks = convert.parse_structural_blocks(content)
+        self.assertEqual(blocks[0], (self.INLINE, "paragraph"))
+        self.assertIn(("# Next", "heading"), blocks)
+        # The text used to be one oversized code block: every chunk began with
+        # the inline code and ended with a fence.
+        text = "\n".join(self._chunks(content, 100))
+        self.assertEqual(text.count(self.INLINE), 1)
+        self.assertEqual(text.count("```"), 2)
+
+    def test_inline_code_does_not_cut_a_paragraph(self):
+        paragraph = f"To begin:\n{self.INLINE}\nThen start it."
+        self.assertEqual(convert.parse_structural_blocks(paragraph), [(paragraph, "paragraph")])
+
+    def test_only_a_matching_fence_closes_a_block(self):
+        for code in ("````markdown\n```\n# not a heading\n````", "~~~sh\n```\n# comment\n~~~"):
+            with self.subTest(code=code):
+                blocks = convert.parse_structural_blocks(f"{code}\n# Heading\ntext")
+                self.assertEqual(blocks, [(code, "code_block"), ("# Heading", "heading"), ("text", "paragraph")])
+
+    def test_split_code_block_keeps_its_own_fence(self):
+        rows = [f"row {i} ```" for i in range(30)]
+        chunks = self._chunks("\n".join(["````text", *rows, "````"]), 60)
+        self.assertGreater(len(chunks), 1)
+        for chunk in chunks:
+            self.assertTrue(chunk.startswith("````text\n"))
+            self.assertTrue(chunk.endswith("\n````"))
+        self.assertEqual([line for chunk in chunks for line in chunk.split("\n")[1:-1]], rows)
+
+    def test_title_after_inline_code(self):
+        self.assertEqual(convert.markdown_metadata(f"{self.INLINE}\n\n# The Book\n"), {"title": "The Book"})
+        self.assertEqual(convert.markdown_metadata("~~~sh\n# comment\n~~~\n# The Book\n"), {"title": "The Book"})
+
+
 class FootnoteBlockTests(unittest.TestCase):
     NOTE = "[^1]: First paragraph of the note.\n\n    Second paragraph of the note."
 

@@ -2126,7 +2126,15 @@ def _detect_page_number_lines(lines):
     return {digit_indices[i] for i in lnds}
 
 
-_CODE_FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
+# A line such as ```x``` is inline code: what follows a ``` fence has no backtick.
+_CODE_FENCE_RE = re.compile(r'^(`{3,}(?!.*`)|~{3,})')
+
+
+def _closes_fence(line, fence):
+    """Whether line ends the code block that fence opened: only the same
+    character, at least as many times."""
+    stripped = line.strip()
+    return len(stripped) >= len(fence) and set(stripped) == {fence[0]}
 
 
 def _fenced_code_line_indices(lines):
@@ -2341,13 +2349,16 @@ def _first_h1_title(content):
     Layout parsers put a paper's title first, as `# Title`. If the first
     heading is deeper than H1 it is a section, not the title, so return None.
     """
-    in_fence = False
+    fence = None
     for line in content.split('\n'):
         stripped = line.strip()
-        if stripped.startswith('```'):
-            in_fence = not in_fence
+        if fence:
+            if _closes_fence(stripped, fence):
+                fence = None
             continue
-        if in_fence:
+        opening = _CODE_FENCE_RE.match(stripped)
+        if opening:
+            fence = opening.group(1)
             continue
         heading = re.match(r'^(#{1,6})\s+(.*?)\s*#*\s*$', stripped)
         if heading:
@@ -2579,15 +2590,15 @@ def parse_structural_blocks(content):
         stripped = line.strip()
 
         # Code block (fenced)
-        if stripped.startswith('```'):
+        fence = _CODE_FENCE_RE.match(stripped)
+        if fence:
             block_lines = [line]
             i += 1
             while i < len(lines):
                 block_lines.append(lines[i])
-                if lines[i].strip().startswith('```') and len(block_lines) > 1:
-                    i += 1
-                    break
                 i += 1
+                if _closes_fence(block_lines[-1], fence.group(1)):
+                    break
             blocks.append(('\n'.join(block_lines), 'code_block'))
             continue
 
@@ -2625,7 +2636,7 @@ def parse_structural_blocks(content):
             i += 1
             while i < len(lines) and (lines[i].strip().startswith('>') or
                                        (lines[i].strip() and not re.match(r'^#{1,6}\s', lines[i].strip())
-                                        and not lines[i].strip().startswith('```')
+                                        and not _CODE_FENCE_RE.match(lines[i].strip())
                                         and not lines[i].strip().startswith('|')
                                         and not re.match(r'^[-*+]\s', lines[i].strip())
                                         and not re.match(r'^\d+\.\s', lines[i].strip())
@@ -2699,7 +2710,7 @@ def parse_structural_blocks(content):
         i += 1
         while i < len(lines):
             s = lines[i].strip()
-            if (s == '' or s.startswith('```') or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
+            if (s == '' or _CODE_FENCE_RE.match(s) or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
                     s.startswith('>') or s.startswith('|') or
                     re.match(r'^[-*+]\s', s) or re.match(r'^\d+\.\s', s) or
                     re.match(r'!\[', s)):
@@ -2770,7 +2781,8 @@ def _force_split_block(text, target_size):
     so it remains valid Markdown.
     """
     stripped = text.strip()
-    is_fenced_code = stripped.startswith('```')
+    fence = _CODE_FENCE_RE.match(stripped)
+    is_fenced_code = fence is not None
 
     # Extract fence info for code blocks
     fence_opener = ''
@@ -2806,7 +2818,7 @@ def _force_split_block(text, target_size):
         # Remove opening fence line
         content_lines = lines[1:]
         # Remove closing fence line if present
-        if content_lines and content_lines[-1].strip().startswith('```'):
+        if content_lines and _closes_fence(content_lines[-1], fence.group(1)):
             content_lines = content_lines[:-1]
         lines = content_lines
 
@@ -2827,7 +2839,7 @@ def _force_split_block(text, target_size):
 
     # Re-wrap each chunk in fences for code blocks
     if is_fenced_code:
-        chunks = [f"{fence_opener}\n{chunk}\n```" for chunk in chunks]
+        chunks = [f"{fence_opener}\n{chunk}\n{fence.group(1)}" for chunk in chunks]
 
     return chunks
 
