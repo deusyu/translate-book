@@ -232,7 +232,7 @@ def _line_image_refs(line):
 def _image_lines(lines, code=None):
     """Yield (index, refs) for each line outside code that references images."""
     if code is None:
-        code = code_lines(lines)
+        code = code_lines(lines, fenced_only=True)
     for i, line in enumerate(lines):
         if i in code:
             continue
@@ -436,7 +436,7 @@ def inject_text(text, block_for):
     lines = remove_blocks(text.split('\n'))
     inserts = {}
     count = 0
-    code = code_lines(lines)
+    code = code_lines(lines, fenced_only=True)
     for i, refs in _image_lines(lines, code):
         found = [block for block in map(block_for, refs) if block]
         if found:

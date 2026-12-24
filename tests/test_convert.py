@@ -2095,6 +2095,60 @@ class MarkdownFenceTests(unittest.TestCase):
                     contents.extend(body)
                 self.assertEqual(contents, rows)
 
+    def _split(self, text, target_size):
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            chunks = convert.merge_blocks_to_chunks(convert.parse_structural_blocks(text), target_size)
+        return chunks, log.getvalue()
+
+    def test_a_long_list_with_code_is_split_between_its_items(self):
+        for code in ("```sh\n    ls\n\n    pwd\n    ```", "    ls\n\n        pwd"):
+            with self.subTest(code=code):
+                text = "\n\n".join(f"{i}. Step {i}.\n\n    More.\n\n    {code}" for i in range(10, 50))
+                chunks, log = self._split(text, 200)
+                self.assertGreater(len(chunks), 5)
+                self.assertLessEqual(max(map(len, chunks)), 400)
+                for chunk in chunks:
+                    self.assertRegex(chunk, r"^\d+\. Step")
+                self.assertEqual("\n\n".join(chunks), text)
+                self.assertIn("Oversized list", log)
+
+    def test_a_long_list_item_is_split_outside_its_code(self):
+        code = "    ```sh\n    ls\n\n    pwd\n    ```"
+        steps = "\n\n".join(f"    Step {i}.\n\n{code}" for i in range(30))
+        # The splitter ends the second list at its unindented line and starts another below it.
+        for text in ("-   Item\n\n" + steps, "-   Item\nwrapped\n\n    - Sub-item\n\n" + steps):
+            with self.subTest(text=text[:20]):
+                chunks, _ = self._split(text, 200)
+                self.assertLessEqual(max(map(len, chunks)), 400)
+                self.assertEqual([chunk.count("```") % 2 for chunk in chunks], [0] * len(chunks))
+                self.assertEqual("\n\n".join(chunk.strip("\n") for chunk in chunks), text)
+
+    def test_a_long_list_item_without_code_is_split_anywhere(self):
+        for text in ("- Index\n" + "\n".join(f"  - entry {i}" for i in range(200)),
+                     "- Index\n" + "\n".join(f"    - entry {i}" for i in range(200)),
+                     "- Item\n\n" + "\n\n".join(f"  Paragraph {i} of the item." for i in range(100)),
+                     "- a\n\n  ```\n  x\n  ```\n\n- Index\n" + "\n".join(f"  - entry {i}" for i in range(200))):
+            with self.subTest(text=text[:40]):
+                chunks, _ = self._split(text, 200)
+                self.assertLessEqual(max(map(len, chunks)), 400)
+                self.assertEqual("\n".join(chunks).split(), text.split())
+
+    def test_long_indented_code_is_split_at_single_blank_lines(self):
+        text = "\n\n".join(f"    a = {i}\n\n\n    b = {i}" for i in range(60))
+        chunks, _ = self._split(text, 200)
+        self.assertLessEqual(max(map(len, chunks)), 400)
+        self.assertEqual("\n\n".join(chunks), text)
+
+    def test_code_that_cannot_be_split_stays_whole_with_a_warning(self):
+        rows = [f"row {i}" for i in range(80)]
+        for text in ("\n".join("    " + row for row in rows),
+                     "\n".join("> " + row for row in ["```", *rows, "```"]),
+                     "- Item\n\n" + "\n".join("  " + row for row in ["```", *rows, "```"])):
+            with self.subTest(text=text[:12]):
+                chunks, log = self._split(text, 200)
+                self.assertEqual(chunks, [text])
+                self.assertIn("kept in one chunk", log)
+
     @process_guard.needs("pandoc")
     def test_split_and_merge_preserve_code_samples_headings_and_prose(self):
         import merge_and_build
@@ -2116,6 +2170,8 @@ class MarkdownFenceTests(unittest.TestCase):
             "Intro.\n\n    ```sh\n    # comment\n    echo hello\n    ```",
             '```js title="a.js"\nconst a = 1\n```',
             "``` python linenums\nx = 1\n```",
+            "\n\n".join(f"{i}. Step\n\n    ```sh\n    ls\n\n    pwd\n    ```" for i in range(10, 30)),
+            "Intro.\n\n" + "\n\n".join(f"    a = {i}\n\n\n    b = {i}" for i in range(30)),
         ):
             with self.subTest(intro=intro), tempfile.TemporaryDirectory() as tmp:
                 # A closing fence taken for an opening one runs on to the last sample.

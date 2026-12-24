@@ -2547,7 +2547,7 @@ def parse_structural_blocks(content):
 
     Returns list of (text, block_type) tuples where block_type is one of:
     'heading', 'code_block', 'math_block', 'table', 'list', 'blockquote',
-    'footnote', 'image', 'paragraph', 'container'
+    'footnote', 'image', 'paragraph', 'indented_code', 'container'
     """
     blocks = []
     lines = content.split('\n')
@@ -2562,7 +2562,10 @@ def parse_structural_blocks(content):
         # reopened between chunks. Other code must keep its indentation.
         if i in code:
             block = code[i]
-            kind = 'code_block' if block.fence and not block.nested else 'container'
+            if not block.fence:
+                kind = 'indented_code'
+            else:
+                kind = 'container' if block.nested else 'code_block'
             blocks.append(('\n'.join(lines[i:block.stop]), kind))
             i = block.stop
             continue
@@ -2624,14 +2627,12 @@ def parse_structural_blocks(content):
         # List (unordered or ordered)
         if re.match(r'^[-*+]\s', stripped) or re.match(r'^\d+\.\s', stripped):
             start = i
-            kind = 'list'
             i += 1
             while i < len(lines):
                 if i in code:
                     if not code[i].nested:
                         break
                     i = code[i].stop
-                    kind = 'container'
                     continue
                 s = lines[i].strip()
                 # Continue list: list items, indented continuation, or blank lines within list
@@ -2644,7 +2645,7 @@ def parse_structural_blocks(content):
                     i += 1
                 else:
                     break
-            blocks.append(('\n'.join(lines[start:i]), kind))
+            blocks.append(('\n'.join(lines[start:i]), 'list'))
             continue
 
         # Footnote definition plus its indented continuation paragraphs. Kept
@@ -2714,16 +2715,22 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
         block_size = len(text)
 
         # If a single block is oversized, handle degradation
-        if block_size > target_size * 2 and not preserve and btype != "container":
+        if block_size > target_size * 2 and not preserve:
             flush()
-            if btype == 'footnote':
+            if btype in ('footnote', 'container'):
                 # A continuation paragraph cut loose from its `[^N]:` line
                 # loses its indent when chunks are merged and becomes body text.
-                print(f"  WARNING: Oversized footnote ({block_size} chars), kept in one chunk")
-                chunks.append(text)
-                continue
-            print(f"  WARNING: Oversized {btype} block ({block_size} chars), force-splitting")
-            sub_chunks = _force_split_block(text, target_size, fenced=btype == 'code_block')
+                # Cutting a container would leave a fence or quote open.
+                sub_chunks = [text]
+            elif btype in ('list', 'indented_code'):
+                sub_chunks = _split_list_or_code(text, target_size, is_code=btype == 'indented_code')
+            else:
+                sub_chunks = _force_split_block(text, target_size, fenced=btype == 'code_block')
+            if len(sub_chunks) > 1:
+                print(f"  WARNING: Oversized {btype} block ({block_size} chars), force-splitting")
+            for chunk in sub_chunks:
+                if len(chunk) > target_size * 2:
+                    print(f"  WARNING: Oversized {btype} ({len(chunk)} chars), kept in one chunk")
             chunks.extend(sub_chunks)
             continue
 
@@ -2742,6 +2749,71 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
     # The blank line after a final oversized block would otherwise be its own
     # chunk, and an empty translation of it fails the merge.
     return [chunk for chunk in chunks if chunk.strip()]
+
+
+def _split_list_or_code(text, target_size, *, is_code):
+    """Split an oversized list or indented code block where the merge, which
+    puts a blank line between chunks, can put it back together.
+
+    A list is split between its items. An item that is itself oversized is
+    split where the merge keeps the indentation (four spaces or more), but not
+    inside a fenced block. What is still oversized stays whole if it holds a
+    fenced block, and is otherwise split like any other text.
+    """
+    lines = text.split('\n')
+    after_blank = [i for i in range(1, len(lines)) if lines[i].strip() and not lines[i - 1].strip()]
+    fences = list(code_blocks(lines, fenced_only=True))
+    if is_code:
+        # Two blank lines in code would come back as one.
+        cuts = [[i for i in after_blank if lines[i - 2].strip()]]
+    else:
+        def indent(i):
+            line = lines[i].expandtabs(4)
+            return len(line) - len(line.lstrip())
+
+        inside = {i for block in fences for i in range(block.start + 1, block.stop)}
+        after_blank = [i for i in after_blank if i not in inside]
+        cuts = [
+            [i for i in after_blank if indent(i) <= indent(0)],
+            [i for i in after_blank if indent(i) >= 4],
+            # Items without blank lines between them.
+            [i for i in range(1, len(lines)) if i not in inside and indent(i) <= indent(0)
+             and re.match(r'(?:[-*+]|\d+\.)\s', lines[i].lstrip())],
+        ]
+
+    def size(start, stop):
+        return sum(len(line) + 1 for line in lines[start:stop])
+
+    parts = [(0, len(lines))]
+    for starts in cuts:
+        refined = []
+        for start, stop in parts:
+            edges = [start, stop]
+            if size(start, stop) > target_size * 2:
+                edges[1:1] = [i for i in starts if start < i < stop]
+            refined.extend(zip(edges, edges[1:]))
+        parts = refined
+
+    edges, total = [0], 0
+    for start, stop in parts:
+        part_size = size(start, stop)
+        if total and total + part_size > target_size:
+            edges.append(start)
+            total = 0
+        total += part_size
+    edges.append(len(lines))
+
+    chunks = []
+    for start, stop in zip(edges, edges[1:]):
+        while stop < len(lines) and not lines[stop - 1].strip():
+            stop -= 1
+        chunk = '\n'.join(lines[start:stop])
+        whole = is_code or any(fence.start < stop and fence.stop > start for fence in fences)
+        if len(chunk) > target_size * 2 and not whole:
+            chunks.extend(_force_split_block(chunk, target_size))
+        else:
+            chunks.append(chunk)
+    return chunks
 
 
 def _force_split_block(text, target_size, *, fenced=False):

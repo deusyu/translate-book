@@ -221,10 +221,19 @@ class WorkspaceMixin:
 
 class PlanTests(WorkspaceMixin, unittest.TestCase):
     def test_indented_images_in_list_items_are_not_code(self):
-        for item in ("a.  Item", "(1) Item", "- Item\n\n  > example"):
+        for item in ("a.  Item", "(1) Item", "- Item\n\n  > example", "1. Item\nwrapped", "- a\n    - b\nwrapped",
+                     "[^1]: Note\nwrapped"):
             with self.subTest(item=item):
                 lines = f"{item}\n\n    ![](diagram.svg)".splitlines()
                 self.assertEqual(list(figure_text._image_lines(lines)), [(len(lines) - 1, ["diagram.svg"])])
+
+    def test_a_chunk_that_starts_inside_a_list_item_keeps_its_images(self):
+        rest = "    ![](a.svg)\n\n    ```md\n    ![](example.svg)\n    ```\n\n    ![](b.svg)\n\n- Next"
+        for start in ("", "        - Sub-item\n\n", "wrapped line\n\n", "  - Sub-item\n\n  More.\n\n"):
+            with self.subTest(start=start):
+                lines = (start + rest).split("\n")
+                refs = [ref for _, refs in figure_text._image_lines(lines) for ref in refs]
+                self.assertEqual(refs, ["a.svg", "b.svg"])
 
     def test_svg_after_code_is_planned_and_injected_but_examples_are_ignored(self):
         for sample in (

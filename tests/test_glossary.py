@@ -90,7 +90,7 @@ class CountFrequenciesTests(unittest.TestCase):
         g = make_glossary(('New York', '纽约'), top_n=0)
         for text in ('# Travel\nIn New\nYork.', '1. In New\n   York.', '- In New\nYork.',
                      '[^1]: In New\n    York.', '> In New\nYork.', '> > In New\n> > York.',
-                     '- > In New\n  > York.', '    ~~~\n\nIn New\nYork.'):
+                     '- > In New\n  > York.', '    ~~~\n\nIn New\nYork.', '- Item\nwrapped\n\n    In New\n    York.'):
             with self.subTest(text=text):
                 self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
 

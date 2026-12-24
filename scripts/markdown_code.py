@@ -63,18 +63,21 @@ def _end(lines, start, depth, margin, fence):
     return None
 
 
-def code_blocks(lines, *, include_unclosed=False):
+def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
     """Yield disjoint code blocks, with an exclusive end index.
 
     In an existing chunk a fence can continue in the next chunk. The
     heading outline hides its tail, but the splitter needs a real pair.
+
+    A chunk can also start inside a long list item, and the indented text
+    of that item then looks like code. With fenced_only it is not taken for it.
     """
     # A failed top-level search rules out all longer fences of its kind
     # for the rest of the document. Do not rescan the book for each one.
     unmatched = {}
     margins = [0]
     parents = []
-    block_start = True
+    block_start = after_blank = True
     i = 0
     while i < len(lines):
         depth, indent, body = _line(lines[i])
@@ -85,16 +88,27 @@ def code_blocks(lines, *, include_unclosed=False):
                 margins = [0]
             while depth < len(parents):
                 margins = parents.pop()
-            block_start = True
+            block_start = after_blank = True
         if not body:
-            block_start = True
+            block_start = after_blank = True
             i += 1
             continue
+
+        # Without a blank line before it, unindented text still belongs to
+        # the item above. Only another item, note or fence ends that item.
+        if (indent < margins[-1] and not after_blank and not _ITEM.match(body) and not _NOTE.match(body)
+                and not _opening_fence(body)):
+            block_start = False
+            i += 1
+            continue
+        after_blank = False
 
         # A list continuation can have four leading spaces without being
         # code. Only subtract the item's own margin, never all whitespace.
         while indent < margins[-1]:
             margins.pop()
+        if fenced_only and block_start and indent >= margins[-1] + 4:
+            margins.append(indent)
         margin = margins[-1]
         if indent >= margin + 4:
             if block_start:
@@ -134,7 +148,7 @@ def code_blocks(lines, *, include_unclosed=False):
         i += 1
 
 
-def code_lines(lines, *, include_unclosed=False):
+def code_lines(lines, **options):
     """Indices of code and its delimiters in the unmodified input."""
-    return {i for block in code_blocks(lines, include_unclosed=include_unclosed)
+    return {i for block in code_blocks(lines, **options)
             for i in range(block.start, block.stop)}
