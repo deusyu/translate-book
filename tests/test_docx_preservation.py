@@ -137,8 +137,8 @@ class DocxConversionTests(unittest.TestCase):
         return SimpleNamespace(returncode=0)
 
     def convert(self, *options, success=True, request=False):
-        args = [str(self.source), "--temp-root", str(self.root), "--bilingual",
-                "--preserve-sections", *self.categories, *options]
+        selection = ["--preserve-sections", *self.categories] if self.categories else []
+        args = [str(self.source), "--temp-root", str(self.root), "--bilingual", *selection, *options]
         if request:
             path = self.root / convert.REQUEST_FILE_NAME
             path.write_text(json.dumps(dict(input=str(self.source), temp_root=str(self.root), bilingual=True,
@@ -154,6 +154,107 @@ class DocxConversionTests(unittest.TestCase):
                 self.assertTrue(success, log.getvalue())
         self.assertEqual(self.original, self.source.read_bytes())
         return log.getvalue()
+
+    def read_import(self):
+        markdown = (self.temp / "input.md").read_text(encoding="utf-8")
+        parsed = process_guard.run_tool("pandoc", "-f", "markdown", "-t", "json", input=markdown)
+        self.assertEqual(parsed.returncode, 0, parsed.stderr)
+        return markdown, list(convert._walk(json.loads(parsed.stdout)["blocks"]))
+
+    def test_source_code_style_survives_word_runs_and_manual_line_breaks(self):
+        for style, selected in (("SourceCode", []), ("Local", ["titlepage"])):
+            with self.subTest(style=style):
+                self.categories = selected
+                self.source = self.root / (style + ".docx")
+                self.temp = self.root / (style + "_temp")
+                code = (f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>'
+                        '<w:r><w:t># comment</w:t><w:br/><w:t>if x &lt; 2:</w:t></w:r>'
+                        '<w:r><w:br/><w:t xml:space="preserve">    print(x)</w:t>'
+                        '<w:br/><w:br/><w:t>::: &lt;/pre&gt; &amp;</w:t></w:r></w:p>'
+                        '<w:p><w:r><w:t># ordinary text</w:t></w:r></w:p>')
+                with zipfile.ZipFile(self.source, "w") as book:
+                    book.writestr(DOC, document().replace(b"</w:body>", code.encode() + b"</w:body>"))
+                    book.writestr("word/styles.xml", STYLES.replace(
+                        "</w:styles>", '<w:style w:styleId="Local" w:type="paragraph">'
+                        '<w:name w:val="Source Code"/></w:style></w:styles>'))
+                self.original = self.source.read_bytes()
+                self.convert()
+                markdown, nodes = self.read_import()
+                expected = "# comment\nif x < 2:\n    print(x)\n\n::: </pre> &"
+                self.assertEqual([x["c"][1] for x in nodes if x["t"] == "CodeBlock"], [expected])
+                chunks = "".join(p.read_text() for p in sorted(self.temp.glob("chunk*.md")))
+                self.assertIn("<!-- tb:", chunks)
+                self.assertIn(expected + "\n```", chunks)
+                self.assertFalse(any(x["t"] == "Header" for x in nodes))
+                self.assertIn("ordinary text", markdown)
+                self.assertEqual(markdown.count("comment"), 1)
+                self.assertNotIn("TBCODE", markdown)
+                if selected:
+                    self.assertIn("Waterbirds", (self.temp / "output_chunk0002.md").read_text())
+                else:
+                    (self.temp / "input.md").unlink()
+                    self.convert()
+                    self.assertEqual(self.read_import()[0], markdown)
+
+    def test_cleanup_recovers_earlier_word_conversion_only_with_original_hash(self):
+        code = ('<w:p><w:pPr><w:pStyle w:val="SourceCode"/></w:pPr>'
+                '<w:r><w:t>print(1)</w:t></w:r></w:p>')
+        for selected in ([], ["titlepage"]):
+            with self.subTest(selected=selected):
+                self.categories = selected
+                name = "older-selection" if selected else "older"
+                self.source = self.root / (name + ".docx")
+                self.temp = self.root / (name + "_temp")
+                write_docx(self.source, document().replace(b"</w:body>", code.encode() + b"</w:body>"))
+                self.original = self.source.read_bytes()
+                with mock.patch.object(docx_input, "_code_paragraphs", return_value=[]):
+                    self.convert()
+                saved = (self.temp / "input.md").read_bytes()
+                self.assertNotIn(b"```", saved)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    merge_and_build.cleanup_intermediate_files(str(self.temp))
+                self.convert()
+                self.assertEqual((self.temp / "input.md").read_bytes(), saved)
+
+    def test_word_note_pairs_keep_rich_content_but_leave_ordinary_superscripts(self):
+        # Calibre moves each Word note to a separate definition list.
+        ref = ('The story begins.<sup><a id="r7" href="#n7" class="noteref" '
+               'role="doc-noteref">7</a></sup> x<sup>2</sup>')
+        tail = ('<h1 class="notes-header">Notes</h1><dl id="n7" class="footnote1">'
+                '<dt>[<a href="#r7" title="7">←7</a>]</dt><dd><p><b>First</b> part.</p>'
+                '<p><a href="https://example.org/">Second</a> part.</p></dd></dl>')
+        for selected in ([], ["titlepage"]):
+            with self.subTest(selected=selected):
+                self.categories = selected
+                name = "selection" if selected else "full"
+                self.source = self.root / (name + ".docx")
+                self.source.write_bytes(self.original)
+                self.temp = self.root / (name + "_temp")
+                self.alter = lambda text: text.replace("The story begins.", ref) + tail
+                self.convert()
+                markdown, nodes = self.read_import()
+                notes = [x["c"] for x in nodes if x["t"] == "Note"]
+                self.assertEqual(len(notes), 1)
+                self.assertEqual(len(notes[0]), 2)
+                self.assertIn("https://example.org/", str(notes))
+                self.assertIn("Strong", str(notes))
+                self.assertIn("x^2^", markdown)
+                self.assertNotIn("←7", markdown)
+                self.assertNotIn("Notes", markdown)
+                self.assertEqual(markdown.count("Second"), 1)
+                self.assertNotIn("Second", "".join(p.read_text() for p in self.temp.glob("output_chunk*.md")))
+
+    def test_word_note_unrelated_definition_or_mismatched_link_stays_in_place(self):
+        self.alter = lambda text: text.replace("story", 'story<sup><a id="r" href="#x" '
+                                               'class="noteref" role="doc-noteref">1</a></sup>') + (
+            '<h1 class="notes-header">Notes</h1>'
+            '<dl id="y" class="footnote"><dt>[<a href="#r">←1</a>]</dt><dd>Unmatched.</dd></dl>'
+            '<dl id="x"><dt>Term</dt><dd>Definition.</dd></dl>')
+        self.convert()
+        markdown, nodes = self.read_import()
+        self.assertFalse(any(x["t"] == "Note" for x in nodes))
+        for word in ("Notes", "Unmatched.", "Term", "Definition."):
+            self.assertIn(word, markdown)
 
     def test_request_selects_only_the_named_material_through_merge(self):
         self.assertIn("DOCX selection: 1 to translate, 4 preserved", self.convert(request=True))

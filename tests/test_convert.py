@@ -193,6 +193,37 @@ class CleanCalibreMarkersTests(unittest.TestCase):
         for n in ("1", "2", "3", "4", "5"):
             self.assertNotIn(f"\n{n}\n", f"\n{cleaned}\n")
 
+    def test_step_symbols_survive_decimal_page_number_detection(self):
+        # QGIS manuals put circled step labels on lines of their own.
+        labels = ["❶", "❷", "①", "²", "1²"]
+        pages = ["1", "２", "٣", "４", "5"]
+        lines = [line for pair in zip(labels, pages) for line in pair]
+        content = "\n".join(lines)
+        for options in ({}, {"strip_page_numbers": True}):
+            with self.subTest(options=options):
+                self.assertEqual(convert.clean_calibre_markers(content, **options).splitlines(), labels)
+        self.assertEqual(convert.clean_calibre_markers(content, detect_page_numbers=False), content)
+
+    def test_oversized_decimal_does_not_interrupt_page_number_detection(self):
+        number = "9" * 5000
+        content = "\n".join(["1", "2", number, "3", "4"])
+        self.assertEqual(convert.clean_calibre_markers(content), number)
+
+    def test_fenced_source_code_is_literal_during_calibre_cleanup(self):
+        # A technical book can show the very markup we strip from prose.
+        code = ("``` text\n# example\n::: {.calibre2}\n[**literal**]\n\ufeffa\u00a0b\n\n\n"
+                "1\n2\n3\n4\n[]\n:::\n```")
+        content = "\ufeffThe\u00a0title{.calibre2}\n\n\n" + code + "\n\n\nEnd{.calibre3}"
+        for options in ({}, {"detect_page_numbers": False}, {"strip_page_numbers": True}):
+            with self.subTest(options=options):
+                self.assertEqual(convert.clean_calibre_markers(content, **options),
+                                 "The title\n\n" + code + "\n\nEnd")
+
+    def test_page_number_sequence_spans_fenced_code(self):
+        code = "~~~ text\n9\n8\n7\n6\n5\n4\n~~~"
+        content = "A\n1\n2\n" + code + "\n3\n4\nB"
+        self.assertEqual(convert.clean_calibre_markers(content), "A\n" + code + "\nB")
+
     def test_few_digits_not_treated_as_page_numbers(self):
         # Only three standalone digits — below the LNDS minimum length, so all
         # are preserved (assuming no calibre-noise neighbors).
@@ -1718,8 +1749,10 @@ class PageNumberDetectionDefaultTests(unittest.TestCase):
 
         calls = []
 
-        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True, epub=False):
+        def fake_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
+                          epub=False, docx=False):
             self.assertEqual(epub, filename.endswith(".epub"))
+            self.assertEqual(docx, filename.endswith(".docx"))
             calls.append(detect_page_numbers)
             Path(md_file).write_text("# Title\n\nBody text.\n", encoding="utf-8")
             return True
@@ -2022,6 +2055,20 @@ class DisplayMathBlockTests(unittest.TestCase):
         blocks = convert.parse_structural_blocks(content)
         chunks = convert.merge_blocks_to_chunks(blocks, target_size=200)
         self.assertEqual(sum(formula in chunk for chunk in chunks), 1)
+
+
+class SourceCodeBlockTests(unittest.TestCase):
+    def test_literal_backticks_do_not_end_a_longer_source_code_fence(self):
+        # Pandoc uses a longer fence if Word code demonstrates Markdown.
+        body = "```\n# a comment\n```\nprint('done')"
+        code = "```` sourceCode\n" + body + "\n````"
+        self.assertEqual(convert.parse_structural_blocks(code), [(code, "code_block")])
+        chunks = convert._force_split_block(code, 16)
+        self.assertGreater(len(chunks), 1)
+        for chunk in chunks:
+            self.assertTrue(chunk.startswith("```` sourceCode\n"))
+            self.assertTrue(chunk.endswith("\n````"))
+        self.assertEqual("\n".join(chunk.split("\n", 1)[1].rsplit("\n", 1)[0] for chunk in chunks), body)
 
 
 class FootnoteBlockTests(unittest.TestCase):
