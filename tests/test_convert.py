@@ -2576,17 +2576,22 @@ class WholeBookInputTests(unittest.TestCase):
 
     @process_guard.needs("pandoc")
     def test_nonbreaking_spaces_cannot_turn_prose_into_lists_or_headings(self):
+        # Pandoc versions differ in how they serialize NBSP in code. Require
+        # both code forms to match this writer's output without our cleanup.
+        code = '<p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>'
+        baseline = process_guard.run_tool("pandoc", "-f", "html", "-t", "markdown-smart", "--wrap=none", input=code)
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
         body = ('<p><i>&nbsp;&nbsp;&nbsp;&nbsp;Italic opening</i> then prose.</p>'
                 '<p><strong><em>&nbsp;Nested&nbsp;</em>bold&nbsp;</strong>text.</p>'
                 '<p>Before<i>&nbsp;between&nbsp;</i>after.</p>'
                 '<p>5.&nbsp;Fifth rule.</p><p>7.&nbsp;Seventh rule.</p>'
                 '<p>-&nbsp;Hello?</p><p><b>&nbsp;</b>#&nbsp;hashtag</p>'
-                '<p>---&nbsp;</p><p>Keep <code>a&nbsp;b</code>.</p><pre>  a&nbsp;b</pre>')
+                '<p>---&nbsp;</p>' + code)
         for ext in ("azw3", "mobi", "kepub"):
             with self.subTest(ext=ext):
                 md, chunks = self._convert_html(ext, body)
                 self.assertEqual(len(chunks), 1)
-                self.assertEqual(md.count("a\u00a0b"), 2)
+                self.assertIn(baseline.stdout.strip(), md)
                 html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
                 self.assertEqual(html.returncode, 0, html.stderr)
                 for line in ("<em>Italic opening</em> then prose.", "<strong><em>Nested</em> bold</strong> text.",
