@@ -35,6 +35,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
 
+from markdown_code import code_lines
 from manifest import (chunk_id_from_file_name, file_hash, list_chunk_files, load_manifest,
                       preserved_ids, save_manifest)
 
@@ -59,7 +60,6 @@ _SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 _MD_IMG_RE = re.compile(r'(?<!\\)!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)')
 _HTML_IMG_RE = re.compile(r'<img\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.IGNORECASE)
 _URI_SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
-_CODE_FENCE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 _BLOCK_OPEN_RE = re.compile(r'^::: \{\.figure-text image="[^"]*"\}$')
 _CAPTION_RE = re.compile(
     r'^[*_]{0,2}(?:figure|fig\.|figura|abbildung|abb\.|рисунок|рис\.|图|圖|図)\s*(?:[a-z][.\-])?\d',
@@ -229,18 +229,12 @@ def _line_image_refs(line):
     return [ref for _, ref in sorted(found)]
 
 
-def _image_lines(lines):
-    """Yield (index, refs) for each line outside fenced code that references images."""
-    fence = None
+def _image_lines(lines, code=None):
+    """Yield (index, refs) for each line outside code that references images."""
+    if code is None:
+        code = code_lines(lines)
     for i, line in enumerate(lines):
-        if fence:
-            stripped = line.strip()
-            if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
-                fence = None
-            continue
-        m = _CODE_FENCE_RE.match(line)
-        if m:
-            fence = m.group(1)
+        if i in code:
             continue
         refs = _line_image_refs(line)
         if refs:
@@ -415,21 +409,21 @@ def remove_blocks(lines):
     return out
 
 
-def _run_end(lines, i):
-    while i + 1 < len(lines) and lines[i + 1].strip() and not _CODE_FENCE_RE.match(lines[i + 1]):
+def _run_end(lines, i, code):
+    while i + 1 < len(lines) and lines[i + 1].strip() and i + 1 not in code:
         i += 1
     return i
 
 
-def _anchor(lines, i):
+def _anchor(lines, i, code):
     """Index of the line the figure text for line i goes after: the end of the
     image's block, or of a "Figure N" caption right below it."""
-    end = _run_end(lines, i)
+    end = _run_end(lines, i, code)
     nxt = end + 1
     while nxt < len(lines) and not lines[nxt].strip():
         nxt += 1
-    if nxt < len(lines) and _CAPTION_RE.match(lines[nxt].strip()) and not _line_image_refs(lines[nxt]):
-        end = _run_end(lines, nxt)
+    if nxt < len(lines) and nxt not in code and _CAPTION_RE.match(lines[nxt].strip()) and not _line_image_refs(lines[nxt]):
+        end = _run_end(lines, nxt, code)
     return end
 
 
@@ -442,10 +436,11 @@ def inject_text(text, block_for):
     lines = remove_blocks(text.split('\n'))
     inserts = {}
     count = 0
-    for i, refs in _image_lines(lines):
+    code = code_lines(lines)
+    for i, refs in _image_lines(lines, code):
         found = [block for block in map(block_for, refs) if block]
         if found:
-            inserts.setdefault(_anchor(lines, i), []).extend(found)
+            inserts.setdefault(_anchor(lines, i, code), []).extend(found)
             count += len(found)
     out = []
     for i, line in enumerate(lines):

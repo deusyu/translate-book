@@ -220,6 +220,32 @@ class WorkspaceMixin:
 
 
 class PlanTests(WorkspaceMixin, unittest.TestCase):
+    def test_indented_images_in_list_items_are_not_code(self):
+        for item in ("a.  Item", "(1) Item", "- Item\n\n  > example"):
+            with self.subTest(item=item):
+                lines = f"{item}\n\n    ![](diagram.svg)".splitlines()
+                self.assertEqual(list(figure_text._image_lines(lines)), [(len(lines) - 1, ["diagram.svg"])])
+
+    def test_svg_after_code_is_planned_and_injected_but_examples_are_ignored(self):
+        for sample in (
+            "```pip install demo``` installs the package.",
+            '```{.python title="use `pip`"}\n![](example.svg)\n```',
+            "````md\n```\n![](example.svg)\n````",
+            "~~~\n    ~~~\n![](example.svg)\n~~~",
+            "- Item\n\n  ```md\n  ![](example.svg)\n    ```",
+        ):
+            with self.subTest(sample=sample), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "diagram.svg").write_text(SVG, encoding="utf-8")
+                chunk = Path(tmp) / "chunk0001.md"
+                text = f"{sample}\n\n![](diagram.svg)\n"
+                chunk.write_text(text, encoding="utf-8")
+                plan = figure_text.plan(tmp)
+                self.assertEqual(plan["skipped"], [])
+                self.assertEqual([item["path"] for item in plan["svg"]], ["diagram.svg"])
+                self.assertEqual(figure_text.inject(tmp)["blocks"], 1)
+                injected = chunk.read_text(encoding="utf-8")
+                self.assertIn(text + '\n::: {.figure-text image="diagram.svg"}\n- Load\n', injected)
+
     def test_preserved_figures_are_skipped_but_a_shared_image_still_works_in_the_body(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)

@@ -2039,6 +2039,94 @@ class DisplayMathBlockTests(unittest.TestCase):
         self.assertEqual(sum(formula in chunk for chunk in chunks), 1)
 
 
+class MarkdownFenceTests(unittest.TestCase):
+    def test_inline_code_does_not_interrupt_a_paragraph_or_hide_the_title(self):
+        example = "```pip install demo``` installs the package."
+        for paragraph in (example, f"To begin:\n{example}\nThen run it."):
+            with self.subTest(paragraph=paragraph):
+                text = f"{paragraph}\n\n# The Book\n\nIntroduction."
+                self.assertEqual(convert.markdown_metadata(text), {"title": "The Book"})
+                self.assertIn((paragraph, "paragraph"), convert.parse_structural_blocks(text))
+
+    def test_only_the_matching_fence_ends_the_sample(self):
+        for sample in (
+            "````markdown\n```\n# sample\n`````",
+            "```md\n> A quote\n# sample\n```",
+            "~~~sh\n```\n    ~~~\n# sample\n~~~",
+            '```{.python title="use `pip`"}\n# sample\n```',
+            '```{.py title="say \\"`pip`\\" now"}\n# sample\n```',
+            '```{.py title=use-`pip`}\n# sample\n```',
+        ):
+            with self.subTest(sample=sample):
+                text = f"{sample}\n\n# The Book"
+                self.assertIn((sample, "code_block"), convert.parse_structural_blocks(text))
+                self.assertEqual(convert.markdown_metadata(text), {"title": "The Book"})
+
+    def test_list_margin_does_not_count_towards_closing_fence_indent(self):
+        text = "- Item\n\n  ```sh\n  ls\n    ```\n\n# The Book"
+        self.assertEqual(convert.markdown_metadata(text), {"title": "The Book"})
+
+    def test_indented_code_can_follow_a_heading_without_a_blank(self):
+        sample = "    ```sh\n    # comment\n    echo hello\n    ```"
+        blocks = convert.parse_structural_blocks(f"# The Book\n{sample}\n\n# Next")
+        self.assertEqual([text for text, _ in blocks if text], ["# The Book", sample, "# Next"])
+
+    def test_a_long_empty_fence_is_not_lost_when_splitting(self):
+        sample = '~~~{.text title="' + 'x' * 50 + '"}\n~~~~'
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(convert.merge_blocks_to_chunks(convert.parse_structural_blocks(sample), 20), [sample])
+
+    def test_split_code_keeps_its_language_fence_and_every_line(self):
+        rows = [f"line {i}" for i in range(40)]
+        rows.insert(12, "```")
+        for fence in ("````", "~~~"):
+            with self.subTest(fence=fence), contextlib.redirect_stdout(io.StringIO()):
+                sample = "\n".join([fence + "markdown", *rows, fence])
+                chunks = convert.merge_blocks_to_chunks(convert.parse_structural_blocks(sample), target_size=64)
+                self.assertGreater(len(chunks), 1)
+                contents = []
+                for chunk in chunks:
+                    opening, *body, closing = chunk.split("\n")
+                    self.assertEqual(opening, fence + "markdown")
+                    self.assertEqual(closing, fence)
+                    contents.extend(body)
+                self.assertEqual(contents, rows)
+
+    @process_guard.needs("pandoc")
+    def test_split_and_merge_preserve_code_samples_headings_and_prose(self):
+        import merge_and_build
+
+        def blocks(text):
+            result = process_guard.run_tool(
+                "pandoc", "-f", "markdown+smart+east_asian_line_breaks+ascii_identifiers", "-t", "json", input=text)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)["blocks"]
+
+        # Long enough to force a split if a sample swallows the rest of the book.
+        prose = "\n\n".join(f"Paragraph {i}." for i in range(40))
+        for intro in (
+            "```pip install demo``` installs the package.",
+            "Intro.\n\n~~~",
+            "Intro.\n\n    ~~~",
+            "Intro.\n\n\t~~~",
+            "Term\n:   Definition\n\n        ~~~",
+            "Intro.\n\n    ```sh\n    # comment\n    echo hello\n    ```",
+        ):
+            with self.subTest(intro=intro), tempfile.TemporaryDirectory() as tmp:
+                text = f"{intro}\n\n# The Book\n\n{prose}\n"
+                (Path(tmp) / "book.md").write_text(text, encoding="utf-8")
+                result = process_guard.run_script(
+                    "convert.py", "book.md", "--olang", "zh", "--chunk-size", "128", cwd=tmp)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                book = Path(tmp) / "book_temp"
+                for chunk in book.glob("chunk*.md"):
+                    shutil.copyfile(chunk, book / f"output_{chunk.name}")
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    self.assertTrue(merge_and_build.merge_markdown_files(str(book)), log.getvalue())
+                self.assertEqual(blocks((book / "output.md").read_text(encoding="utf-8")), blocks(text))
+                self.assertIn("original_title=The Book", (book / "config.txt").read_text(encoding="utf-8"))
+
+
 class FootnoteBlockTests(unittest.TestCase):
     NOTE = "[^1]: First paragraph of the note.\n\n    Second paragraph of the note."
 
@@ -2364,6 +2452,8 @@ class ImportMarkdownTests(unittest.TestCase):
         )
 
         self.assertEqual(convert.formula_counts(content), (2, 2))
+        self.assertEqual(convert.formula_counts("Intro.\n\n~~~\n\nText $x$."), (0, 1))
+        self.assertEqual(convert.formula_counts("    $x$\n\nText $y$."), (0, 1))
 
     def test_warns_when_display_formulas_come_without_inline_math(self):
         display = "$$a + b$$\n\n$$c^2$$\n\n$$x_1$$\n\n"

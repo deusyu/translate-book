@@ -12,6 +12,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/manifest.py` — SHA-256 chunk tracking and merge validation
 - `scripts/sections.py` — EPUB section detection and shared Markdown boundary checks. Keep decisions in the manifest so preserved originals never enter translation or glossary work.
 - `scripts/docx_sections.py` and `scripts/docx_input.py` — Recognize Word styles and page breaks, then mark selected ranges in a temporary DOCX before Calibre conversion.
+- `scripts/markdown_code.py` — Shared Markdown code ranges for splitting, title and figure detection, and glossary matching
 - `scripts/markdown_sections.py` — Identify sections in imported Markdown without invoking Calibre or Pandoc. Share heading and entry checks with PDF selection.
 - `scripts/pdf_sections.py` — Read Calibre's PDF headings and page anchors before Pandoc drops them. Check parser Markdown for chapter boundaries lost during extraction.
 - `scripts/glossary.py` — Term-consistency glossary; per-chunk term tables injected into sub-agent prompts
