@@ -1,6 +1,15 @@
 # Rainman Translate Book
 
-[English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[公式サイト](https://translate.dyu.sh/en/) · [使い方](docs/guide.ja.md)
+[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
+[![日本語（表示中の言語）](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-e9c13f)](#rainman-translate-book)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
+[![公式サイト · translate.dyu.sh/en](https://img.shields.io/badge/%E5%85%AC%E5%BC%8F%E3%82%B5%E3%82%A4%E3%83%88-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [使い方](docs/guide.ja.md)
 
 `translate-book` は、AI で本を一冊丸ごと翻訳するためのオープンソースの Agent Skill と CLI ツールを提供します。<br>
 EPUB、PDF、DOCX、Markdown を読み込み、対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
@@ -77,6 +86,8 @@ translate-book を使って alice-ch01.epub を日本語に訳してください
 <summary>スポンサー・法人のお問い合わせ</summary>
 
 [GitHub Sponsors](https://github.com/sponsors/deusyu) で開発を支援できます。法人スポンサーのご相談は[メール](mailto:rainman.deus@gmail.com)でお受けします。本プロジェクトはモデル API を直接呼び出しません。外部のモデル提供サービスや API 中継サービスの設定手順、ベース URL、環境変数は README やドキュメントには掲載しません。
+
+[![Sponsor](https://img.shields.io/github/sponsors/deusyu?label=Sponsor&logo=github)](https://github.com/sponsors/deusyu)
 
 </details>
 

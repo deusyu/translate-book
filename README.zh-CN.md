@@ -1,6 +1,15 @@
 # Rainman Translate Book
 
-[English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[官网](https://translate.dyu.sh/) · [使用指南](docs/guide.zh-CN.md)
+[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
+[![简体中文（当前语言）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-e9c13f)](#rainman-translate-book)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
+[![官网 · translate.dyu.sh](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-translate.dyu.sh-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/) · [使用指南](docs/guide.zh-CN.md)
 
 `translate-book` 提供开源的 Agent Skill 和 CLI 工具，让你用 AI 翻译整本书。<br>
 导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
@@ -76,6 +85,8 @@ npx skills add deusyu/translate-book
 <summary>赞助与商业合作</summary>
 
 可以通过 [GitHub Sponsors](https://github.com/sponsors/deusyu) 支持维护，也欢迎[邮件洽谈商业赞助](mailto:rainman.deus@gmail.com)。本项目不直接调用模型 API，不在 README 或文档中刊登第三方模型平台或 API 中转站的配置教程、Base URL 或环境变量。
+
+[![Sponsor](https://img.shields.io/github/sponsors/deusyu?label=Sponsor&logo=github)](https://github.com/sponsors/deusyu)
 
 </details>
 

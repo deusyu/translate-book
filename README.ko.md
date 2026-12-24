@@ -1,6 +1,15 @@
 # Rainman Translate Book
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[공식 사이트](https://translate.dyu.sh/en/) · [사용 가이드(영어)](docs/guide.md)
+[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
+[![한국어 (현재 언어)](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-e9c13f)](#rainman-translate-book)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
+[![공식 사이트 · translate.dyu.sh/en](https://img.shields.io/badge/%EA%B3%B5%EC%8B%9D%20%EC%82%AC%EC%9D%B4%ED%8A%B8-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [사용 가이드(영어)](docs/guide.md)
 
 `translate-book`은 AI로 책 한 권을 통째로 번역할 수 있는 에이전트 스킬(Agent Skill)과 CLI 도구를 제공하는 오픈 소스 프로젝트입니다.<br>
 EPUB, PDF, DOCX, Markdown 파일을 불러와 HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽거나 번역문을 EPUB, Word 문서, PDF로 내보낼 수 있습니다.
@@ -77,6 +86,8 @@ translate-book으로 alice-ch01.epub을 한국어로 번역해 주세요.
 <summary>후원 및 기업 문의</summary>
 
 [GitHub Sponsors](https://github.com/sponsors/deusyu)를 통해 프로젝트 유지보수를 후원할 수 있습니다. 기업 후원은 [이메일](mailto:rainman.deus@gmail.com)로 문의해 주세요. 이 프로젝트는 모델 API를 직접 호출하지 않습니다. README와 문서에는 외부 모델 플랫폼이나 API 중계 서비스의 설정 방법, 기본 URL, 환경 변수를 게시하지 않습니다.
+
+[![Sponsor](https://img.shields.io/github/sponsors/deusyu?label=Sponsor&logo=github)](https://github.com/sponsors/deusyu)
 
 </details>
 

@@ -1,6 +1,15 @@
 # Rainman Translate Book
 
-**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (BR)](README.pt-BR.md)　|　[Website](https://translate.dyu.sh/en/) · [Guide](docs/guide.md)
+[![English (current language)](https://img.shields.io/badge/English-e9c13f)](#rainman-translate-book)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
+[![Website · translate.dyu.sh/en](https://img.shields.io/badge/Website-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [Guide](docs/guide.md)
 
 `translate-book` is an open-source Agent Skill and CLI toolkit for translating entire books with AI.<br>
 Start with an EPUB, PDF, DOCX or Markdown file. Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
@@ -77,6 +86,8 @@ If this project helps you translate a book, consider giving it a star on GitHub.
 <summary>Sponsorship and commercial inquiries</summary>
 
 Support maintenance through [GitHub Sponsors](https://github.com/sponsors/deusyu) or [email us](mailto:rainman.deus@gmail.com) about commercial sponsorship. The project makes no direct model API calls. We do not publish setup guides, base URLs or environment variables for third-party model platforms or API relays in the README or docs.
+
+[![Sponsor](https://img.shields.io/github/sponsors/deusyu?label=Sponsor&logo=github)](https://github.com/sponsors/deusyu)
 
 </details>
 
