@@ -1,15 +1,15 @@
 # Rainman Translate Book
 
-[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
-[![简体中文（当前语言）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-e9c13f)](#rainman-translate-book)
-[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
-[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
-[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
-[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
-[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
-[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
-[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
-[![官网 · translate.dyu.sh](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-translate.dyu.sh-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/) · [使用指南](docs/guide.zh-CN.md)
+[![English](https://img.shields.io/badge/English-48698b)](README.md)
+[![简体中文（当前语言）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-97b8dc)](#rainman-translate-book)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-48698b)](README.ja.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-48698b)](README.ko.md)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-48698b)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-48698b)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
+[![官网 · translate.dyu.sh](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-translate.dyu.sh-97b8dc?labelColor=18263a)](https://translate.dyu.sh/) [![使用指南](https://img.shields.io/badge/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97-48698b)](docs/guide.zh-CN.md)
 
 `translate-book` 提供开源的 Agent Skill 和 CLI 工具，让你用 AI 翻译整本书。<br>
 导入 EPUB、PDF、DOCX 或 Markdown，在双语网页里逐段核对原文和译文，也可以把译文导出为 EPUB、Word 或 PDF。
