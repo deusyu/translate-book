@@ -1,15 +1,15 @@
 # Rainman Translate Book
 
-[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
-[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
-[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
-[![한국어 (현재 언어)](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-e9c13f)](#rainman-translate-book)
-[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
-[![Español](https://img.shields.io/badge/Espa%C3%B1ol-1f6b52)](README.es.md)
-[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
-[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
-[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
-[![공식 사이트 · translate.dyu.sh/en](https://img.shields.io/badge/%EA%B3%B5%EC%8B%9D%20%EC%82%AC%EC%9D%B4%ED%8A%B8-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [사용 가이드(영어)](docs/guide.md)
+[![English](https://img.shields.io/badge/English-48698b)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-48698b)](README.zh-CN.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-48698b)](README.ja.md)
+[![한국어 (현재 언어)](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-97b8dc)](#rainman-translate-book)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-48698b)](README.ru.md)
+[![Español](https://img.shields.io/badge/Espa%C3%B1ol-48698b)](README.es.md)
+[![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
+[![공식 사이트 · translate.dyu.sh/en](https://img.shields.io/badge/%EA%B3%B5%EC%8B%9D%20%EC%82%AC%EC%9D%B4%ED%8A%B8-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![사용 가이드(영어)](https://img.shields.io/badge/%EC%82%AC%EC%9A%A9%20%EA%B0%80%EC%9D%B4%EB%93%9C%28%EC%98%81%EC%96%B4%29-48698b)](docs/guide.md)
 
 `translate-book`은 AI로 책 한 권을 통째로 번역할 수 있는 에이전트 스킬(Agent Skill)과 CLI 도구를 제공하는 오픈 소스 프로젝트입니다.<br>
 EPUB, PDF, DOCX, Markdown 파일을 불러와 HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽거나 번역문을 EPUB, Word 문서, PDF로 내보낼 수 있습니다.

@@ -1,15 +1,15 @@
 # Rainman Translate Book
 
-[![English](https://img.shields.io/badge/English-1f6b52)](README.md)
-[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-1f6b52)](README.zh-CN.md)
-[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-1f6b52)](README.ja.md)
-[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-1f6b52)](README.ko.md)
-[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1f6b52)](README.ru.md)
-[![Español (idioma actual)](https://img.shields.io/badge/Espa%C3%B1ol-e9c13f)](#rainman-translate-book)
-[![Deutsch](https://img.shields.io/badge/Deutsch-1f6b52)](README.de.md)
-[![Français](https://img.shields.io/badge/Fran%C3%A7ais-1f6b52)](README.fr.md)
-[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-1f6b52)](README.pt-BR.md)<br>
-[![Sitio web · translate.dyu.sh/en](https://img.shields.io/badge/Sitio%20web-translate.dyu.sh%2Fen-e9c13f?labelColor=1f6b52)](https://translate.dyu.sh/en/) · [Guía en inglés](docs/guide.md)
+[![English](https://img.shields.io/badge/English-48698b)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-48698b)](README.zh-CN.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-48698b)](README.ja.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-48698b)](README.ko.md)
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-48698b)](README.ru.md)
+[![Español (idioma actual)](https://img.shields.io/badge/Espa%C3%B1ol-97b8dc)](#rainman-translate-book)
+[![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
+[![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
+[![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
+[![Sitio web · translate.dyu.sh/en](https://img.shields.io/badge/Sitio%20web-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guía en inglés](https://img.shields.io/badge/Gu%C3%ADa%20en%20ingl%C3%A9s-48698b)](docs/guide.md)
 
 `translate-book` es un proyecto de código abierto que incluye una Agent Skill y herramientas de línea de comandos (CLI) para traducir libros enteros con IA.<br>
 Importa un archivo EPUB, PDF, DOCX o Markdown. Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
