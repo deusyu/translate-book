@@ -409,7 +409,7 @@ def source_fingerprint(input_file):
 _FINGERPRINT_VERSION = 2
 _FULL_EPUB_VERSION = 4
 _FULL_CALIBRE_VERSION = 8
-_FULL_CALIBRE_RULES = 3
+_FULL_CALIBRE_RULES = 4
 _SUPPORTED_VERSIONS = sorted((_FINGERPRINT_VERSION, _FULL_EPUB_VERSION, _FULL_CALIBRE_VERSION, *SELECTION_FORMATS))
 _FINGERPRINT_KEYS = {"version", "path", "size", "sha256", "parser", "target_lang"}
 _SELECTIVE_KEYS = {"preserve_sections", "section_rules", "chunk_size", "preservation_digest"}
@@ -1859,7 +1859,8 @@ def _normalize_prose_spaces(inlines):
                     space()
                 if word:
                     result.append({"t": "Str", "c": word})
-        elif kind == "Space":
+        elif kind in ("Space", "SoftBreak"):
+            # With --wrap=none, a soft wrap also adds space inside delimiters.
             space()
         elif kind in _FORMATTING_TYPES:
             inner = item["c"]

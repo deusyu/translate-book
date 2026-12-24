@@ -2619,6 +2619,21 @@ class WholeBookInputTests(unittest.TestCase):
                 self.assertEqual(html.stdout.count("<li>"), 1)
 
     @process_guard.needs("pandoc")
+    def test_wrapped_padding_inside_emphasis_preserves_dialogue(self):
+        body = ('<p><i>&nbsp;\n- Hello</i> she said.</p>'
+                '<p><b>&nbsp;\n+ More</b> he added.</p>'
+                '<p><strong><em>&nbsp;\n- Nested</em> dialogue.</strong></p>'
+                '<p>---\n&nbsp;</p><p><i>Hard<br/>break</i></p>')
+        md, _ = self._convert_html("azw3", body)
+        html = process_guard.run_tool("pandoc", "-f", "markdown+smart", "-t", "html", input=md)
+        self.assertEqual(html.returncode, 0, html.stderr)
+        self.assertIn("<p><em>- Hello</em> she said.</p>", html.stdout)
+        self.assertIn("<p><strong>+ More</strong> he added.</p>", html.stdout)
+        self.assertIn("<p><strong><em>- Nested</em> dialogue.</strong></p>", html.stdout)
+        self.assertIn("<p>---</p>", html.stdout)
+        self.assertIn("<em>Hard<br", html.stdout)
+
+    @process_guard.needs("pandoc")
     def test_fb2_scene_breaks_keep_their_text_without_starting_chapters(self):
         scenes = '<h5 class="subtitle">* * *</h5><p>Scene.</p>' * 5
         body = "".join(f"<h1>{n}</h1><p>Chapter.</p>{scenes}" for n in range(1, 11))
@@ -2733,7 +2748,7 @@ class WholeBookInputTests(unittest.TestCase):
         cache.mkdir()
         (cache / "input.md").write_text("# 1")
         identity = convert.run_identity(book, "zh")
-        for rules in (1, 2):
+        for rules in (1, 2, 3):
             previous = dict(identity, reader_rules=rules)
             (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(previous))
             status, reason = convert.check_source_cache(cache, identity)
