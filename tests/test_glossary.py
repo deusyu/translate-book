@@ -138,6 +138,29 @@ class CountFrequenciesTests(unittest.TestCase):
 
         self.assertEqual(updated['terms'][0]['frequency'], 2)
 
+    def test_terms_wrapped_onto_two_lines(self):
+        chunks = {
+            'chunk0001.md': "Miss Elizabeth\nBennet met Mr.\u00a0Darcy and Émile\nZola.\n\n"
+                            "> They saw Lady Catherine de\n> Bourgh and 엘리자베스\n> 베넷.\n",
+            'chunk0002.md': "Elizabeth Bennet left.\n",
+        }
+        g = make_glossary(('Elizabeth Bennet', '伊丽莎白'), ('Mr. Darcy', '达西先生'), ('Émile Zola', '左拉'),
+                          ('Lady Catherine de Bourgh', '凯瑟琳夫人'), ('엘리자베스 베넷', '伊丽莎白·班内特'), top_n=0)
+
+        with temp_book_dir(chunks=chunks, glossary_data=g) as (tmp, gpath):
+            glossary.count_frequencies(gpath, tmp)
+            updated = glossary.load_glossary(gpath)
+
+        self.assertEqual([t['frequency'] for t in updated['terms']], [2, 1, 1, 1, 1])
+        selected = glossary.select_terms_for_chunk(updated, chunks['chunk0001.md'])
+        self.assertEqual(len(selected), 5)
+
+    def test_words_that_are_not_one_term_do_not_match(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ("# New\n\nYork is old.", "NewYork", "New\nYorkshire", "New, York", "> New\n>\n> York"):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), [])
+
     def test_handles_cjk_source_terms(self):
         chunks = {
             'chunk0001.md': "他在曼哈顿散步。曼哈顿很热闹。",

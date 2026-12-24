@@ -401,21 +401,23 @@ def save_glossary(path, glossary):
         raise
 
 
+# A space inside a term, as the text may have it: spaces of any width, or the
+# line break of a hard-wrapped paragraph or block quote, but no blank line.
+_TERM_SPACE = r'(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*(?:>[^\S\n]*)*)'
+
+
 def _count_in_text(source, text):
     """Count occurrences of source in text. CJK uses substring; ASCII uses
     boundary-aware regex so 'C++' and '.NET' work and 'cat' doesn't match
-    'category'."""
-    if not source:
+    'category'. A term of several words may be wrapped onto two lines."""
+    if _contains_cjk(source) and len(source) <= 1:
         return 0
-    if _contains_cjk(source):
-        if len(source) <= 1:
-            return 0
-        return text.count(source)
+    pattern = _TERM_SPACE.join(re.escape(word) for word in source.split())
+    if not pattern:
+        return 0
     if source.isascii():
-        escaped = re.escape(source)
-        pattern = rf'(?<!\w){escaped}(?!\w)'
-        return len(re.findall(pattern, text))
-    return text.count(source)
+        pattern = rf'(?<!\w){pattern}(?!\w)'
+    return len(re.findall(pattern, text))
 
 
 def _appears_in_text(source, text):
