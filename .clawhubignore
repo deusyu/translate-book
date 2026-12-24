@@ -6,5 +6,6 @@ tests/baselines/**/*.epub
 /AGENTS.md
 /CLAUDE.md
 /assets/
+/docs/
 /tests/
 /.github/
