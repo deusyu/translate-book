@@ -28,15 +28,14 @@ Lives at <temp_dir>/glossary.json and is meant to be hand-edited.
 
 import argparse
 import hashlib
-import itertools
 import json
 import os
 import re
 import sys
 import tempfile
-from pathlib import Path
 
-from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids, translation_runs
+from manifest import (
+    chunk_id_from_file_name, list_chunk_files, preserved_ids, read_source_text, translation_runs)
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -422,29 +421,20 @@ _BLOCK = re.compile(r'(?:#{1,6}(?: |$)|:{3,}|\||<!--)')
 _COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?[|+] ?:?-+:?)+\|?')
 
 
-def _goes_on(lines, i, rule):
-    """Whether the table with this rule goes on in the chunk that starts after
-    line i. The splitter keeps the blank line that ends a table, so it cut one
-    in two only if there is none, and then the lines still look like rows."""
-    if not lines[i - 1].strip():
-        return False
-    gap = r'\|' if '|' in rule or '+' in rule else r'\S(?:[ \xa0]{2,}|\t)\s*\S'
-    return any(re.search(gap, line) for line in itertools.takewhile(str.strip, itertools.islice(lines, i + 1, None)))
-
-
-def _table_rows(raw, lines, code, seams):
+def _table_rows(lines, code, seams):
     """Yield each table row with the index of its column rule.
 
     A simple or pipe table ends at a blank line. Pandoc multiline tables
     have an extra dashed rule above the header and below the final row.
-    raw holds the lines before folding, and seams the blank lines that stand
-    between two chunks.
+    seams holds the blank lines that stand between two chunks. The splitter keeps
+    the blank line that ends a table, so without one it cut the table in two.
     """
     start = 0
     rule = None
     multiline = False
     for i, line in enumerate(lines):
-        if rule is not None and line and '|' in lines[rule] and '|' not in line and not line.startswith('<!-- tb:'):
+        if (rule is not None and line and re.search(r'[|+]', lines[rule])
+                and '|' not in line and not line.startswith(('+', '<!-- tb:'))):
             start = i  # A line without a pipe ends a pipe table.
             rule = None
         if i in code:
@@ -453,7 +443,7 @@ def _table_rows(raw, lines, code, seams):
             multiline = False
         elif not line:
             start = i + 1
-            if not multiline and not (rule is not None and i in seams and _goes_on(raw, i, lines[rule])):
+            if not multiline and not (rule is not None and i in seams and lines[i - 1] and '' not in lines[i + 1:i + 2]):
                 rule = None
         elif rule is not None:
             yield i, rule
@@ -493,7 +483,7 @@ def _folded(lines, seams=()):
     rows = [surface_key(line) for line in lines]
     prefixes = [_PREFIX.match(row).group() for row in rows]
     bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
-    for i, rule in _table_rows(lines, bodies, set(separate), seams):
+    for i, rule in _table_rows(bodies, set(separate), seams):
         separate.add(i)
         rows[i] = _table_text(lines[i], lines[rule])
     parts = []
@@ -510,9 +500,10 @@ def _folded(lines, seams=()):
     return parts
 
 
-def search_texts(chunks_dir):
+def search_texts(chunks_dir, strict=False):
     """The text of each source chunk to translate as the matcher reads it, by
-    file name. An unreadable file is left out.
+    file name. A file that cannot be read is left out with a warning, or is an
+    error if strict and not just missing.
 
     Chunks that follow one another are read together: one can start inside a long
     list item or table, and only the chunks before it tell. Nothing is known of
@@ -522,8 +513,10 @@ def search_texts(chunks_dir):
         runs.append({})
         for name in names:
             try:
-                runs[-1][name] = (Path(chunks_dir) / name).read_text(encoding='utf-8').split('\n')
-            except OSError as e:
+                runs[-1][name] = read_source_text(chunks_dir, name).split('\n')
+            except (OSError, ValueError) as e:
+                if strict and not isinstance(e, FileNotFoundError):
+                    raise
                 print(f"Warning: could not read {name}: {e}", file=sys.stderr)
                 runs.append({})
     texts = {}
@@ -577,7 +570,7 @@ def count_frequencies(glossary_path, chunks_dir):
     """
     glossary = load_glossary(glossary_path)
     list_chunk_files(chunks_dir)  # Raises for a stray file, before anything is counted.
-    texts = search_texts(chunks_dir).values()
+    texts = search_texts(chunks_dir, strict=True).values()
     if not texts and not preserved_ids(chunks_dir):
         print(f"Warning: no chunk*.md files found under {chunks_dir}", file=sys.stderr)
 

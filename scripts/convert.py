@@ -2559,13 +2559,14 @@ def parse_structural_blocks(content):
         stripped = line.strip()
 
         # Only a complete, top-level fence can safely be closed and
-        # reopened between chunks. Other code must keep its indentation.
+        # reopened between chunks. Other code must keep its indentation, and
+        # a fence that may be text must come out of the merge as it went in.
         # Code on the first line of a note, or indented code on that of an item,
         # stays in the note or list.
         if i in code and not code[i].is_text and not _FOOTNOTE_DEF_RE.match(line) and (
                 code[i].fence or _is_indented_text(line) or not re.match(r'(?:[-*+]|\d+\.)\s', stripped)):
             block = code[i]
-            if not block.fence:
+            if not block.fence or not block.nested and not block.certain:
                 kind = 'indented_code'
             else:
                 kind = 'container' if block.nested else 'code_block'
@@ -2630,7 +2631,7 @@ def parse_structural_blocks(content):
         # List (unordered or ordered)
         if re.match(r'^[-*+]\s', stripped) or re.match(r'^\d+\.\s', stripped):
             start = i
-            i += 1
+            i = code[i].stop if i in code else i + 1
             while i < len(lines):
                 if i in code:
                     if not code[i].nested:
@@ -2721,11 +2722,15 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
             current_size = 0
 
     previous = ''
-    for text, btype in blocks:
+    blocks = list(blocks)
+    for (text, btype), (following, _) in zip(blocks, [*blocks[1:], ('', '')]):
         block_size = len(text)
-        # Tildes right under other text, such as an item, are text. The blank
+        # Tildes right under other text, such as an item, can be text. The blank
         # line between two chunks would make them open a code block.
-        glued = btype == 'paragraph' and previous.strip() and text.lstrip().startswith('~~~')
+        # So would a heading between them, unless the tildes are clearly code.
+        glued = previous.strip() and (
+            btype != 'code_block' and text.lstrip().startswith('~~~')
+            or btype == 'heading' and re.fullmatch(r' *~{3,} *(?:\n(?! *~~~).*)*', following))
         previous = text
 
         # If a single block is oversized, handle degradation
@@ -2755,7 +2760,7 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
             continue
 
         # Prefer to split at heading boundaries
-        if btype == 'heading' and current_size > 0:
+        if btype == 'heading' and current_size > 0 and not glued:
             flush()
 
         if glued and not current_parts:
@@ -2775,7 +2780,7 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
 
 
 def _split_list_or_code(text, target_size, *, is_code):
-    """Split an oversized list or indented code block where the merge, which
+    """Split an oversized list or indented_code block where the merge, which
     puts a blank line between chunks, can put it back together.
 
     A list is split between its items. An item that is itself oversized is

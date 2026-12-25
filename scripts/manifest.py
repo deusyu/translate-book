@@ -74,6 +74,13 @@ def chunk_id_from_file_name(name, kind='source'):
     raise ValueError(f"{name!r} is not a chunk file name such as {chunk_file_name('chunk0001', kind)}")
 
 
+def _check_regular(temp_dir, name):
+    mode = os.lstat(os.path.join(temp_dir, name)).st_mode
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"{name!r} in {temp_dir} is not a regular file"
+                         + (" but a symlink" if stat.S_ISLNK(mode) else ""))
+
+
 def list_chunk_files(temp_dir, kind='source'):
     """Return the names of temp_dir's chunk files of one kind, in chunk order.
 
@@ -97,10 +104,7 @@ def list_chunk_files(temp_dir, kind='source'):
                 f"{chunk_file_name('chunk0001', kind)}. Move or rename it outside a shell "
                 f"command, since its name may hold shell syntax, and run again."
             ) from None
-        mode = os.lstat(os.path.join(temp_dir, name)).st_mode
-        if not stat.S_ISREG(mode):
-            raise ValueError(f"{name!r} in {temp_dir} is not a regular file"
-                             + (" but a symlink" if stat.S_ISLNK(mode) else ""))
+        _check_regular(temp_dir, name)
         number = int(chunk_id[len('chunk'):])
         if number in numbers:
             raise ValueError(f"{numbers[number]!r} and {name!r} in {temp_dir} have the same chunk number")
@@ -115,6 +119,17 @@ def file_hash(filepath):
         for block in iter(lambda: f.read(8192), b''):
             h.update(block)
     return h.hexdigest()
+
+
+def read_source_text(temp_dir, name):
+    """Read a source chunk. Raises OSError, or ValueError naming the file if it
+    is not a regular file with UTF-8 text."""
+    _check_regular(temp_dir, name)
+    try:
+        with open(os.path.join(temp_dir, name), encoding='utf-8') as f:
+            return f.read()
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{name!r} in {temp_dir} is not UTF-8 text: {e}") from None
 
 
 def read_output_text(filepath):

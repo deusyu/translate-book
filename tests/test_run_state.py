@@ -399,6 +399,39 @@ class TermRetranslationTests(unittest.TestCase):
             self.assertEqual(self.found('chunk0003'), (0, False, 'unchanged'))
             (self.dir / 'chunk0002.md').unlink(missing_ok=True)
 
+    def test_a_damaged_chunk_is_an_error_only_where_it_is_needed(self):
+        text = '    Near New\n    York.'
+
+        def link(path):
+            (self.dir / 'notes.md').write_text('- Item', encoding='utf-8')
+            path.unlink()
+            path.symlink_to('notes.md')
+
+        for damage, message in ((link, 'not a regular file but a symlink'),
+                                (lambda path: path.write_bytes(b'\xff'), 'not UTF-8 text')):
+            with self.subTest(message=message):
+                self.book({'chunk0001': ('- List', '- List'), 'chunk0002': (text, text)})
+                self.glossary([])
+                self.record('chunk0002')
+                self.glossary([term('New York', '纽约')])
+                damage(self.dir / 'chunk0001.md')
+                saved = (self.dir / 'glossary.json').read_bytes()
+                for script, action, *args in (
+                        ('glossary.py', 'print-terms-for-chunk', 'chunk0002.md'), ('run_state.py', 'plan'),
+                        ('run_state.py', 'record', 'chunk0002'), ('glossary.py', 'print-terms-for-chunk', 'chunk0001.md'),
+                        ('run_state.py', 'record', 'chunk0001'), ('glossary.py', 'count-frequencies')):
+                    result = process_guard.run_script(script, action, str(self.dir), *args)
+                    needs_it = 'chunk0001' in ''.join(args) or action == 'count-frequencies'
+                    self.assertEqual(result.returncode, int(needs_it), (action, args, result.stderr))
+                    self.assertIn(message, result.stderr)
+                    self.assertIn('chunk0001.md', result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertNotIn('New York', result.stdout)
+                    if action == 'plan':
+                        self.assertEqual(json.loads(result.stdout)['chunks'][1]['action'], 'unchanged')
+                self.assertEqual((self.dir / 'glossary.json').read_bytes(), saved)
+                (self.dir / 'chunk0001.md').unlink()
+
     def test_a_file_not_named_like_a_chunk_stops_nothing(self):
         self.book({'chunk0001': ('New York.', '纽约。')})
         self.glossary([term('New York', '纽约')])

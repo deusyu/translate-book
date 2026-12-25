@@ -150,7 +150,8 @@ class CountFrequenciesTests(unittest.TestCase):
     def test_rows_of_a_table_cut_into_chunks_are_not_joined(self):
         g = make_glossary(('New York', '纽约'), top_n=0)
         for head, rows in (('City | State\n---- | ----\n', 'A | New\nYork | B\n'),
-                           ('City   State\n-----  -----\n', 'A      New\nYork   B\n')):
+                           ('City   State\n-----  -----\n', 'A      New\nYork   B\n'),
+                           ('City Town\n---- ----\n', 'ACME New\nYork City\n')):
             for options in ((), ('--bilingual',)):
                 with self.subTest(head=head, options=options), tempfile.TemporaryDirectory() as tmp:
                     Path(tmp, 'book.md').write_text(f'{head}{rows * 40}\nNear New\nYork.\n', encoding='utf-8')
@@ -165,6 +166,13 @@ class CountFrequenciesTests(unittest.TestCase):
                     found = [name for name in chunks if 'New York' in process_guard.run_script(
                         'glossary.py', 'print-terms-for-chunk', str(book), name).stdout]
                     self.assertEqual(found, chunks[-1:])
+
+    def test_wraps_match_in_the_paragraph_right_after_a_table(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for rule in ('----|-----', '----+-----'):
+            for rows, found in (('A | B\nNew\nYork', 1), ('A | New\nYork | B', 0)):
+                with self.subTest(rule=rule, rows=rows):
+                    self.assertEqual(len(glossary.select_terms_for_chunk(g, f'City | State\n{rule}\n{rows}')), found)
 
     def test_without_a_manifest_a_stray_chunk_file_is_an_error(self):
         g = make_glossary(('New York', '纽约'), top_n=0)

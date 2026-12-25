@@ -2039,6 +2039,13 @@ class DisplayMathBlockTests(unittest.TestCase):
         self.assertEqual(sum(formula in chunk for chunk in chunks), 1)
 
 
+def _code_text(value):
+    """All text that is code in this part of Pandoc's JSON."""
+    if isinstance(value, dict):
+        return value["c"][1] + "\n" if value.get("t") == "CodeBlock" else _code_text(list(value.values()))
+    return "".join(map(_code_text, value)) if isinstance(value, list) else ""
+
+
 class MarkdownFenceTests(unittest.TestCase):
     def test_inline_code_does_not_interrupt_a_paragraph_or_hide_the_title(self):
         example = "```pip install demo``` installs the package."
@@ -2105,21 +2112,25 @@ class MarkdownFenceTests(unittest.TestCase):
                 opens = '"one\\n\\ntwo"' in result.stdout
                 self.assertEqual(any("one\n\ntwo" in block for block, _ in convert.parse_structural_blocks(text)), opens)
 
+    _ALONE = (
+        "Text <div>", "Text \\<div>", "Text \\\\<div>", "Text <li@example.org>", "Text <p:x>", "Text <p-x>", "Text <div",
+        "Text < div>", "Text <p a=b c='<' d=\"e\">", 'Text <p "a">', "Text <td@a b>", "Text <h1x>", "Text </div >",
+        'Text <div\nclass="a">', 'Text <a href="<div>">', "<div>text", "Text `<div>`",
+        "<!-- a -->", "<!-- a\nb -->", "<!-- a --> b", "<!-- a --> b <!-- c -->", "<video>\na\n</video>",
+        "[a]: b", "[a]: b c", "[a]: b\n  \"C\"", "[a]:\n  b", "[a]:\n  b\n  'C'", "[a]: b\n  (C)", '[a]: b "C" d',
+        '[a]: b\n"C" d', "[a]: <b c>", '[a]: b "C" {.d}', "[a]: b\nc", "[a]: see [b] c", "[a]: b [c](d)", "[@a]: b", "[a b",
+        "|a|b|", "|a|b|\n|-|-|\n|c|d|", "a|b\n-|-\nc|d", "a|b\n-|-\nc", "| a", "| a\n  b", "| a\nb",
+        "+---+\n| a |\n+---+", "+---+\n| a |", "*-*", "- - *", "--",
+        "- a\n\n  b", "- a\n\nb", "- a\n\n  b\n- c", "- a\n\n  - b", "1. a\n\n   b\nc", "- a\n\n  # b", "-     a", "  # a",
+        "- a\n  - b", "1. a\n   2. b", "- a\n  text\n  - b", "- a\n  - b\n- c", "- a\n- b", "- - a", "- - a\n  - b",
+        "[^1]: a\n    - b", "- a\n  ```\n  x\n  ```", "a\n    ---", "a\n ===", "a\n    # b", "- a\n  ---",
+        "<pre>\na\n\nb\n</pre>", "a <pre>\nb\n\nc\n</pre>", "<pre>\na\n</pre> b", "<!--\na\n\nb\n-->")
+    _AFTER_PROSE = ("<!-- a -->", "[a]: b", "<div>", "<video>", "a|b\n-|-\nc|d", "| a")
+
     @process_guard.needs("pandoc")
     def test_lines_that_only_resemble_a_block_are_text_above_a_fence(self):
         """Each kind of line that ends a paragraph, next to lines that nearly are one."""
-        alone = (
-            "Text <div>", "Text \\<div>", "Text \\\\<div>", "Text <li@example.org>", "Text <p:x>", "Text <p-x>", "Text <div",
-            "Text < div>", "Text <p a=b c='<' d=\"e\">", 'Text <p "a">', "Text <td@a b>", "Text <h1x>", "Text </div >",
-            'Text <div\nclass="a">', 'Text <a href="<div>">', "<div>text", "Text `<div>`",
-            "<!-- a -->", "<!-- a\nb -->", "<!-- a --> b", "<!-- a --> b <!-- c -->", "<video>\na\n</video>",
-            "[a]: b", "[a]: b c", "[a]: b\n  \"C\"", "[a]:\n  b", "[a]:\n  b\n  'C'", "[a]: b\n  (C)", '[a]: b "C" d',
-            '[a]: b\n"C" d', "[a]: <b c>", '[a]: b "C" {.d}', "[a]: b\nc", "[a]: see [b] c", "[a]: b [c](d)", "[@a]: b", "[a b",
-            "|a|b|", "|a|b|\n|-|-|\n|c|d|", "a|b\n-|-\nc|d", "a|b\n-|-\nc", "| a", "| a\n  b", "| a\nb",
-            "+---+\n| a |\n+---+", "+---+\n| a |", "*-*", "- - *", "--",
-            "- a\n\n  b", "- a\n\nb", "- a\n\n  b\n- c", "- a\n\n  - b", "1. a\n\n   b\nc", "- a\n\n  # b", "-     a", "  # a")
-        after_prose = ("<!-- a -->", "[a]: b", "<div>", "<video>", "a|b\n-|-\nc|d", "| a")
-        for above in (*alone, *(f"Prose.\n{above}" for above in after_prose)):
+        for above in (*self._ALONE, *(f"Prose.\n{above}" for above in self._AFTER_PROSE)):
             with self.subTest(above=above):
                 text = f"Start.\n\n{above}\n~~~sh\none\n\ntwo\n~~~\n"
                 result = process_guard.run_tool(
@@ -2128,6 +2139,69 @@ class MarkdownFenceTests(unittest.TestCase):
                 lines = text.split("\n")
                 code = [lines[block.start:block.stop] for block in convert.code_blocks(lines) if not block.is_text]
                 self.assertEqual(["~~~sh", "one", "", "two", "~~~"] in code, '"one\\n\\ntwo"' in result.stdout)
+
+    @process_guard.needs("pandoc")
+    def test_splitting_never_turns_a_chapter_into_code(self):
+        """Even if a line above tildes was misread, the chunks give Pandoc the same book."""
+        chapter = "# T\n\n" + "Story goes on.\n\n" * 8
+        later = f"{chapter}~~~sh\n# z\n\nls\n~~~\n\nMore.\n\n~~~\nplain\n~~~\n\n{chapter}"
+        above = (*self._ALONE, "- a\n  > b", "<svg>", "<style>\n\na\n</style>", "Term\n:   a", "::: note", "</div>", "a\n***", "<pre>")
+        for text in (*(f"{a}\n~~~" for a in above), *(f"{a}\n~~~sh\n# q\n\nw\n~~~" for a in above),
+                     *(f"{tag}\n{gap}~~~\n{gap}{end}" for gap in ("", "\n") for tag, end in (
+                         ("<pre>", "</pre>"), ("a <PRE class=\"b\">", "</PRE>"), ("<!--", "-->"), ("<script>", "</script>")))):
+            with self.subTest(text=text), contextlib.redirect_stdout(io.StringIO()):
+                book = f"Start.\n\n{text}\n\n{later}"
+                chunks = convert.merge_blocks_to_chunks(convert.parse_structural_blocks(book), 40)
+                results = [process_guard.run_tool(
+                    "pandoc", "-f", "markdown+smart+east_asian_line_breaks+ascii_identifiers", "-t", "json", input=source)
+                    for source in (book, "\n\n".join(chunk.strip("\n") for chunk in chunks))]
+                self.assertEqual([result.returncode for result in results], [0, 0])
+                before, after = (_code_text(json.loads(result.stdout)) for result in results)
+                self.assertLessEqual(after.count("Story goes on."), before.count("Story goes on."))
+
+    @process_guard.needs("pandoc")
+    def test_a_book_with_loose_tildes_comes_back_from_the_merge(self):
+        import figure_text
+        import merge_and_build
+        for text in ("- Note\n  - sublist\n~~~", "1. Intro\n   2. Continuation\n~~~", "line\n    ---\n~~~", "<pre>\n~~~\n</pre>",
+                     "Load `<script\nsrc=\"a.js\">` first.", "Load `<pre\nclass=\"a\">`.", "Use `a\n<pre>` here.",
+                     "Use ``a ` b\n<!-- c`` here.", "Use a <pre> tag.", "<pre>", "Text\n ```"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                book = (f"{text}\n\n# The Title\n\n![](a.svg)\n\n" + "Story goes on.\n\n" * 60
+                        + "```html\n<script></script>\n<pre>x</pre>\n<!-- c -->\n```\n\n## Setup\n~~~sh\nls\n~~~\n\n"
+                        + "# Next\n\n" + "Story goes on.\n\n" * 30 + "```sh\nls\n```")
+                Path(tmp, "book.md").write_text(book, encoding="utf-8")
+                Path(tmp, "a.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>Hello</text></svg>')
+                result = process_guard.run_script("convert.py", "book.md", "--olang", "zh", "--chunk-size", "200", cwd=tmp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                temp = Path(tmp, "book_temp")
+                for chunk in temp.glob("chunk*.md"):
+                    shutil.copyfile(chunk, temp / f"output_{chunk.name}")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(merge_and_build.merge_markdown_files(str(temp)))
+                self.assertIn("original_title=The Title\n", (temp / "config.txt").read_text(encoding="utf-8"))
+                self.assertEqual(figure_text.plan(str(temp))["counts"]["svg"], 1)
+                merged = (temp / "output.md").read_text(encoding="utf-8").replace("images/a.svg", "a.svg")
+                before, after = (process_guard.run_tool("pandoc", "-f", "markdown", "-t", "json", input=source)
+                                 for source in (book, merged))
+                self.assertEqual(json.loads(after.stdout)["blocks"], json.loads(before.stdout)["blocks"])
+
+    def test_a_fence_that_may_be_text_is_split_without_new_fences(self):
+        sample = "~~~sh\n" + "word\n\n" * 20 + "~~~"
+        for above, certain in (("", True), ("# Head", True), ("<div>", False), ("- a", False), ("Title\n===", False)):
+            with self.subTest(above=above), contextlib.redirect_stdout(io.StringIO()):
+                chunks = convert.merge_blocks_to_chunks(convert.parse_structural_blocks(f"{above}\n{sample}"), 30)
+                self.assertGreater(len(chunks), 2)
+                self.assertEqual("".join(chunks).count("~~~sh") > 1, certain)
+                if not certain:
+                    self.assertEqual("\n\n".join(chunk.strip("\n") for chunk in chunks), f"{above}\n{sample}")
+
+    def test_an_unsure_fence_does_not_reach_into_a_later_block(self):
+        for text in ("<div>\n~~~\n\n# T\n\n~~~sh\nls\n~~~", "- a\n~~~\n\n# T\n\n~~~\nls\n~~~"):
+            with self.subTest(text=text):
+                blocks = convert.parse_structural_blocks(text)
+                self.assertIn(("# T", "heading"), blocks)
+                self.assertEqual(blocks[-1][1], "code_block")
 
     def test_an_unclosed_fence_right_under_a_tag_hides_the_rest_of_the_chunk(self):
         self.assertEqual(convert.code_lines(["<div>", "```sh", "# comment"], include_unclosed=True), {1, 2})
@@ -2187,7 +2261,8 @@ class MarkdownFenceTests(unittest.TestCase):
         for above in ("# The Book", "Title\n=====", "Title\n-----", "***", "::: note", "::: {.note}", "<div>", "<!-- tb:0001.001 -->",
                       "```\nx\n```", "- Item", "Term\n:   Definition"):
             with self.subTest(above=above):
-                self.assertIn((sample, "code_block"), convert.parse_structural_blocks(f"{above}\n{sample}"))
+                self.assertIn(sample, [text for text, kind in convert.parse_structural_blocks(f"{above}\n{sample}")
+                                       if kind in ("code_block", "indented_code")])
 
     def test_list_margin_does_not_count_towards_closing_fence_indent(self):
         text = "- Item\n\n  ```sh\n  ls\n    ```\n\n# The Book"

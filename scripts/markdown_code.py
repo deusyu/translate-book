@@ -39,6 +39,9 @@ _OWN_BLOCK = re.compile(rf"""(?:
       (?:{_GAP}{_TITLE}|(?!{_GAP}{_TITLE}))(?:{_GAP}{_LINK_ATTRIBUTES})?
     | \\(?:(?:clear|cleardouble|new)page|pagebreak)
     )[ ]*(?=\n|$)""", re.IGNORECASE | re.DOTALL | re.VERBOSE)
+# Pandoc copies these to the output as they are, up to the closing tag.
+_RAW_HTML = re.compile(r'(?<!\\)<(?:(pre|script|style|textarea)(?=[\s>]|$)|!--)', re.IGNORECASE)
+_CODE_SPAN = re.compile(r'(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)', re.DOTALL)
 _DIV = re.compile(r':{3,} *(?:\{[^{}]*\}|[^\s:{}]+) *:*\s*$')
 _DIV_END = re.compile(r':{3,}\s*$')
 _PIPE_RULE = re.compile(r'(?=.*[|+])\|? *:?-+:? *(?:[|+] *:?-+:? *)*\|?\s*$')
@@ -53,9 +56,10 @@ _ATTRIBUTES = re.compile(r'''[^`{}\s]*\s*\{(?:\s|-|\#[\w:.-]+(?![\w:.-])|\.[^\W\
 class CodeBlock(NamedTuple):
     start: int
     stop: int
-    fence: str  # empty for indented code
-    nested: bool
-    is_text: bool  # Pandoc reads it as part of a paragraph.
+    fence: str  # The opening delimiter; empty for indented code and raw HTML.
+    nested: bool  # In a list item, note or quote.
+    is_text: bool  # Pandoc reads these lines as text: see fence_at().
+    certain: bool  # Safe to close and reopen: no other line decides if it is code.
 
 
 def _opening_fence(line):
@@ -146,6 +150,81 @@ def _end(lines, start, depth, margin, fence, before_blank=False):
     return None
 
 
+def _opens_next(lines, start, stop, depth, fence):
+    """Whether the closing line before stop belongs to a later block than the
+    one that would start here: an opening line follows a blank line or a heading
+    on the way, or the closing line itself stands like one."""
+    for i in range(start + 2, stop - 1):
+        level, _, body = _line(lines[i])
+        above = _line(lines[i - 1])[2]
+        if level == depth and body.startswith(fence) and (not above or re.match(r'#{1,6} ', above)):
+            inner, valid = _opening_fence(body)
+            if valid and body.strip(fence[0] + ' '):
+                return True
+    return not _line(lines[stop - 2])[2] and stop < len(lines) and bool(_line(lines[stop])[2])
+
+
+def _outside_code_spans(lines, start, body, paragraph):
+    """The line with the code spans of its paragraph blanked out. A span can
+    start or end in another line."""
+    before = '\n'.join(lines[start - min(paragraph, 20):start] + [''])[-2000:]
+    after = '\n'.join(['', *itertools.takewhile(str.strip, lines[start + 1:start + 21])])[:2000]
+    text = _CODE_SPAN.sub(lambda span: ' ' * len(span.group()), before + body + after)
+    return text[len(before):len(before) + len(body)]
+
+
+def _raw_html_stop(lines, start, depth, margin, body, paragraph, unclosed):
+    """End of the comment or verbatim element that starts in this line and
+    closes in a later one: nothing in it is Markdown, not even after a blank
+    line. Returns 0 if there is none. unclosed remembers failed searches.
+
+    Elements other than script nest. A tag within a line can also be prose about
+    HTML, so it does not reach beyond a heading or an opening fence."""
+    match = _RAW_HTML.search(body)
+    if match:
+        body = _outside_code_spans(lines, start, body, paragraph)
+        match = _RAW_HTML.search(body)
+    for _ in range(20):  # Quadratic for a line full of tags.
+        if not match:
+            break
+        name = (match.group(1) or '--').lower()
+        tag = re.compile(rf'(<{name}(?=[\s>]|$))|</{name}\s*>' if match.group(1) else '()?-->', re.IGNORECASE)
+
+        def closing(text, start=0):
+            """The tag in this text that closes the element, if any."""
+            nonlocal still_open
+            for end in tag.finditer(text, start):
+                if not end.group(1):
+                    still_open -= 1
+                elif name != 'script':
+                    still_open += 1
+                if not still_open:
+                    return end
+            return None
+
+        still_open = 1
+        end = closing(body, match.end())
+        if end:
+            match = _RAW_HTML.search(body, end.end())
+            continue
+        in_line = bool(paragraph or match.start())
+        key = name, in_line, depth, margin
+        if start >= unclosed.get(key, 0) and not (in_line and name == 'style'):
+            i, blank = start + 1, False
+            while i < len(lines):
+                level, indent, rest = _line(lines[i])
+                if level < depth or blank and rest and (
+                        indent < margin or in_line and re.match(r'#{1,6} |(`{3,}|~{3,}) *[^\s`~]', rest)):
+                    break
+                if closing(rest):
+                    return i + 1
+                blank = not rest
+                i += 1
+            unclosed[key] = i
+        match = _RAW_HTML.search(body, match.end())
+    return 0
+
+
 def _indented_stop(lines, start, depth, margin):
     """End of the indented code that starts at this line of the container."""
     stop = start + 1
@@ -165,16 +244,26 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
     heading outline hides its tail, but the splitter needs a real pair.
 
     A chunk can also start inside a long list item, and the indented text
-    of that item then looks like code. With fenced_only it is not taken for it.
+    of that item then looks like code. With fenced_only it is not taken for it,
+    nor is raw HTML.
+
+    Whether a fence right under another line opens a block depends on what Pandoc
+    makes of that line, and a wrong guess would pair it with the next block and
+    hide the chapters between. So tildes and bare backticks there are text if
+    their closing line can belong to another block, and only a block that is
+    certain gets new fences when it is split.
     """
     # A failed top-level search rules out all longer fences of its kind
     # for the rest of the document. Do not rescan the book for each one.
     unmatched = {}
+    doubtful = {}  # Per fence, where the search for an end met another block.
+    raw_unclosed = {}
+    certain_stop = 0  # End of the last certain block.
     margins = [0]
     parents = []
     block_start = after_blank = True
     in_note = after_quote = False
-    later = False  # In a list item, after its first blank line.
+    later = 0  # The margin of a list item after its first blank line or sublist.
     paragraph = 0  # Lines of the open paragraph so far.
     block_stop = 0  # End of the last block that _own_block found.
     before_code = False  # Whether indented code can follow the open block.
@@ -214,7 +303,7 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
         if not body:
             block_start = after_blank = True
             after_quote = False
-            later = margins[-1] > 0
+            later = margins[-1]
             paragraph = 0
             unclosed = float('inf')
             i += 1
@@ -223,12 +312,14 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
         # Without a blank line before it, unindented text still belongs to
         # the item above. Only another item, note or fence ends that item, and
         # only another note or a backtick fence ends the text of a note. In
-        # the later paragraphs of an item, too, tildes are text. Backticks
-        # there count as code even around a blank line, where Pandoc sees text.
+        # the later paragraphs of an item, or after a sublist, tildes are text.
+        # Backticks there count as code even around a blank line, where Pandoc
+        # sees text.
+        lazy = indent < margins[-1] and not after_blank
         if indent < margins[-1]:
             if not (after_blank or _NOTE.match(body)
-                    or _ITEM.match(body) and not in_note and not (later and body[0] in ':~')
-                    or fence_at(i, depth, indent, body, in_note or later)[0]):
+                    or _ITEM.match(body) and not in_note and not (indent < later and body[0] in ':~')
+                    or fence_at(i, depth, indent, body, in_note or indent < later)[0]):
                 block_start = False
                 paragraph += 1
                 i += 1
@@ -236,7 +327,7 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
             if not after_blank or _ITEM.match(body) or _NOTE.match(body):
                 # Of the text itself only a fence gets here.
                 paragraph = int(not after_blank and not _NOTE.match(body)
-                                and (in_note or later and not _ITEM.match(body)))
+                                and (in_note or indent < later and not _ITEM.match(body)))
                 after_quote = False
         after_blank = False
 
@@ -251,13 +342,14 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
         if indent >= margin + 4:
             if block_start:
                 stop = _indented_stop(lines, i, depth, margin)
-                yield CodeBlock(i, stop, '', bool(depth or margin), False)
+                yield CodeBlock(i, stop, '', bool(depth or margin), False, True)
                 i = stop
                 paragraph = 0
                 unclosed = float('inf')
                 continue
         else:
             margin = indent
+            line_body = body
             label = _ITEM.match(body) or _NOTE.match(body)
             # Not a rule such as * * *, nor text: only a definition or an
             # item of the same list can follow a paragraph's line.
@@ -267,7 +359,9 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
             while label:
                 # An item or note can start with an item or a fence: - - ~~~
                 if len(margins) == 1:
-                    later = False
+                    later = 0
+                elif body is line_body:
+                    later = max(later, margins[-1])
                 in_note = body[0] == '['
                 rest = body[label.end():].lstrip(' ')
                 marker = len(body[:label.end()].rstrip(' '))
@@ -283,32 +377,57 @@ def code_blocks(lines, *, include_unclosed=False, fenced_only=False):
             margin = margins[-1]
             if starts_with_code:
                 stop = _indented_stop(lines, i, depth, margin)
-                yield CodeBlock(i, stop, '', True, False)
+                yield CodeBlock(i, stop, '', True, False, True)
                 i = stop
                 block_start = True
                 continue
             fence, is_text = fence_at(i, depth, margin, body, paragraph or after_quote)
             if fence:
                 nested = bool(depth or margin)
+                above = [line.strip() for line in lines[max(i - 2, 0):i]]
+                heading = re.match(r'#{1,6} ', lines[i - 1]) and not (above[1:] and above[0])
+                certain = not is_text and bool(
+                    i in (0, certain_stop) or not above[-1] or heading or fence[0] == '`' and not lazy and not indent)
                 stop = None
-                if nested or len(fence) < unmatched.get(fence[0], float('inf')):
+                doubt = not nested and not certain and i < doubtful.get(fence, 0)
+                if not doubt and (nested or len(fence) < unmatched.get(fence[0], float('inf'))):
                     stop = _end(lines, i, depth, margin, fence)
                     if not stop and not nested:
                         unmatched[fence[0]] = len(fence)
-                if not stop and not nested and include_unclosed and not is_text:
+                    stray = not certain or i > 0 and above[-1] and body.strip() == fence
+                    if stop and stray and not is_text and _opens_next(lines, i, stop, depth, fence):
+                        doubt = True
+                        doubtful[fence] = stop
+                        stop = None
+                if not stop and not nested and include_unclosed and not is_text and not doubt:
                     stop = len(lines)
                 if stop:
-                    yield CodeBlock(i, stop, fence, nested, is_text)
+                    yield CodeBlock(i, stop, fence, nested, is_text, certain)
                     i = stop
+                    if certain:
+                        certain_stop = stop
+                    if nested:
+                        later = max(later, margin)
                     # Text goes on after the closing line, as after a second line.
                     block_start, paragraph = not is_text, 2 if is_text else 0
                     unclosed = float('inf')
                     continue
-        if body and not paragraph and i >= block_stop:
+        stop = (_raw_html_stop(lines, i, depth, margin, body, paragraph + after_quote, raw_unclosed)
+                if '<' in body else 0)
+        if stop:
+            if not fenced_only:
+                yield CodeBlock(i, stop, '', bool(depth or margin), False, True)
+            i = stop - 1
+            body = _line(lines[i])[2]
+            if not paragraph and re.search(r'-->\s*$', body):
+                block_stop, before_code = stop, True
+            else:
+                paragraph += 1
+        elif body and not paragraph and i >= block_stop:
             block_stop = i + _own_block(lines, i, depth, body, indented)
             before_code = not re.match(r'\\|<(?!!--)|\|(?: |$)', body)
         block_start = (not body or not paragraph and bool(_BLOCK_END.match(body)) and not (indented and body[0] == '#')
-                       or paragraph == 1 and bool(re.match(r'(?:=+|-+)\s*$', body)))
+                       or paragraph == 1 and not indented and bool(re.match(r'(?:=+|-+)\s*$', body)))
         ends = not block_start and i == block_stop - 1
         tag = '' if block_start or ends else _last_tag(lines, i, body, paragraph)
         if tag:

@@ -349,6 +349,8 @@ def build_chunk_record(temp_dir, chunk_id, texts):
         raise ValueError(f"Output chunk is blank (whitespace-only): {output_path}")
 
     glossary, glossary_hash, _, _ = _load_glossary(temp_dir)
+    if entry["source_file"] not in texts:
+        raise ValueError(f"Source chunk is not readable: {source_path}")
     text = texts[entry["source_file"]]
     selected_terms = glossary_mod.select_terms_for_chunk(glossary, text) if glossary else []
     entity_ids, entity_hashes = _term_ids_and_hashes(selected_terms)
