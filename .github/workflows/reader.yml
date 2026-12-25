@@ -1,0 +1,52 @@
+name: Reader layout
+
+on:
+  pull_request:
+    paths:
+      - '**/*.html'
+      - '**/*.css'
+      - '**/*.js'
+      - 'scripts/bilingual.py'
+      - 'scripts/convert.py'
+      - 'scripts/design_tokens.py'
+      - 'scripts/merge_and_build.py'
+      - 'scripts/calibre_html_publish.py'
+      - 'assets/alice/**'
+      - '.agents/skills/translate-book-design/**'
+      - '.github/workflows/reader.yml'
+      - 'tests/test_design.py'
+      - 'DESIGN.md'
+
+permissions:
+  contents: read
+
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install the browser and sample build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc fonts-noto-cjk
+          python -m pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
+      - name: Check tokens and render offline pages
+        run: |
+          python -m unittest discover -s tests -p 'test_design*.py'
+          python -B .agents/skills/translate-book-design/scripts/visual_check.py
+      - name: Save reader screenshots for review
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: reader-screenshots
+          path: tests/.artifacts/reader-*/book*.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

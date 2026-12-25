@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from bilingual import load_record, pair_book, strip_book
+from design_tokens import TOKENS, expand_tokens, reader_template
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, preserved_ids,
                       read_output_text, validate_for_merge)
 from calibre_html_publish import EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE, calibre_timeout
@@ -862,6 +863,7 @@ def apply_template_to_html(html_content, template_file, output_file, title, lang
             with open(template_file, 'r', encoding='utf-8') as f:
                 template_content = f.read()
 
+        template_content = reader_template(template_content)
         if '$body$' in template_content:
             parts, body = template_content.split('$body$'), html_content
         elif '{{content}}' in template_content:
@@ -1223,15 +1225,19 @@ _VOID_TAGS = frozenset('area base br col embed hr img input link meta param sour
 # HTML lets these be left open, so they do not count when checking that tags close.
 _OPTIONAL_END_TAGS = frozenset('p li dt dd tr td th thead tbody tfoot colgroup option optgroup rt rp'.split())
 # The page is template.html with a wider body and these rules.
-_BILINGUAL_CSS = """
+_PAIR_STYLES = """
         /* 原文译文对照：宽屏左右两栏，同一行取两边较高的一侧 */
         .pair {
             display: grid;
             grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-            column-gap: 3rem;
+            column-gap: $tb-space-12$;
             align-items: start;
-            padding: 0.6rem 0;
-            scroll-margin-top: 1rem;
+            padding: $tb-space-2$ 0;
+            scroll-margin-top: $tb-space-4$;
+        }
+
+        .pair > div {
+            min-width: 0;
         }
 
         .pair > div > :first-child {
@@ -1244,12 +1250,12 @@ _BILINGUAL_CSS = """
         }
 
         .pair p {
-            margin-bottom: 1rem;
+            margin-bottom: $tb-space-4$;
         }
 
         /* 章节标题前多留些空 */
         .pair > div > h1:first-child, .pair > div > h2:first-child {
-            padding-top: 1.5rem;
+            padding-top: $tb-space-6$;
         }
 
         /* 用反斜杠硬换行的诗渲染成带 <br> 的段落，和列表项、脚注里的段落一样不缩进 */
@@ -1258,7 +1264,7 @@ _BILINGUAL_CSS = """
         }
 
         .pair .src {
-            color: #4a5568;
+            color: $tb-secondary$;
         }
 
         .pair .src p {
@@ -1270,45 +1276,40 @@ _BILINGUAL_CSS = """
         }
 
         .pair .original-label {
-            color: #526880;
-            font-size: 0.85rem;
+            color: $tb-secondary$;
+            font-size: $tb-type-small$;
             justify-self: start;
-            border-bottom: 1px solid currentColor;
-            margin-bottom: 0.5rem;
+            border-bottom: $tb-hairline$ solid currentColor;
+            margin-bottom: $tb-space-2$;
         }
 
         .pair.notes {
-            margin-top: 3rem;
-            font-size: 0.9rem;
-        }
-
-        .pair:target {
-            background-color: #fffbeb;
+            margin-top: $tb-space-12$;
+            font-size: $tb-type-secondary$;
         }
 
         /* 窄屏上下对照：原文在上，灰色小字；原文标题缩成一行小字，不带横线 */
-        @media (max-width: 768px) {
+        @media (max-width: $tb-stack$) {
             .pair {
                 grid-template-columns: minmax(0, 1fr);
-                row-gap: 0.5rem;
-                padding: 0.75rem 0;
+                row-gap: $tb-space-2$;
+                padding: $tb-space-3$ 0;
             }
 
             .pair .src {
-                font-size: 0.9rem;
-                color: #718096;
+                font-size: $tb-type-secondary$;
             }
 
             .pair .src h1, .pair .src h2, .pair .src h3, .pair .src h4, .pair .src h5, .pair .src h6 {
-                font-size: 1rem;
-                color: #718096;
+                font-size: $tb-type-base$;
+                color: $tb-secondary$;
                 border-bottom: none;
                 padding-bottom: 0;
                 margin-bottom: 0;
             }
 
             .pair > div > h1:first-child, .pair > div > h2:first-child {
-                padding-top: 1rem;
+                padding-top: $tb-space-4$;
             }
 
             .pair > .tgt > h1:first-child, .pair > .tgt > h2:first-child {
@@ -1316,7 +1317,7 @@ _BILINGUAL_CSS = """
             }
 
             .book-title h1 {
-                margin-bottom: 1rem;
+                margin-bottom: $tb-space-4$;
             }
         }
 
@@ -1346,79 +1347,34 @@ _BILINGUAL_CSS = """
             display: none;
         }
 
-        /* 目录打开时锁住页面，宽屏侧栏时除外 */
-        body.toc-open {
-            overflow: hidden;
-        }
-
-        /* 以下只管屏幕，打印照旧 */
-        /* 左边留出目录按钮的位置，按钮不压正文 */
-        @media screen {
+        /* Both columns have room for the contents button from the first
+           side-by-side width. The narrow page uses the shared corner button. */
+        @media screen and (min-width: $tb-columns$) {
             body {
-                padding-left: 5rem;
-                padding-right: 5rem;
-            }
-
-            .simple-toc a {
-                font-size: 0.95rem;
+                padding-left: $tb-rail$;
+                padding-right: $tb-rail$;
             }
         }
 
-        /* 窄屏左右留白相等，目录按钮放到右下角，不挡正文中段 */
-        @media screen and (max-width: 768px) {
-            body {
-                padding-left: 1.25rem;
-                padding-right: 1.25rem;
-            }
-
-            .toc-toggle, .toc-toggle.active, .toc-toggle:hover {
-                left: auto;
-                right: 16px;
-                top: auto;
-                bottom: 16px;
-                transform: none;
-                width: 44px;
-                height: 44px;
-                background: rgba(49, 130, 206, 0.9);
-            }
-        }
-
-        /* 宽屏打开目录：正文平移到目录右边，不加遮罩，页面照常滚动 */
-        @media screen and SIDE_TOC_MEDIA {
+        @media screen and (min-width: $tb-side$) {
             .toc-overlay {
                 display: none;
             }
 
             body.toc-open {
-                margin-left: max(320px, (100% - 1280px) / 2);
+                margin-left: max($tb-panel-offset$, (100% - $tb-spread$) / 2);
                 overflow: visible;
             }
         }
 """
-# Wide enough to show the open TOC beside the two columns instead of over them.
-_SIDE_TOC_MEDIA = '(min-width: 1100px)'
+_BILINGUAL_CSS = expand_tokens(_PAIR_STYLES)
 # Where build_bilingual_page puts the font and alignment rules of the page's columns.
 _COLUMN_FONTS = '        /* 各栏的字体与对齐 */\n'
-_BILINGUAL_CSS = _BILINGUAL_CSS.replace('SIDE_TOC_MEDIA', _SIDE_TOC_MEDIA)
 _TEMPLATE_EDITS = (
-    ('max-width: 700px;', 'max-width: 1280px;'),
+    (f"max-width: {TOKENS['page']};", f"max-width: {TOKENS['spread']};"),
     ('</style>', _BILINGUAL_CSS + '    </style>'),
     ('<!-- 目录内容将插入到这里 -->', '$toc$'),
     ('$body$', '<header class="book-title"><h1>$title$</h1></header>\n    $body$'),
-    # The lock is toc-open in the CSS, so it follows the media queries when the window is resized.
-    ("document.body.style.overflow = 'hidden';", "document.body.classList.add('toc-open');"),
-    ("document.body.style.overflow = 'auto';", "document.body.classList.remove('toc-open');"),
-    # With the TOC beside the text there is no overlay to click; a click on the
-    # page closes it as the overlay did. Links in the TOC keep the rule below.
-    ('        // 点击目录链接后自动关闭目录（移动端）',
-     "        document.addEventListener('click', function(e) {\n"
-     "            if (document.body.classList.contains('toc-open')\n"
-     f"                    && window.matchMedia('screen and {_SIDE_TOC_MEDIA}').matches\n"
-     "                    && !e.target.closest('#tocSidebar, #tocToggle')) {\n"
-     "                closeToc();\n"
-     "            }\n"
-     "        });\n\n"
-     '        // 点击目录链接后自动关闭目录（移动端）'),
 )
 
 
@@ -1472,7 +1428,7 @@ def bilingual_template():
     """template.html made into the bilingual page's template. Raises ValueError
     when template.html no longer has a place this edits."""
     with open(os.path.join(SCRIPT_DIR, 'template.html'), encoding='utf-8') as f:
-        text = f.read()
+        text = reader_template(f.read())
     for old, new in _TEMPLATE_EDITS:
         if text.count(old) != 1:
             raise ValueError(f"template.html does not have {old!r} exactly once")

@@ -2716,29 +2716,28 @@ class TocTests(unittest.TestCase):
                 self.assertEqual(reader.book_links, ["#xiao-jie", "#ch1"])
 
     def test_open_toc_button_sits_beside_the_panel_at_every_width(self):
-        template = self.TEMPLATE.read_text(encoding="utf-8")
-        style = template[:template.index("@media print")]
-        scopes = re.split(r"@media \(max-width: \d+px\)", style)
-        self.assertEqual(len(scopes), 3)
+        template = merge_and_build.reader_template(self.TEMPLATE.read_text(encoding="utf-8"))
+        style = template.split("<style>")[1].split("</style>")[0]
 
         def px(css, selector, prop):
-            rule = re.search(r"(?<![\w.-])%s\s*\{([^}]*)\}" % re.escape(selector), css)
-            value = rule and re.search(r"(?<![\w-])%s:\s*(\d+)px" % prop, rule.group(1))
-            return int(value.group(1)) if value else None
+            rules = re.findall(r"^\s*%s\s*\{([^}]*)\}" % re.escape(selector), css, re.M)
+            values = re.findall(r"(?<![\w-])%s:\s*(\d+)px" % prop, "\n".join(rules))
+            self.assertEqual(len(values), 1, (selector, prop))
+            return int(values[0])
 
-        width = button_left = None
-        for scope in scopes:
-            width = px(scope, ".toc-sidebar", "width") or width
-            button_left = px(scope, ".toc-toggle.active", "left") or button_left
-            self.assertIsNotNone(button_left, "no rule moves the open TOC's button")
-            self.assertGreaterEqual(button_left, width)
+        wide, narrow = style.split("@media screen and (max-width: 768px)")
+        panel = px(wide, ".toc-sidebar", "width")
+        button_left = px(wide, ".toc-toggle.active", "left")
+        self.assertGreaterEqual(button_left, panel)
+        self.assertLessEqual(button_left + px(wide, ".toc-toggle", "width"), 769)
 
-        script = template[template.index("function openToc"):]
-        opened, closed = script.split("function closeToc")
-        self.assertIn("getElementById('tocToggle').classList.add('active')", opened)
-        self.assertIn("getElementById('tocToggle').classList.remove('active')", closed)
-        self.assertIn('id="tocToggle"', template)
-
+        # Open and closed states share the same right-hand inset, even if
+        # the safe area reduces the width left for the panel.
+        self.assertIn("max-width: calc(100% - 44px - 12px * 2 - env(safe-area-inset-right))", narrow)
+        self.assertIn("right: calc(12px + env(safe-area-inset-right))", narrow)
+        self.assertIn("toggle.classList.add('active')", template)
+        self.assertIn("toggle.classList.remove('active')", template)
+        self.assertIn('aria-controls="tocSidebar" aria-expanded="false"', template)
 
 
 class NameFilesTests(unittest.TestCase):

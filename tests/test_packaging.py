@@ -60,7 +60,8 @@ class ClawHubIgnoreTest(unittest.TestCase):
     assets and tests that only serve the GitHub repository.
     """
 
-    REQUIRED_RULES = {"/README*.md", "/AGENTS.md", "/CLAUDE.md", "/assets/", "/tests/"}
+    REQUIRED_RULES = {"/README*.md", "/AGENTS.md", "/CLAUDE.md", "/DESIGN.md",
+                      "/.agents/", "/assets/", "/docs/", "/tests/"}
 
     def setUp(self):
         text = (REPO_ROOT / ".clawhubignore").read_text(encoding="utf-8")

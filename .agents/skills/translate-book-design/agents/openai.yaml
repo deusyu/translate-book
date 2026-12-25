@@ -1,0 +1,4 @@
+interface:
+  display_name: "Translate Book Design"
+  short_description: "Design and verify offline book readers"
+  default_prompt: "Use $translate-book-design to update the reader and check rendered pages across viewport sizes."

@@ -24,6 +24,7 @@ import chunk_context  # noqa: E402
 import convert  # noqa: E402
 import manifest  # noqa: E402
 import merge_and_build  # noqa: E402
+from design_tokens import reader_template  # noqa: E402
 
 
 # Every kind of block the markers must not go inside, and text that looks
@@ -574,9 +575,9 @@ def css_rules(css):
 
 
 PAGE_RULES = css_rules(merge_and_build._BILINGUAL_CSS)
-TEMPLATE_HTML = (SCRIPT_DIR / "template.html").read_text(encoding="utf-8")
+TEMPLATE_HTML = reader_template((SCRIPT_DIR / "template.html").read_text(encoding="utf-8"))
 TEMPLATE_RULES = css_rules(TEMPLATE_HTML[TEMPLATE_HTML.index("<style>") + 7:TEMPLATE_HTML.index("</style>")])
-SIDE_MODE = f"screen and {merge_and_build._SIDE_TOC_MEDIA}"
+SIDE_MODE = "screen and (min-width: 1100px)"
 CJK = ("zh", "ja", "ko")
 
 
@@ -594,7 +595,7 @@ def visible_words(html):
 class TemplateTests(unittest.TestCase):
     def test_the_page_template_is_template_html_with_columns(self):
         page = merge_and_build.bilingual_template()
-        base = (SCRIPT_DIR / "template.html").read_text(encoding="utf-8")
+        base = TEMPLATE_HTML
         self.assertIn("max-width: 1280px;", page)
         self.assertNotIn("max-width: 700px;", page)
         self.assertIn("@media (max-width: 768px)", page)
@@ -641,7 +642,7 @@ class LayoutInvariantTests(unittest.TestCase):
        whose lang is CJK; the source column has lang="" when its language is unknown.
     3. Screen only: the button gutter and the side TOC are screen rules; print is
        template.html's print layout.
-    4. TOC mode: from _SIDE_TOC_MEDIA up, a side panel with no overlay and no lock;
+    4. TOC mode: from 1100 px up, a side panel with no overlay and no lock;
        below, overlay and lock. The lock is a class the CSS reads, so it follows a
        resize; closing on a TOC link or a click on the page is as before.
     5. Opening the TOC moves the text and leaves its maximum width alone.
@@ -749,15 +750,9 @@ class LayoutInvariantTests(unittest.TestCase):
         self.assertEqual(declarations["font-size"], "1rem")
 
     def test_screen_only_print_keeps_the_template_layout(self):
-        # Printed, the page is template.html's print layout: outside @media
-        # screen the page's rules style only the pairs and the title, and
-        # lock the page while the TOC is open, as template.html's script did.
-        self.assertIn("document.body.style.overflow = 'hidden';", TEMPLATE_HTML)
+        # Only pair and title styling can override the shared printed page.
         for media, selectors, declarations in PAGE_RULES:
             if media and media.split(" and ")[0] == "screen":
-                continue
-            if selectors == ["body.toc-open"]:
-                self.assertEqual((media, declarations), (None, {"overflow": "hidden"}))
                 continue
             for selector in selectors:
                 self.assertTrue(selector.startswith((".pair", ".book-title")), (media, selector))
@@ -772,14 +767,14 @@ class LayoutInvariantTests(unittest.TestCase):
         def px(value):
             return float(value[:-3]) * 16 if value.endswith("rem") else float(value[:-2])
         button = rule(TEMPLATE_RULES, None, ".toc-toggle")
-        gutter = px(rule(PAGE_RULES, "screen", "body")["padding-left"])
+        gutter = px(rule(PAGE_RULES, "screen and (min-width: 769px)", "body")["padding-left"])
         self.assertLess(px(button["left"]) + px(button["width"]), gutter)
         # Narrow screens have no room for a gutter: the margins are even and
         # the button sits in the bottom right corner, open, closed or hovered.
         narrow = "screen and (max-width: 768px)"
-        body = rule(PAGE_RULES, narrow, "body")
-        self.assertEqual(body["padding-left"], body["padding-right"])
-        (corner,) = [(s, d) for m, s, d in PAGE_RULES if m == narrow and ".toc-toggle" in s]
+        self.assertEqual(rule(TEMPLATE_RULES, "(max-width: 768px)", "body")["padding"], "1.5rem")
+        self.assertEqual(rule(TEMPLATE_RULES, "(max-width: 480px)", "body")["padding"], "1.5rem 1rem")
+        (corner,) = [(s, d) for m, s, d in TEMPLATE_RULES if m == narrow and ".toc-toggle" in s]
         self.assertEqual(corner[0], [".toc-toggle", ".toc-toggle.active", ".toc-toggle:hover"])
         self.assertEqual({k: corner[1][k] for k in ("left", "top", "transform")},
                          {"left": "auto", "top": "auto", "transform": "none"})
@@ -795,26 +790,16 @@ class LayoutInvariantTests(unittest.TestCase):
         self.assertNotIn("style.overflow", page)
         self.assertEqual(page.count("document.body.classList.add('toc-open');"), 1)
         self.assertEqual(page.count("document.body.classList.remove('toc-open');"), 1)
+        self.assertIn((None, ["body.toc-open"], {"overflow": "hidden"}), TEMPLATE_RULES)
         self.assertEqual([(m, d) for m, s, d in PAGE_RULES if s == ["body.toc-open"]],
-                         [(None, {"overflow": "hidden"}),
-                          (SIDE_MODE, {"margin-left": "max(320px, (100% - 1280px) / 2)", "overflow": "visible"})])
+                         [(SIDE_MODE, {"margin-left": "max(320px, (100% - 1280px) / 2)", "overflow": "visible"})])
         self.assertEqual([(m, d) for m, s, d in PAGE_RULES if ".toc-overlay" in s], [(SIDE_MODE, {"display": "none"})])
-        # Closing: template.html's rule for TOC links stays as it was, and with
-        # no overlay to click in the side mode, a click outside the panel and
-        # the button closes the TOC, as a click on the overlay does.
-        link_rule = "if (e.target.matches('.simple-toc a') && window.innerWidth <= 768) {"
-        self.assertEqual((TEMPLATE_HTML.count(link_rule), page.count(link_rule)), (1, 1))
-        self.assertIn('<div class="toc-overlay" id="tocOverlay" onclick="closeToc()"></div>', page)
-        self.assertEqual(re.findall(r"window\.matchMedia\('([^']*)'\)", page), [SIDE_MODE])
-        handlers = re.findall(r"document\.addEventListener\('click', function\(e\) \{(.*?)\n        \}\);", page, re.S)
-        side = [h for h in handlers if "matchMedia" in h]
-        self.assertEqual(len(side), 1)
-        condition, action = re.fullmatch(r"\s*if \((.*)\) \{\s*(.*?)\s*\}\s*", side[0], re.S).groups()
-        self.assertEqual(" ".join(condition.split()),
-                         "document.body.classList.contains('toc-open') && "
-                         f"window.matchMedia('{SIDE_MODE}').matches && "
-                         "!e.target.closest('#tocSidebar, #tocToggle')")
-        self.assertEqual(action, "closeToc();")
+        # The same handler reads the computed overlay mode on both pages.
+        # The browser check exercises link selection and dismissal in each mode.
+        self.assertEqual(page.split("<script>")[1], TEMPLATE_HTML.split("<script>")[1])
+        self.assertIn("getComputedStyle(overlay).display", page)
+        self.assertIn("window.addEventListener('resize', syncPanel)", page)
+        self.assertIn('id="tocOverlay" onclick="closeToc()"', page)
 
     def test_side_toc_moves_the_text_without_widening_it(self):
         for media, selectors, declarations in PAGE_RULES:

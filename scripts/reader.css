@@ -1,0 +1,191 @@
+/* Shared by standalone readers and the document sent to Calibre. */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0 auto;
+    padding: $tb-space-12$ $tb-space-8$;
+    font-size: $tb-type-reading$;
+    line-height: $tb-leading-reading$;
+    text-align: justify;
+    overflow-wrap: anywhere;
+    color: $tb-ink$;
+    background-color: $tb-paper$;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    margin: $tb-space-8$ 0 $tb-space-4$;
+    line-height: $tb-leading-heading$;
+    font-weight: 600;
+    color: $tb-heading$;
+    text-align: center;
+}
+
+h1 {
+    font-size: $tb-type-title$;
+    font-weight: normal;
+    padding-bottom: $tb-space-5$;
+    margin: 0 0 $tb-space-8$;
+    border-bottom: $tb-hairline$ solid $tb-line$;
+}
+
+h2 {
+    margin-top: $tb-space-10$;
+    font-size: $tb-type-section$;
+}
+
+h3 { font-size: $tb-type-subhead$; }
+h4 { font-size: $tb-type-reading$; }
+h5, h6 { font-size: $tb-type-base$; }
+h6 { color: $tb-secondary$; }
+
+p {
+    margin-bottom: $tb-space-6$;
+    text-align: justify;
+}
+
+a {
+    color: $tb-accent$;
+    text-decoration: underline;
+}
+
+img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: $tb-space-8$ auto;
+}
+
+figcaption {
+    color: $tb-secondary$;
+    font-size: $tb-type-secondary$;
+    text-align: center;
+}
+
+blockquote, .figure-text {
+    margin: $tb-space-6$ 0;
+    padding: $tb-space-4$ $tb-space-5$;
+    border-left: $tb-space-1$ solid $tb-line$;
+    background: $tb-muted$;
+    color: $tb-secondary$;
+}
+
+blockquote { font-style: italic; }
+blockquote p:last-child, .figure-text ul { margin: 0; }
+.figure-text { font-size: $tb-type-secondary$; }
+.figure-text ul { padding-left: $tb-space-5$; }
+.figure-text li { margin-bottom: $tb-space-1$; }
+
+ul, ol {
+    margin: $tb-space-5$ 0;
+    padding-left: $tb-space-8$;
+}
+
+li { margin-bottom: $tb-space-2$; }
+ul ul, ol ol, ul ol, ol ul { margin: $tb-space-2$ 0; }
+
+code, pre {
+    font-family: 'Monaco', 'Consolas', 'Ubuntu Mono', monospace;
+    font-size: $tb-type-small$;
+    background-color: $tb-muted$;
+}
+
+code {
+    padding: 0 $tb-space-1$;
+    border-radius: $tb-radius-inline$;
+}
+
+pre {
+    border-radius: $tb-radius-block$;
+    padding: $tb-space-4$;
+    margin: $tb-space-6$ 0;
+    line-height: $tb-leading-export$;
+    overflow-x: auto;
+    text-align: left;
+}
+
+pre code {
+    background: none;
+    padding: 0;
+    font-size: inherit;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: $tb-space-6$ 0;
+}
+
+th, td {
+    padding: $tb-space-3$ $tb-space-4$;
+    text-align: left;
+    border-bottom: $tb-hairline$ solid $tb-line$;
+}
+
+th {
+    background-color: $tb-muted$;
+    font-weight: 600;
+    color: $tb-heading$;
+}
+
+hr, .page-separator {
+    border: none;
+    border-top: $tb-hairline$ solid $tb-line$;
+    margin: $tb-space-12$ 0;
+}
+
+strong, b { font-weight: 700; }
+em, i { font-style: italic; }
+
+@media screen {
+    h1, h2, h3 { text-wrap: balance; }
+
+    table {
+        display: block;
+        overflow-x: auto;
+    }
+}
+
+@media (max-width: $tb-stack$) {
+    body {
+        padding: $tb-space-6$;
+        font-size: $tb-type-base$;
+    }
+
+    h1 {
+        font-size: $tb-type-compact-title$;
+        margin-bottom: $tb-space-6$;
+        padding-bottom: $tb-space-4$;
+    }
+
+    h2 { font-size: $tb-type-subhead$; }
+    h3 { font-size: $tb-type-reading$; }
+    h4 { font-size: $tb-type-base$; }
+    table { font-size: $tb-type-small$; }
+    th, td { padding: $tb-space-2$ $tb-space-3$; }
+    blockquote { padding: $tb-space-3$ $tb-space-4$; }
+}
+
+@media (max-width: $tb-compact$) {
+    body { padding: $tb-space-6$ $tb-space-4$; }
+    h2, h3, h4, h5, h6 { margin-top: $tb-space-6$; }
+    ul, ol { padding-left: $tb-space-6$; }
+}
+
+@media print {
+    body {
+        max-width: none;
+        padding: 0;
+        font-size: $tb-type-print$;
+        line-height: $tb-leading-print$;
+        color: $tb-print-ink$;
+    }
+
+    h1, h2, h3, h4, h5, h6 { page-break-after: avoid; }
+    figure, img, blockquote, pre, .figure-text { page-break-inside: avoid; }
+    pre { white-space: pre-wrap; }
+    a { color: inherit; }
+}
