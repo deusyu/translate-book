@@ -102,6 +102,7 @@ class CountFrequenciesTests(unittest.TestCase):
             'Intro\n\n    New\n    York', '~~~\n    ~~~\nNew\nYork\n~~~',
             '```{.text title="use `pip`"}\nNew\nYork\n```', '> ~~~\n> New\n> York\n> ~~~',
             'City | State\n---- | -----\nA | New\nYork | B', 'City | State\n----+-----\nA | New\nYork | B',
+            '| City | State |\n| ---- | ---- |\nA | New\nYork | B', '| City | State |\n|----|----|\nA | New\nYork | B',
             '[^1]: ~~~\n    New\n    York\n    ~~~', '[^1]: Note\n[^2]: ~~~\n    New\n    York\n    ~~~', '[^1]:\n    ~~~\n    New\n    York\n    ~~~',
             '- - ```\n    New\n    York\n    ```', 'A  B\n--- ---\nA  New\nYork  B',
             '--------\nA  B\n--- ---\nX  Y\n\nA  New\nYork  B\n--------',
@@ -158,6 +159,7 @@ class CountFrequenciesTests(unittest.TestCase):
         g = make_glossary(('New York', '纽约'), top_n=0)
         for head, rows in (('City | State\n---- | ----\n', 'A | New\nYork | B\n'),
                            ('City   State\n-----  -----\n', 'A      New\nYork   B\n'),
+                           ('City   Town\n----   ----\n', 'ACME   New\nYork   City\n       Hold\n'),
                            ('City Town\n---- ----\n', 'ACME New\nYork City\n')):
             for options in ((), ('--bilingual',)):
                 with self.subTest(head=head, options=options), tempfile.TemporaryDirectory() as tmp:

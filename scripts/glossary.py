@@ -418,10 +418,10 @@ def save_glossary(path, glossary):
 # only at a wrap. A list marker always starts a new item.
 _PREFIX = re.compile(r'(?:> ?|(?:[-+*:~]|\(?\d+[.)]|\[\^[^]]+\]:) )*')
 _BLOCK = re.compile(r'(?:#{1,6}(?: |$)|:{3,}|\||<!--)')
-_COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?[|+] ?:?-+:?)+\|?')
+_COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|(?:\| ?)?:?-+:?(?: ?[|+] ?:?-+:?)+(?: ?\|)?')
 
 
-def _table_rows(lines, code, seams):
+def _table_rows(lines, code, seams, raw):
     """Yield each table row with the index of its column rule.
 
     A simple or pipe table ends at a blank line. Pandoc multiline tables
@@ -437,13 +437,22 @@ def _table_rows(lines, code, seams):
                 and '|' not in line and not line.startswith(('+', '<!-- tb:'))):
             start = i  # A line without a pipe ends a pipe table.
             rule = None
-        if i in code:
+        if rule is not None and i in seams and lines[i - 1] and lines[i + 1]:
+            # The inserted blank can make rows with an empty first cell
+            # look like indented code. Keep the simple table open for those
+            # rows only, stopping at a real blank or a fence.
+            if not multiline and not re.search(r'[|+]', lines[rule]):
+                j = i + 1
+                while j in code and lines[j] and raw[j].expandtabs(4).startswith('    '):
+                    code.remove(j)
+                    j += 1
+        elif i in code:
             start = i + 1
             rule = None
             multiline = False
         elif not line:
             start = i + 1
-            if not multiline and not (rule is not None and i in seams and lines[i - 1] and '' not in lines[i + 1:i + 2]):
+            if not multiline:
                 rule = None
         elif rule is not None:
             yield i, rule
@@ -483,7 +492,7 @@ def _folded(lines, seams=()):
     rows = [surface_key(line) for line in lines]
     prefixes = [_PREFIX.match(row).group() for row in rows]
     bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
-    for i, rule in _table_rows(bodies, set(separate), seams):
+    for i, rule in _table_rows(bodies, set(separate), seams, lines):
         separate.add(i)
         rows[i] = _table_text(lines[i], lines[rule])
     parts = []
