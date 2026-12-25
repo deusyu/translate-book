@@ -1,0 +1,96 @@
+# Reader design
+
+This repository generates offline books. A reader may spend an hour following a
+translation, compare a difficult passage with its source, then jump to a chapter
+on a phone. Keep text, illustrations and navigation usable at each of those
+sizes. Python builds standalone HTML from Markdown. Calibre also consumes the
+document template for DOCX, EPUB and PDF. No component library, web font, remote
+resource or client-side build step is needed.
+
+## One layout system
+
+Use [Fluent 2 Layout](https://fluent2.microsoft.design/layout) as the basis.
+Its manuscript grid limits line length, it uses a 4 px spacing unit, and
+its reflow model works for parallel text. The measurements below are project
+decisions in CSS pixels at the default text size. They preserve the reading
+modes established by this project.
+
+| Official guidance reviewed | Decision for these readers |
+| --- | --- |
+| [Apple HIG · Layout](https://developer.apple.com/design/human-interface-guidelines/layout) | Keep content in reading order. Respect safe areas, larger text and localized control names. Check at narrow and wide window sizes. |
+| [Material 3 · Canonical layouts](https://m3.material.io/foundations/layout/canonical-examples/overview) | Treat the contents panel as a secondary task. Overlay it when space runs out. Both languages carry equal information, so give them equal columns. |
+| [Fluent 2 · Layout](https://fluent2.microsoft.design/layout) | Use one centered manuscript or two aligned manuscripts. Group by proximity. Align repeated text edges and center icons within their targets. |
+| [Carbon · Spacing](https://carbondesignsystem.com/building-blocks/foundations/spacing/overview) | Keep each increment constant. Switch which increment a component uses at a breakpoint. Let the pair own the space between paragraphs. |
+| [Atlassian · Spacing](https://atlassian.design/foundations/spacing/) | Name and reuse spacing. Use small steps inside controls, medium steps within a passage and larger steps between sections. |
+| [Ant Design · Layout](https://ant.design/docs/spec/layout/) | Define the flexible width and fixed gutter explicitly. A 24-column dashboard would add subdivisions a book does not need. |
+
+## Grid and reading order
+
+| Available width | Text and margins | Table of contents |
+| --- | --- | --- |
+| Through 480 | 16 px on both sides. Reduce list indentation. Keep body text at least 1 rem. | Use a 60 px bottom bar plus the safe area, with the button on the right. The overlay leaves room for the close control at 320 px. |
+| 481–768 | 24 px inner padding on both sides. The 700 px single-page cap still applies. A pair stacks source first with 8 px to its translation. | Same overlay and button. Reserve space below the final paragraph. |
+| 769–1099 | Center a single page up to 700 px with 32 px padding. Bilingual pages use 80 px per side and a 48 px gutter. | Button in the left margin. Opening the panel locks background scrolling. |
+| 1100 and wider | Keep the same single page. Cap a spread at 1280 px including its margins. | In bilingual mode the panel sits beside the page. The text can scroll and retains its width cap. |
+
+* Set each paired column to `minmax(0, 1fr)`. Top-align corresponding blocks.
+  The taller side sets the next row's start. Keep shared figures and preserved
+  originals full width. Never discard text to balance columns.
+* Use an 800 px maximum for the export preview. Keep print margins under the
+  printer's control. Hide navigation in print, keep headings with what follows
+  and avoid splitting figures. Check the actual exported formats after changes
+  to shared or export styles.
+* Keep long links and headings inside the text column. Wide tables and code
+  scroll locally on screen. Maintain image proportions and let captions wrap.
+
+The shared styles in [reader.css](scripts/reader.css) are inlined for both
+templates. The current breakpoint widths are 480, 768 and 1100. Test both
+sides of each change. Widen the gutter before allowing text to run under a
+control.
+
+## Tokens and hierarchy
+
+Edit [the token registry](scripts/design_tokens.py) first. Reference a name such
+as `$tb-space-4$` in a trusted template. The builder expands these to literal
+values **before** adding book data. This keeps media queries and Calibre output
+portable and leaves examples inside a book alone.
+
+| Role | Scale and use |
+| --- | --- |
+| Space | One step is 0.25 rem. Use 4/8/12 px for small gaps, 16/20/24 px for text and insets, 32/40/48 px for sections and columns. The 80 px rail accommodates the control. |
+| Type | Use the language's font stack. Body 16–18 px, secondary text 14–16 px, section headings 20–24 px, title 28–32 px. Use line height 1.8 for reading and 1.4 for headings. Print uses 12 pt body type. |
+| Surfaces | Paper, ink, secondary ink, muted surface, hairline and one link accent. Keep source text legible. Use underlines for inline links and a visible focus outline. Reserve the highlight for a navigation target. |
+| Shape | Use 4 px for inline elements and 8 px for controls or blocks. Keep illustrations unframed. Use 1 px dividers and a 2 px focus ring. |
+| Controls | Center the contents icon in a 48 px square, 44 px on narrow screens. Give links in the panel at least 44 px height. Localize the button, expose its expanded state and return focus on Escape. |
+
+Use fewer dividers where spacing already groups elements. Keep more space before
+a chapter than between a heading and its text. Let paragraphs in a pair use
+their parent's padding at the edges. Keep the source visually quieter on small
+screens. Preserve CJK emphasis and language-specific font fallbacks, unindented
+verse and word spacing in Latin scripts. Allow wrapping and zoom. Honor reduced
+motion.
+
+Do not introduce literal lengths, radii, font sizes, colors or component
+dimensions in reader styles. Zero, intrinsic sizing and proportional layout
+(`100%`, `1fr`, viewport height, safe-area calculations) describe geometry.
+Add a token for any new fixed measurement and explain the need here. Keep
+language fonts in the existing language configuration.
+
+## Every frontend change
+
+1. Read this file and the [reader design skill](.agents/skills/translate-book-design/SKILL.md)
+   before editing. Include new pages and generated UI in its render checks.
+2. Run the token and layout tests. Build fresh pages in a new directory under
+   `tests/.artifacts/`. Existing output can be cached.
+3. Run the skill's browser check. Open the resulting phone, tablet, desktop,
+   open-contents and print screenshots. Check row starts, whitespace, type
+   hierarchy, wrapping, interaction states and the last readable line. Exercise
+   the changed state with representative content.
+4. Fix each defect in the source, rerun the checks and inspect fresh images.
+   Report the evidence and any untested states. A missing browser or screenshot
+   leaves visual verification incomplete.
+
+The [Reader layout workflow](.github/workflows/reader.yml) runs the same
+checks for pull requests touching reader code. Its screenshot artifact contains
+only the generated sample PNGs and expires after seven days. Review the images
+even when the geometry checks pass.

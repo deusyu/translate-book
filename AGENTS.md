@@ -4,6 +4,16 @@
 
 translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and other Agent Skills–compatible agents that translates [books and documents](docs/guide.md#input-formats) into any language using parallel subagents. Published on ClawHub as `translate-book` and on GitHub as `deusyu/translate-book`.
 
+## Frontend changes
+
+Before creating or changing any frontend page, reader template, generated HTML,
+navigation, or export styling, read [DESIGN.md](DESIGN.md) and follow the
+[translate-book-design skill](.agents/skills/translate-book-design/SKILL.md).
+Use the shared tokens. Render fresh pages, run the skill's screenshot checks
+and inspect the images for alignment, whitespace, hierarchy and mobile fit.
+Fix defects and repeat before reporting completion. Include any new page in
+the checks. This development workflow is separate from translating a book.
+
 ## Structure
 
 - `SKILL.md` — Skill definition, the orchestration logic that the host agent follows
@@ -25,6 +35,7 @@ translate-book is an Agent Skill for Claude Code, Codex, Cursor, OpenClaw, and o
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF; also `book_bilingual.html` when the temp dir has `bilingual.json`; without it the merge removes nothing from the chunks
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper
 - `scripts/calibre_runner.py` — Finds Calibre's `ebook-convert`; runs programs in a session of their own and ends the whole process group when the call ends, except when a signal lands in the few instructions right after an unexpected error
+- `scripts/design_tokens.py`, `scripts/reader.css` — Build-time tokens and shared offline reader styles
 - `scripts/template.html`, `scripts/template_ebook.html` — HTML templates; the bilingual page's template is `template.html` with the styles `merge_and_build.py` adds when it builds the page
 
 ## Prerequisites

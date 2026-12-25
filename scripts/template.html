@@ -5,571 +5,257 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title$</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+        body { max-width: $tb-page$; }
 
-        html {
-            font-size: 16px;
-            scroll-behavior: smooth;
-        }
+$reader_styles$
 
-        body {
+        body { font-family: $body_font$; }
+        h1, h2, h3, h4, h5, h6, p, blockquote {
             font-family: $body_font$;
-            line-height: 1.8;
-            color: #333333;
-            background-color: #fefefe;
-            max-width: 700px;
-            margin: 0 auto;
-            padding: 3rem 2rem;
-            font-size: 1.1rem;
-            text-align: justify;
         }
 
-        /* 浮动目录按钮 */
+        p { text-indent: $tb-indent$; }
+        li p, blockquote p, p:has(> br) { text-indent: 0; }
+        @media screen {
+            :target { background-color: $tb-highlight$; }
+        }
+
+        :focus-visible {
+            outline: $tb-focus-ring$ solid $tb-accent$;
+            outline-offset: $tb-focus-ring$;
+        }
+
+        .toc-bar, .toc-toggle[hidden] { display: none; }
+
         .toc-toggle {
             position: fixed;
-            left: 20px;
+            left: $tb-control-inset$;
             top: 50%;
             transform: translateY(-50%);
-            z-index: 1000;
-            background: rgba(96, 165, 250, 0.5);
-            color: white;
-            border: none;
-            border-radius: 8px;
-            width: 48px;
-            height: 48px;
-            font-size: 20px;
+            z-index: 3;
+            display: grid;
+            place-items: center;
+            width: $tb-control$;
+            height: $tb-control$;
+            border: $tb-hairline$ solid $tb-line$;
+            border-radius: $tb-radius-block$;
+            background: $tb-paper$;
+            color: $tb-accent$;
+            box-shadow: $tb-shadow$;
             cursor: pointer;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-            transition: all 0.3s ease;
         }
 
-        .toc-toggle:hover {
-            background: rgba(96, 165, 250, 0.8);
-            transform: translateY(-50%) scale(1.1);
+        @media (hover: hover) {
+            .toc-toggle:hover { background: $tb-muted$; }
         }
 
-        /* 目录打开时按钮移到面板右侧，不压住条目 */
         .toc-toggle.active {
-            left: 320px;
+            left: $tb-panel-offset$;
+            background: $tb-accent$;
+            color: $tb-paper$;
         }
 
-        /* 浮动目录面板 */
+        .toc-toggle svg { width: $tb-icon$; height: $tb-icon$; }
+        .toc-toggle.active .menu, .toc-toggle:not(.active) .close { display: none; }
+
         .toc-sidebar {
             position: fixed;
-            left: -320px;
+            left: 0;
             top: 0;
-            width: 300px;
+            width: $tb-panel$;
             height: 100vh;
-            background: #ffffff;
-            border-right: 1px solid #e2e8f0;
-            box-shadow: 4px 0 12px rgba(0, 0, 0, 0.1);
-            z-index: 999;
-            transition: left 0.3s ease;
+            height: 100dvh;
+            padding: $tb-space-8$ $tb-space-4$;
+            background: $tb-paper$;
+            border-right: $tb-hairline$ solid $tb-line$;
+            z-index: 2;
             overflow-y: auto;
-            padding: 2rem 1rem;
+            overscroll-behavior: contain;
+            visibility: hidden;
+            transform: translateX(-100%);
+            text-align: start;
         }
 
         .toc-sidebar.active {
-            left: 0;
+            visibility: visible;
+            transform: none;
         }
 
         .toc-sidebar h3 {
-            font-size: 1.2rem;
-            color: #1a202c;
-            margin-bottom: 1rem;
-            text-align: center;
-            border-bottom: 2px solid #3182ce;
-            padding-bottom: 0.5rem;
+            margin: 0 0 $tb-space-4$;
+            padding: 0 $tb-space-3$ $tb-space-4$;
+            text-align: start;
+            border-bottom: $tb-hairline$ solid $tb-line$;
         }
 
-        /* 目录区域 - 用于插入目录内容 */
-        .toc-content {
-            /* 目录内容将插入到这里 */
-        }
-
-        /* 遮罩层 */
         .toc-overlay {
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.3);
-            z-index: 998;
-            opacity: 0;
+            inset: 0;
+            background: $tb-scrim$;
+            z-index: 1;
             visibility: hidden;
-            transition: all 0.3s ease;
         }
 
-        .toc-overlay.active {
-            opacity: 1;
-            visibility: visible;
-        }
+        .toc-overlay.active { visibility: visible; }
+        body.toc-open { overflow: hidden; }
 
-        /* 简洁的目录样式 */
         .simple-toc ul {
             list-style: none;
             padding-left: 0;
             margin: 0;
         }
 
-        .simple-toc ul ul {
-            padding-left: 1rem;
-            margin-top: 0.25rem;
-        }
-
-        .simple-toc li {
-            margin-bottom: 0.25rem;
-        }
+        .simple-toc ul ul { padding-left: $tb-space-4$; }
+        .simple-toc li { margin-bottom: $tb-space-1$; }
 
         .simple-toc a {
-            display: block;
-            padding: 0.5rem 0.75rem;
-            color: #4a5568;
+            display: flex;
+            align-items: center;
+            min-height: $tb-touch$;
+            padding: $tb-space-2$ $tb-space-3$;
+            color: $tb-ink$;
             text-decoration: none;
-            border-radius: 4px;
-            transition: all 0.2s ease;
-            font-size: 0.9rem;
-            line-height: 1.4;
+            border-radius: $tb-radius-inline$;
+            font-size: $tb-type-base$;
+            line-height: $tb-leading-heading$;
         }
 
-        .simple-toc a:hover {
-            background-color: #edf2f7;
-            color: #3182ce;
-            transform: translateX(4px);
+        .simple-toc a:hover, .simple-toc a:focus-visible {
+            background: $tb-muted$;
+            color: $tb-accent$;
         }
 
-        /* 标题样式 */
-        h1, h2, h3, h4, h5, h6 {
-            font-family: $body_font$;
-            color: #2d3748;
-            margin-top: 2rem;
-            margin-bottom: 1.2rem;
-            line-height: 1.4;
-            font-weight: normal;
-            text-align: center;
+        @media (prefers-reduced-motion: no-preference) {
+            html { scroll-behavior: smooth; }
+            .toc-sidebar.active { transition: transform 160ms ease-out; }
         }
 
-        h1 {
-            font-size: 1.8rem;
-            border-bottom: 2px solid #718096;
-            padding-bottom: 0.8rem;
-            margin-top: 0;
-            margin-bottom: 2.5rem;
-        }
+        @media screen and (max-width: $tb-stack$) {
+            html { scroll-padding-bottom: calc($tb-rail$ + env(safe-area-inset-bottom)); }
+            body { padding-bottom: calc($tb-rail$ + env(safe-area-inset-bottom)); }
 
-        h2 {
-            font-size: 1.5rem;
-            border-bottom: 1px solid #cbd5e0;
-            padding-bottom: 0.6rem;
-            margin-top: 2.5rem;
-        }
-
-        h3 {
-            font-size: 1.3rem;
-            color: #4a5568;
-        }
-
-        h4 {
-            font-size: 1.2rem;
-            color: #4a5568;
-        }
-
-        h5 {
-            font-size: 1.1rem;
-            color: #4a5568;
-        }
-
-        h6 {
-            font-size: 1rem;
-            color: #718096;
-            font-weight: normal;
-        }
-
-        /* 段落样式 */
-        p {
-            margin-bottom: 1.5rem;
-            text-align: justify;
-            word-break: break-word;
-            text-indent: 2em;
-            font-family: $body_font$;
-        }
-
-        /* 链接样式 */
-        a {
-            color: #3182ce;
-            text-decoration: none;
-            transition: color 0.2s ease;
-        }
-
-        a:hover {
-            color: #2c5282;
-            text-decoration: underline;
-        }
-
-        /* 图片样式 - 居中显示 */
-        img {
-            max-width: 100%;
-            height: auto;
-            display: block;
-            margin: 2rem auto;
-            border-radius: 8px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-        }
-
-        /* 图内文字样式 */
-        .figure-text {
-            margin: 1rem 0 2rem;
-            padding: 0.75rem 1.25rem;
-            border-left: 3px solid #cbd5e0;
-            background-color: #f7fafc;
-            color: #4a5568;
-            font-size: 0.9rem;
-        }
-
-        .figure-text ul {
-            margin: 0;
-            padding-left: 1.25rem;
-        }
-
-        .figure-text li {
-            margin-bottom: 0.25rem;
-        }
-
-        /* 列表样式 */
-        ul, ol {
-            margin: 1.25rem 0;
-            padding-left: 2rem;
-        }
-
-        li {
-            margin-bottom: 0.5rem;
-        }
-
-        ul ul, ol ol, ul ol, ol ul {
-            margin: 0.5rem 0;
-        }
-
-        /* 代码样式 */
-        code {
-            font-family: 'Courier New', 'Monaco', 'Consolas', 'Ubuntu Mono', monospace;
-            background-color: #f8f9fa;
-            color: #d63384;
-            padding: 0.2rem 0.4rem;
-            border-radius: 3px;
-            font-size: 0.9rem;
-        }
-
-        pre {
-            background-color: #f8f9fa;
-            border: 1px solid #e9ecef;
-            border-radius: 6px;
-            padding: 1.5rem;
-            margin: 2rem 0;
-            overflow-x: auto;
-            font-family: 'Courier New', 'Monaco', 'Consolas', 'Ubuntu Mono', monospace;
-            font-size: 0.9rem;
-            line-height: 1.6;
-        }
-
-        pre code {
-            background: none;
-            color: inherit;
-            padding: 0;
-            border-radius: 0;
-            font-size: inherit;
-        }
-
-        /* 引用样式 */
-        blockquote {
-            border-left: 4px solid #a0aec0;
-            margin: 2rem 0;
-            padding: 1.2rem 1.8rem;
-            background-color: #f7fafc;
-            color: #4a5568;
-            font-style: italic;
-            border-radius: 0 6px 6px 0;
-            font-family: $body_font$;
-        }
-
-        blockquote p:last-child {
-            margin-bottom: 0;
-        }
-
-        /* 表格样式 */
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin: 1.5rem 0;
-            background-color: #ffffff;
-            border-radius: 6px;
-            overflow: hidden;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-        }
-
-        th, td {
-            padding: 0.75rem 1rem;
-            text-align: left;
-            border-bottom: 1px solid #e2e8f0;
-        }
-
-        th {
-            background-color: #f7fafc;
-            font-weight: 600;
-            color: #2d3748;
-        }
-
-        tr:hover {
-            background-color: #f7fafc;
-        }
-
-        /* 分隔线 */
-        hr {
-            border: none;
-            border-top: 2px solid #e2e8f0;
-            margin: 3rem 0;
-        }
-
-        /* 页面分隔器 */
-        .page-separator {
-            border-top: 2px solid #e2e8f0;
-            margin: 3rem 0;
-            text-align: center;
-            position: relative;
-        }
-
-        .page-separator::after {
-            content: "• • •";
-            background-color: #ffffff;
-            color: #a0aec0;
-            padding: 0 1rem;
-            position: relative;
-            top: -0.75rem;
-        }
-
-        /* 强调样式 */
-        strong, b {
-            font-weight: 700;
-            color: #1a202c;
-        }
-
-        em, i {
-            font-style: italic;
-            color: #4a5568;
-        }
-
-        /* 目标标题高亮 */
-        h1:target, h2:target, h3:target, h4:target, h5:target, h6:target {
-            background-color: #fff3cd;
-            padding: 1rem;
-            border-radius: 6px;
-            margin: 1.5rem 0;
-            border-left: 4px solid #ffc107;
-            animation: highlight 2s ease-in-out;
-        }
-
-        @keyframes highlight {
-            0% {
-                background-color: #fff3cd;
-                transform: scale(1.02);
-            }
-            100% {
-                background-color: transparent;
-                transform: scale(1);
-            }
-        }
-
-        /* 响应式设计 */
-        @media (max-width: 768px) {
-            body {
-                padding: 1.5rem;
-                font-size: 1rem;
-                max-width: 100%;
+            .toc-toggle:not([hidden]) + .toc-bar {
+                position: fixed;
+                z-index: 1;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                display: block;
+                padding: 0 $tb-rail$ env(safe-area-inset-bottom) $tb-space-6$;
+                background: $tb-paper$;
+                border-top: $tb-hairline$ solid $tb-line$;
+                color: $tb-secondary$;
+                font-size: $tb-type-secondary$;
+                line-height: $tb-bar$;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                text-align: start;
             }
 
-            .toc-toggle {
-                left: 10px;
-                width: 40px;
-                height: 40px;
-                font-size: 16px;
-            }
-
-            .toc-toggle.active {
-                left: 290px;
+            .toc-toggle, .toc-toggle.active, .toc-toggle:hover {
+                left: auto;
+                right: calc($tb-control-inset$ + env(safe-area-inset-right));
+                top: auto;
+                bottom: calc($tb-bar-inset$ + env(safe-area-inset-bottom));
+                border: none;
+                box-shadow: none;
+                transform: none;
+                width: $tb-touch$;
+                height: $tb-touch$;
             }
 
             .toc-sidebar {
-                width: 280px;
-                left: -300px;
-                padding: 1rem;
-            }
-
-            h1 {
-                font-size: 1.6rem;
-            }
-
-            h2 {
-                font-size: 1.4rem;
-            }
-
-            h3 {
-                font-size: 1.2rem;
-            }
-
-            h4 {
-                font-size: 1.1rem;
-            }
-
-            table {
-                font-size: 0.9rem;
-            }
-
-            th, td {
-                padding: 0.6rem 0.8rem;
-            }
-
-            pre {
-                padding: 1.2rem;
-                font-size: 0.85rem;
-            }
-
-            blockquote {
-                padding: 1rem 1.2rem;
-                margin: 1.5rem 0;
+                width: $tb-panel-medium$;
+                max-width: calc(100% - $tb-touch$ - $tb-control-inset$ * 2 - env(safe-area-inset-right));
+                padding: $tb-space-4$;
             }
         }
 
-        @media (max-width: 480px) {
-            body {
-                padding: 1.2rem;
-                font-size: 0.95rem;
-            }
-
-            .toc-sidebar {
-                width: 260px;
-                left: -280px;
-            }
-
-            .toc-toggle.active {
-                left: 270px;
-            }
-
-            h1, h2, h3, h4, h5, h6 {
-                margin-top: 1.5rem;
-            }
-
-            ul, ol {
-                padding-left: 1.5rem;
-            }
-            
-            p {
-                text-indent: 1.5em;
-            }
+        @media screen and (max-width: $tb-compact$) {
+            p { text-indent: $tb-compact-indent$; }
+            .toc-sidebar { width: $tb-panel-small$; }
+            .toc-toggle:not([hidden]) + .toc-bar { padding-left: $tb-space-4$; }
         }
 
-        /* 打印样式 */
         @media print {
-            .toc-toggle,
-            .toc-sidebar,
-            .toc-overlay {
-                display: none !important;
-            }
-
-            body {
-                max-width: none;
-                padding: 0;
-                font-size: 12pt;
-                line-height: 1.5;
-                color: #000;
-            }
-
-            h1, h2, h3, h4, h5, h6 {
-                page-break-after: avoid;
-            }
-
-            img {
-                max-width: 100% !important;
-                page-break-inside: avoid;
-            }
-
-            blockquote, pre, .figure-text {
-                page-break-inside: avoid;
-            }
-
-            a {
-                color: #000;
-                text-decoration: underline;
-            }
+            .toc-toggle, .toc-sidebar, .toc-overlay { display: none !important; }
+            body.toc-open { overflow: visible; }
         }
     </style>
 </head>
 <body>
-    <!-- 浮动目录按钮 -->
-    <button class="toc-toggle" id="tocToggle" onclick="toggleToc()" title="打开/关闭目录">
-        ☰
+    <button type="button" class="toc-toggle" id="tocToggle" onclick="toggleToc()"
+            title="$toc_label$" aria-label="$toc_label$" aria-controls="tocSidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path class="menu" d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>
+            <path class="close" d="M6 6l12 12M18 6L6 18"/>
+        </svg>
     </button>
+    <div class="toc-bar" aria-hidden="true">$title$</div>
 
-    <!-- 浮动目录面板 -->
-    <div class="toc-sidebar" id="tocSidebar">
+    <div class="toc-sidebar" id="tocSidebar" role="navigation" aria-label="$toc_label$">
         <h3>$toc_label$</h3>
         <div class="toc-content simple-toc">
             <!-- 目录内容将插入到这里 -->
         </div>
     </div>
 
-    <!-- 遮罩层 -->
     <div class="toc-overlay" id="tocOverlay" onclick="closeToc()"></div>
 
-    <!-- 主要内容 -->
+    <main>
     $body$
+    </main>
 
     <script>
-        function toggleToc() {
-            const sidebar = document.getElementById('tocSidebar');
-            const overlay = document.getElementById('tocOverlay');
-            
-            if (sidebar.classList.contains('active')) {
-                closeToc();
-            } else {
-                openToc();
-            }
+        const sidebar = document.getElementById('tocSidebar');
+        const overlay = document.getElementById('tocOverlay');
+        const toggle = document.getElementById('tocToggle');
+        const content = document.querySelector('main');
+
+        // The CSS decides whether the open panel floats above or beside the book.
+        function syncPanel() {
+            content.inert = sidebar.classList.contains('active') &&
+                            getComputedStyle(overlay).display !== 'none';
         }
 
-        function openToc() {
-            const sidebar = document.getElementById('tocSidebar');
-            const overlay = document.getElementById('tocOverlay');
-            
+        function toggleToc() {
+            if (sidebar.classList.contains('active')) {
+                closeToc();
+                return;
+            }
             sidebar.classList.add('active');
             overlay.classList.add('active');
-            document.getElementById('tocToggle').classList.add('active');
-            document.body.style.overflow = 'hidden';
+            toggle.classList.add('active');
+            toggle.setAttribute('aria-expanded', 'true');
+            document.body.classList.add('toc-open');
+            syncPanel();
+            sidebar.querySelector('a').focus();
         }
 
         function closeToc() {
-            const sidebar = document.getElementById('tocSidebar');
-            const overlay = document.getElementById('tocOverlay');
-            
             sidebar.classList.remove('active');
             overlay.classList.remove('active');
-            document.getElementById('tocToggle').classList.remove('active');
-            document.body.style.overflow = 'auto';
+            toggle.classList.remove('active');
+            toggle.setAttribute('aria-expanded', 'false');
+            document.body.classList.remove('toc-open');
+            syncPanel();
         }
 
-        // ESC键关闭目录
+        toggle.hidden = !sidebar.querySelector('a');
+        window.addEventListener('resize', syncPanel);
         document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' && sidebar.classList.contains('active')) {
                 closeToc();
+                toggle.focus({preventScroll: true});
             }
         });
-
-        // 点击目录链接后自动关闭目录（移动端）
+        sidebar.addEventListener('click', function(e) {
+            if (e.target.closest('a') && content.inert) closeToc();
+        });
         document.addEventListener('click', function(e) {
-            if (e.target.matches('.simple-toc a') && window.innerWidth <= 768) {
-                setTimeout(closeToc, 300);
+            if (sidebar.classList.contains('active') && !sidebar.contains(e.target) && !toggle.contains(e.target)) {
+                closeToc();
             }
         });
     </script>

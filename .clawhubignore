@@ -5,6 +5,8 @@ tests/baselines/**/*.epub
 /README*.md
 /AGENTS.md
 /CLAUDE.md
+/DESIGN.md
+/.agents/
 /assets/
 /docs/
 /tests/

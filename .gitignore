@@ -22,6 +22,11 @@ assets/poster/*.pptx
 
 # Local AI agent / tooling configs and caches
 .agents/
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/translate-book-design/
 .claude/*
 !.claude/commands/
 _bmad/

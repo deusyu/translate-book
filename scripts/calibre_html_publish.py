@@ -22,6 +22,7 @@ if os.name == "nt":
 
 from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
 from convert import OwnDir
+from design_tokens import PRINT_POINTS, TOKENS
 from pdf_fonts import repair_pdf_fonts
 
 # Exit statuses: Calibre is not installed, so the format can only be
@@ -158,8 +159,8 @@ def prepare_html_for_conversion(input_html, temp_dir, lang="zh-CN"):
 <style>
 body {{
     font-family: {font_family};
-    font-size: 12pt;
-    line-height: 1.6;
+    font-size: {TOKENS['type-print']};
+    line-height: {TOKENS['leading-export']};
     text-decoration: none;
 }}
 h1, h2, h3, h4, h5, h6 {{
@@ -395,8 +396,8 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
             "--pdf-serif-family", pdf_font,
             "--pdf-sans-family", pdf_font,
             "--pdf-mono-family", pdf_font,
-            "--pdf-default-font-size", "12",
-            "--pdf-mono-font-size", "12"
+            "--pdf-default-font-size", str(PRINT_POINTS),
+            "--pdf-mono-font-size", str(PRINT_POINTS)
         ])
     
     env = _sandbox_environment(os.path.dirname(os.path.abspath(html_file)))
