@@ -147,6 +147,13 @@ class CountFrequenciesTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
 
+    def test_wraps_match_next_to_a_comment_of_several_lines(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text, found in (('Visit New\nYork. <!-- add image\nwhen available -->', True), ('<!-- a\nb --> New\nYork', True),
+                            ('# Guide <!-- a\nb -->\n\nNew\nYork', True), ('Text.\n<!--\nNew\nYork\n-->', False)):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'] if found else [])
+
     def test_rows_of_a_table_cut_into_chunks_are_not_joined(self):
         g = make_glossary(('New York', '纽约'), top_n=0)
         for head, rows in (('City | State\n---- | ----\n', 'A | New\nYork | B\n'),

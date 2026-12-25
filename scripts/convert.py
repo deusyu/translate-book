@@ -2332,7 +2332,8 @@ def _first_h1_title(content):
         if heading:
             if len(heading.group(1)) != 1:
                 return None
-            title = re.sub(r'\s*\{[^}]*\}$', '', heading.group(2)).strip()
+            title = re.sub(r'\s*<!--(?:(?!-->)[^`])*$', '', heading.group(2))  # A comment can end lines later.
+            title = re.sub(r'\s*\{[^}]*\}$', '', title).strip()
             return title or None
     return None
 
@@ -2552,8 +2553,31 @@ def parse_structural_blocks(content):
     blocks = []
     lines = content.split('\n')
     code = {block.start: block for block in code_blocks(lines)}
-    i = 0
 
+    def add_paragraph(i):
+        """Collect contiguous non-empty, non-special lines from i on, and return
+        the line after them."""
+        start, kind = i, 'paragraph'
+        while i < len(lines):
+            # Text between tildes stays with the text around it: after a blank
+            # line it would be code. So does raw HTML, as a paragraph can go on
+            # after a comment. It is cut only where the merge restores it.
+            if i in code and (code[i].is_text or code[i].html):
+                if code[i].html:
+                    kind = 'indented_code'
+                i = code[i].stop
+                continue
+            s = lines[i].strip()
+            if i > start and (s == '' or i in code or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
+                    s.startswith('>') or s.startswith('|') or
+                    re.match(r'^[-*+]\s', s) or re.match(r'^\d+\.\s', s) or
+                    re.match(r'!\[', s)):
+                break
+            i += 1
+        blocks.append(('\n'.join(lines[start:i]), kind))
+        return i
+
+    i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
@@ -2563,9 +2587,18 @@ def parse_structural_blocks(content):
         # a fence that may be text must come out of the merge as it went in.
         # Code on the first line of a note, or indented code on that of an item,
         # stays in the note or list.
-        if i in code and not code[i].is_text and not _FOOTNOTE_DEF_RE.match(line) and (
+        if i in code and not code[i].is_text and not _FOOTNOTE_DEF_RE.match(line) and not (
+                code[i].html and stripped.startswith('>')) and (
                 code[i].fence or _is_indented_text(line) or not re.match(r'(?:[-*+]|\d+\.)\s', stripped)):
             block = code[i]
+            if block.html and not block.nested:
+                # The comment can be in a heading, or be followed by more text.
+                if block.text_before and re.match(r'#{1,6}\s', stripped):
+                    blocks.append(('\n'.join(lines[i:block.stop]), 'heading'))
+                    i = block.stop
+                else:
+                    i = add_paragraph(i)
+                continue
             if not block.fence or not block.nested and not block.certain:
                 kind = 'indented_code'
             else:
@@ -2681,25 +2714,7 @@ def parse_structural_blocks(content):
             i += 1
             continue
 
-        # Regular paragraph — collect contiguous non-empty, non-special lines
-        block_lines = []
-        while i < len(lines):
-            # Text between tildes stays with the text around it: after a blank
-            # line it would be code.
-            if i in code and code[i].is_text:
-                block_lines += lines[i:code[i].stop]
-                i = code[i].stop
-                continue
-            s = lines[i].strip()
-            if block_lines and (s == '' or i in code or s.startswith('$$') or re.match(r'^#{1,6}\s', s) or
-                    s.startswith('>') or s.startswith('|') or
-                    re.match(r'^[-*+]\s', s) or re.match(r'^\d+\.\s', s) or
-                    re.match(r'!\[', s)):
-                break
-            block_lines.append(lines[i])
-            i += 1
-        blocks.append(('\n'.join(block_lines), 'paragraph'))
-        continue
+        i = add_paragraph(i)
 
     return blocks
 
@@ -2742,8 +2757,8 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
                 # loses its indent when chunks are merged and becomes body text.
                 # Cutting a container would leave a fence or quote open.
                 sub_chunks = [text]
-            elif btype in ('list', 'indented_code'):
-                sub_chunks = _split_list_or_code(text, target_size, is_code=btype == 'indented_code')
+            elif btype in ('list', 'indented_code', 'heading'):  # A heading can hold a long comment.
+                sub_chunks = _split_list_or_code(text, target_size, is_code=btype != 'list')
             else:
                 sub_chunks = _force_split_block(text, target_size, fenced=btype == 'code_block')
             if len(sub_chunks) > 1:

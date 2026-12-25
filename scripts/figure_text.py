@@ -35,7 +35,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from markdown_code import code_lines
+from markdown_code import code_blocks
 from manifest import (chunk_id_from_file_name, file_hash, list_chunk_files, load_manifest,
                       preserved_ids, save_manifest)
 
@@ -223,20 +223,39 @@ def _chunk_files(temp_dir):
             if chunk_id_from_file_name(name) not in preserved]
 
 
-def _line_image_refs(line):
-    found = [(m.start(), m.group(1)) for m in _MD_IMG_RE.finditer(line)]
+def _line_image_refs(line, markdown=True):
+    found = [(m.start(), m.group(1)) for m in _MD_IMG_RE.finditer(line)] if markdown else []
     found += [(m.start(), m.group(2)) for m in _HTML_IMG_RE.finditer(line)]
     return [ref for _, ref in sorted(found)]
 
 
-def _image_lines(lines, code=None):
-    """Yield (index, refs) for each line outside code that references images."""
-    if code is None:
-        code = code_lines(lines, fenced_only=True)
+def _code_and_html(lines):
+    """Return the lines of fenced code, and the block of raw HTML each other line is in, if any."""
+    code, html = set(), {}
+    for block in code_blocks(lines, fenced_only=True, with_html=True):
+        if block.html:
+            html.update(dict.fromkeys(range(block.start, block.stop), block))
+        elif not block.is_text:
+            code.update(range(block.start, block.stop))
+    return code, html
+
+
+def _image_lines(lines, ranges=None):
+    """Yield (index, refs) for each line that shows images. In raw HTML Markdown
+    is literal text, and only <pre> can hold an <img>."""
+    code, html = ranges or _code_and_html(lines)
     for i, line in enumerate(lines):
         if i in code:
             continue
-        refs = _line_image_refs(line)
+        markdown = True
+        if i in html:
+            block = html[i]
+            if block.html == '--':
+                line = (line[:line.rfind('<!--')] if i == block.start
+                        else line.split('-->', 1)[1] if i == block.stop - 1 else '')
+            elif not (i == block.start and block.text_before or i == block.stop - 1 and block.text_after):
+                line, markdown = line if block.html == 'pre' else '', False
+        refs = _line_image_refs(line, markdown)
         if refs:
             yield i, refs
 
@@ -409,21 +428,24 @@ def remove_blocks(lines):
     return out
 
 
-def _run_end(lines, i, code):
-    while i + 1 < len(lines) and lines[i + 1].strip() and i + 1 not in code:
+def _run_end(lines, i, code, html):
+    while True:
+        if i in html:
+            i = html[i].stop - 1
+        if i + 1 >= len(lines) or not lines[i + 1].strip() or i + 1 in code:
+            return i
         i += 1
-    return i
 
 
-def _anchor(lines, i, code):
+def _anchor(lines, i, code, html):
     """Index of the line the figure text for line i goes after: the end of the
     image's block, or of a "Figure N" caption right below it."""
-    end = _run_end(lines, i, code)
+    end = _run_end(lines, i, code, html)
     nxt = end + 1
     while nxt < len(lines) and not lines[nxt].strip():
         nxt += 1
     if nxt < len(lines) and nxt not in code and _CAPTION_RE.match(lines[nxt].strip()) and not _line_image_refs(lines[nxt]):
-        end = _run_end(lines, nxt, code)
+        end = _run_end(lines, nxt, code, html)
     return end
 
 
@@ -436,11 +458,11 @@ def inject_text(text, block_for):
     lines = remove_blocks(text.split('\n'))
     inserts = {}
     count = 0
-    code = code_lines(lines, fenced_only=True)
-    for i, refs in _image_lines(lines, code):
+    ranges = _code_and_html(lines)
+    for i, refs in _image_lines(lines, ranges):
         found = [block for block in map(block_for, refs) if block]
         if found:
-            inserts.setdefault(_anchor(lines, i, code), []).extend(found)
+            inserts.setdefault(_anchor(lines, i, *ranges), []).extend(found)
             count += len(found)
     out = []
     for i, line in enumerate(lines):

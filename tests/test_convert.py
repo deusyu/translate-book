@@ -1,6 +1,7 @@
 import process_guard  # noqa: F401  first, so it guards every process the tests below start
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -2165,7 +2166,11 @@ class MarkdownFenceTests(unittest.TestCase):
         import merge_and_build
         for text in ("- Note\n  - sublist\n~~~", "1. Intro\n   2. Continuation\n~~~", "line\n    ---\n~~~", "<pre>\n~~~\n</pre>",
                      "Load `<script\nsrc=\"a.js\">` first.", "Load `<pre\nclass=\"a\">`.", "Use `a\n<pre>` here.",
-                     "Use ``a ` b\n<!-- c`` here.", "Use a <pre> tag.", "<pre>", "Text\n ```"):
+                     "Use ``a ` b\n<!-- c`` here.", "Use a <pre> tag.", "<pre>", "Text\n ```",
+                     "Intro.\n<pre>\n\n~~~sh\n\n</pre>", "Intro.\n<!--\n\n~~~sh\n\n-->", "Intro.\n<!--\n\n# Draft\n\n~~~sh\n\n-->",
+                     "Intro. <pre>\n\n~~~sh\n\n</pre>", "Intro. <!--\n\n# Draft\n\n~~~sh\n\n-->", "> Quote.\n<!--",
+                     "Intro.\n```\necho\n\n```\nMore.", "- Item\n```\necho\n\n```\nMore.", "- Item\n~~~\necho\n\n~~~\nMore.",
+                     "Intro.\n```\necho\n\n```\nMore.\n\n```\nls\n```"):
             with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
                 book = (f"{text}\n\n# The Title\n\n![](a.svg)\n\n" + "Story goes on.\n\n" * 60
                         + "```html\n<script></script>\n<pre>x</pre>\n<!-- c -->\n```\n\n## Setup\n~~~sh\nls\n~~~\n\n"
@@ -2186,6 +2191,68 @@ class MarkdownFenceTests(unittest.TestCase):
                                  for source in (book, merged))
                 self.assertEqual(json.loads(after.stdout)["blocks"], json.loads(before.stdout)["blocks"])
 
+    @process_guard.needs("pandoc")
+    def test_samples_of_a_book_are_not_turned_inside_out(self):
+        sample = "Run this:\n```\nls\n```\nThen go on.\n\nStory goes on.\n\n"
+        for first in ("Run:\n```\nls\n\n```\nMore.", "1. Run:\n```\nls\n\n```\nMore.", "- Run\n- this:\n```\nls\n\n```\nMore."):
+            with self.subTest(first=first), contextlib.redirect_stdout(io.StringIO()):
+                book = f"Start.\n\n{first}\n\n# T\n\n{sample * 4}# END"
+                blocks = convert.parse_structural_blocks(book)
+                self.assertEqual([text for text, kind in blocks if kind == "heading"], ["# T", "# END"])
+                merged = "\n\n".join(chunk.strip("\n") for chunk in convert.merge_blocks_to_chunks(blocks, 40))
+                result = process_guard.run_tool("pandoc", "-f", "markdown", "-t", "json", input=merged)
+                self.assertNotIn("Story", _code_text(json.loads(result.stdout)))
+
+    @process_guard.needs("pandoc")
+    def test_raw_html_around_fences_leaves_the_next_chapter_alone(self):
+        story = "Story goes on.\n\n" * 6
+        for above, (tag, end), body, sample in itertools.product(
+                ("Intro.\n", "Intro. ", "> Quote.\n", ""), (("<pre>", "</pre>"), ("<!--", "-->"), ("<script>", "</script>")),
+                ("~~~sh\n\n", "```\n\n", "# Draft\n\n~~~sh\n\n", "~~~sh\nls\n~~~\n\n"),
+                ("~~~\nls\n~~~", "```sh\nls\n```", "Run:\n```\nls\n```")):
+            book = f"Start.\n\n{above}{tag}\n\n{body}{end}\n\n# T\n\n{story}{sample}\n\n# Next\n\n{story}{sample}"
+            with self.subTest(book=book), contextlib.redirect_stdout(io.StringIO()):
+                blocks = convert.parse_structural_blocks(book)
+                merged = "\n\n".join(chunk.strip("\n") for chunk in convert.merge_blocks_to_chunks(blocks, 60))
+                before, after = (process_guard.run_tool("pandoc", "-f", "markdown", "-t", "json", input=source).stdout
+                                 for source in (book, merged))
+                self.assertLessEqual(_code_text(json.loads(after)).count("Story"), _code_text(json.loads(before)).count("Story"))
+                if '["t",[],[]]' in before.lower():
+                    self.assertIn(("# T", "heading"), blocks)
+
+    def test_a_tag_in_a_table_does_not_hide_a_chapter(self):
+        for text in ("| Tag | Use |\n|---|---|\n| <pre> | opens |", "Tag   Use\n----- -----\n<b><pre> opens", "| Verse <pre>", "$a <pre> b$"):
+            with self.subTest(text=text):
+                self.assertEqual(convert.markdown_metadata(f"{text}\n\n# T\n\nText.\n\nEnd with </pre>"), {"title": "T"})
+
+    def test_a_tag_within_a_line_does_not_reach_over_a_complete_sample(self):
+        for end in ("~~~\n\nUse `</pre>` too, or </pre>", "</pre>\n~~~"):
+            with self.subTest(end=end):
+                text = f"Use a <pre> tag.\n\n~~~html\n<b>\n{end}\n\n# Next"
+                self.assertEqual([block[2] for block in convert.code_blocks(text.split("\n"))], ["~~~"])
+
+    @process_guard.needs("pandoc")
+    def test_a_comment_stays_in_its_heading_or_paragraph(self):
+        words = " ".join(["word"] * 12)
+        for text in (f"{words}\nNew <!-- a\nb --> York\n{words}", f"New <!-- a\n\n- b --> York\n{words}\n{words}",
+                     f"<!-- a\nb --> {words}\n{words}", f"{words}\n<!-- a\n\nb -->\n{words}", f"# Head <!-- {words}\n{words} -->\nText.",
+                     f"> New <!-- a\n> b --> York\n> {words}", f"![](a.png) <!-- a\n![](b.png) -->\n{words}"):
+            with self.subTest(text=text), contextlib.redirect_stdout(io.StringIO()):
+                blocks = convert.parse_structural_blocks(f"Start.\n\n{text}\n\nEnd.")
+                for size in (20, 40, 60, 80, 100, 200):
+                    if size < 40 and "\n\n" not in text:
+                        continue
+                    chunks = convert.merge_blocks_to_chunks(blocks, size)
+                    results = [process_guard.run_tool("pandoc", "-f", "markdown", "-t", "json", input=source) for source in (
+                        f"Start.\n\n{text}\n\nEnd.", "\n\n".join(chunk.strip("\n") for chunk in chunks))]
+                    self.assertEqual(*(json.loads(result.stdout)["blocks"] for result in results))
+
+    def test_the_title_ends_where_a_comment_starts(self):
+        for heading, title in (("Guide <!-- check\nbefore publication -->", "Guide"), ("Guide <!-- a\n\n# b -->", "Guide"),
+                               ("The `<!--` tag", "The `<!--` tag")):
+            with self.subTest(heading=heading):
+                self.assertEqual(convert.markdown_metadata(f"# {heading}\n\n# Appendix"), {"title": title})
+
     def test_a_fence_that_may_be_text_is_split_without_new_fences(self):
         sample = "~~~sh\n" + "word\n\n" * 20 + "~~~"
         for above, certain in (("", True), ("# Head", True), ("<div>", False), ("- a", False), ("Title\n===", False)):
@@ -2197,11 +2264,13 @@ class MarkdownFenceTests(unittest.TestCase):
                     self.assertEqual("\n\n".join(chunk.strip("\n") for chunk in chunks), f"{above}\n{sample}")
 
     def test_an_unsure_fence_does_not_reach_into_a_later_block(self):
-        for text in ("<div>\n~~~\n\n# T\n\n~~~sh\nls\n~~~", "- a\n~~~\n\n# T\n\n~~~\nls\n~~~"):
+        # The second fence of the last book can also close the first: Pandoc reads it that way.
+        for text, kind in (("<div>\n~~~\n\n# T\n\n~~~sh\nls\n~~~", "code_block"),
+                           ("- a\n~~~\n\n# T\n\n~~~\nls\n~~~", "paragraph")):
             with self.subTest(text=text):
                 blocks = convert.parse_structural_blocks(text)
                 self.assertIn(("# T", "heading"), blocks)
-                self.assertEqual(blocks[-1][1], "code_block")
+                self.assertEqual(blocks[-1][1], kind)
 
     def test_an_unclosed_fence_right_under_a_tag_hides_the_rest_of_the_chunk(self):
         self.assertEqual(convert.code_lines(["<div>", "```sh", "# comment"], include_unclosed=True), {1, 2})

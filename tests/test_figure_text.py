@@ -239,6 +239,22 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
                 lines = f"{above}\n~~~markdown\n![](diagram.svg)\n~~~".split("\n")
                 self.assertEqual(list(figure_text._image_lines(lines)), [])
 
+    def test_images_in_raw_html_count_only_if_the_page_shows_them(self):
+        for text, refs in (
+                ("<!--\n```markdown\n![](a.svg)\n```\n-->", []), ("<pre>\n```markdown\n![](a.svg)\n```\n</pre>", []),
+                ("Text.\n<!--\n\n![](a.svg)\n<img src=\"b.svg\">\n-->", []), ("<script>\n'<img src=\"a.svg\">'\n</script>", []),
+                ("<pre>\n<img src=\"a.svg\">\n\ntext ![](b.svg)\n</pre>", ["a.svg"]),
+                ("![](a.svg) <!-- ![](b.svg)\n\nmore -->\ntext", ["a.svg"]),
+                ("<!-- ![](a.svg)\n![](b.svg) --> ![](c.svg)", ["c.svg"]),
+                ("![](a.svg)\n<!-- a\n\nb -->", ["a.svg"])):
+            with self.subTest(text=text):
+                found = [ref for _, line_refs in figure_text._image_lines(text.split("\n")) for ref in line_refs]
+                self.assertEqual(found, refs)
+                injected, count = figure_text.inject_text(f"{text}\n\nEnd.", lambda ref: ["::: note", ref, ":::"])
+                self.assertEqual(count, len(refs))
+                if refs:
+                    self.assertEqual(injected, f"{text}\n\n::: note\n{refs[0]}\n:::\n\nEnd.")
+
     def test_a_chunk_that_starts_inside_a_list_item_keeps_its_images(self):
         rest = "    ![](a.svg)\n\n    ```md\n    ![](example.svg)\n    ```\n\n    ![](b.svg)\n\n- Next"
         for start in ("", "        - Sub-item\n\n", "wrapped line\n\n", "  - Sub-item\n\n  More.\n\n"):
