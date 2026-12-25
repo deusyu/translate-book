@@ -16,7 +16,6 @@ import sys
 import tempfile
 import unicodedata
 from datetime import datetime, timezone
-from pathlib import Path
 
 import glossary as glossary_mod
 from manifest import (check_chunk_id, chunk_file_name, chunk_id_from_file_name, file_hash,
@@ -111,12 +110,6 @@ def _load_glossary(temp_dir):
     terms = glossary.get('terms', [])
     term_by_id = {t.get('id', t.get('source')): t for t in terms}
     return glossary, glossary_hash, terms, term_by_id
-
-
-def _chunk_text(source_path):
-    if not os.path.exists(source_path):
-        return None
-    return Path(source_path).read_text(encoding='utf-8')
 
 
 def _term_id(term):
@@ -226,10 +219,6 @@ def _candidate_terms(record, local_terms, text, categories, cache):
     return candidates
 
 
-def _surfaces(term):
-    return [term.get('source', '')] + list(term.get('aliases', []) or [])
-
-
 def _meta_renderings(temp_dir, output_file):
     """Renderings in the chunk's output_chunk<NNNN>.meta.json, by source
     surface: (target proposals for new entities, those plus both sides of
@@ -244,7 +233,7 @@ def _meta_renderings(temp_dir, output_file):
 
     def add(found, surface, rendering):
         if isinstance(surface, str) and isinstance(rendering, str) and rendering.strip():
-            found.setdefault(surface, set()).add(_nfc(rendering.strip()))
+            found.setdefault(glossary_mod.surface_key(surface), set()).add(_nfc(rendering.strip()))
 
     if isinstance(data, dict):
         for entity in data.get('new_entities') or []:
@@ -319,7 +308,7 @@ def _term_matches_output(term, old_target, output_text, named, other_targets):
     current target and always possibly there as an old one."""
     current = _nfc(term.get('target', '').strip())
     old = {_nfc(old_target.strip())} if isinstance(old_target, str) else set()
-    for surface in _surfaces(term):
+    for surface in glossary_mod.surface_keys(term):
         old |= named.get(surface, set())
     old.discard(current)
     if _unverifiable(current) or not _rendering_found(current, output_text, old | other_targets):
@@ -335,7 +324,8 @@ def _now_utc():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def build_chunk_record(temp_dir, chunk_id):
+def build_chunk_record(temp_dir, chunk_id, texts):
+    """texts is glossary.search_texts(temp_dir)."""
     entries = {entry["id"]: entry for entry in _chunk_entries_from_manifest(temp_dir)}
     if chunk_id not in entries:
         raise ValueError(f"Unknown chunk id {chunk_id!r}")
@@ -359,7 +349,9 @@ def build_chunk_record(temp_dir, chunk_id):
         raise ValueError(f"Output chunk is blank (whitespace-only): {output_path}")
 
     glossary, glossary_hash, _, _ = _load_glossary(temp_dir)
-    text = _chunk_text(source_path)
+    if entry["source_file"] not in texts:
+        raise ValueError(f"Source chunk is not readable: {source_path}")
+    text = texts[entry["source_file"]]
     selected_terms = glossary_mod.select_terms_for_chunk(glossary, text) if glossary else []
     entity_ids, entity_hashes = _term_ids_and_hashes(selected_terms)
     local_targets = {
@@ -400,9 +392,10 @@ def read_chunk_ids(stream):
 def record_chunks(temp_dir, chunk_ids):
     state = load_run_state(temp_dir)
     recorded = []
+    texts = glossary_mod.search_texts(temp_dir)
     for chunk_id in chunk_ids:
         check_chunk_id(chunk_id)
-        state["chunks"][chunk_id] = build_chunk_record(temp_dir, chunk_id)
+        state["chunks"][chunk_id] = build_chunk_record(temp_dir, chunk_id, texts)
         recorded.append(chunk_id)
     save_run_state(temp_dir, state)
     return recorded
@@ -450,6 +443,7 @@ def plan(temp_dir, retranslate_untracked=False):
     categories = sorted({term.get('category', '') for term in terms})
     target_is_cjk = _target_is_cjk(temp_dir)
     proof_cache = {}
+    texts = glossary_mod.search_texts(temp_dir) if glossary else {}
 
     for entry in entries:
         chunk_id = entry["id"]
@@ -510,7 +504,7 @@ def plan(temp_dir, retranslate_untracked=False):
                 _reason(item, "source_hash_changed_since_record")
 
         if item["action"] == "unchanged" and record is not None:
-            text = _chunk_text(source_path)
+            text = texts.get(entry["source_file"])
             candidates = _candidate_terms(record, _local_terms(glossary, text), text,
                                           categories, proof_cache)
             if candidates:
@@ -520,7 +514,7 @@ def plan(temp_dir, retranslate_untracked=False):
                 for term, old_target in candidates:
                     target = _nfc(term.get('target', ''))
                     if old_target is None and any(
-                            target in proposed.get(surface, ()) for surface in _surfaces(term)):
+                            target in proposed.get(surface, ()) for surface in glossary_mod.surface_keys(term)):
                         code = "glossary_term_proposed_by_chunk"
                     elif old_target is _UNKNOWN or not target_is_cjk:
                         code = "glossary_term_changed"

@@ -29,8 +29,8 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
                       read_output_text, validate_for_merge)
 from calibre_html_publish import EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE, calibre_timeout
 from calibre_runner import TERMINATING_SIGNALS, CalibreProblem, find_calibre_convert, run_tree
-from convert import (Own, _fenced_code_line_indices, _remove_own_file, _write_atomically,
-                     check_cover_file, load_stored_request)
+from convert import Own, _remove_own_file, _write_atomically, check_cover_file, load_stored_request
+from markdown_code import code_lines
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -507,7 +507,7 @@ def heading_outline(temp_dir):
         if text is None:
             continue
         lines = text.split('\n')
-        code = _fenced_code_line_indices(lines)
+        code = code_lines(lines, include_unclosed=True, include_text=True)
         rows.extend(f"{name}:{i + 1}: {line.rstrip()}"
                     for i, line in enumerate(lines)
                     if i not in code and _ATX_HEADING_RE.match(line))
@@ -525,6 +525,12 @@ def _without_markers(output_files, contents, marked):
         return contents
     names = [os.path.basename(path)[len('output_'):] for path in output_files]
     return strip_book(contents, [name in marked for name in names])
+
+
+def _trim_markdown(text):
+    """Trim padding without turning an indented code sample into Markdown."""
+    text = re.sub(r'^\s*\n', '', text.rstrip())
+    return text if re.match(r' {4}| {0,3}\t', text) else text.lstrip()
 
 
 def merge_markdown_files(temp_dir):
@@ -593,7 +599,7 @@ def merge_markdown_files(temp_dir):
                 return False
             contents.append(content)
         for file_path, content in zip(ordered_files, _without_markers(ordered_files, contents, marked)):
-            content = content.strip()
+            content = _trim_markdown(content)
             if not content:
                 # validate_for_merge already rejects blank outputs; this is a
                 # last line of defense so a chunk can never vanish silently.
@@ -655,7 +661,7 @@ def merge_markdown_files(temp_dir):
                 return False
             contents.append(content)
         for file_path, content in zip(output_files, _without_markers(output_files, contents, marked)):
-            content = content.strip()
+            content = _trim_markdown(content)
             if not content:
                 print(f"ERROR: Blank output {os.path.basename(file_path)} — aborting merge")
                 return False
@@ -1539,7 +1545,7 @@ def _check_complete(temp_dir, chunks, paired):
     for (name, _, _, _), source, chunk in zip(chunks, sources, paired):
         if '\n'.join(line for pair in chunk.pairs for line in pair[0]) != source:
             raise ValueError(f"the source side does not hold the whole of {name}")
-    translations = ''.join('\n'.join(line for pair in chunk.pairs for line in pair[1]).strip() + '\n\n'
+    translations = ''.join(_trim_markdown('\n'.join(line for pair in chunk.pairs for line in pair[1])) + '\n\n'
                            for chunk in paired)
     with open(os.path.join(temp_dir, 'output.md'), encoding='utf-8') as f:
         if f.read() != translations:
@@ -1583,10 +1589,10 @@ def _render_side(markdowns, prefix):
 def _unit_pairs(unit, paired, whole):
     """The (source, translation) Markdown pairs of a run of chunks (unit)."""
     if len(unit) == 1 and unit[0] not in whole:
-        return [('\n'.join(source).strip(), '\n'.join(translation).strip())
+        return [(_trim_markdown('\n'.join(source)), _trim_markdown('\n'.join(translation)))
                 for source, translation in paired[unit[0]].pairs]
-    return [('\n\n'.join('\n'.join(paired[i].source).strip() for i in unit),
-             '\n\n'.join('\n'.join(paired[i].translation).strip() for i in unit))]
+    return [('\n\n'.join(_trim_markdown('\n'.join(paired[i].source)) for i in unit),
+             '\n\n'.join(_trim_markdown('\n'.join(paired[i].translation)) for i in unit))]
 
 
 def _render_pairs(paired):

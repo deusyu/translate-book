@@ -33,9 +33,10 @@ import os
 import re
 import sys
 import tempfile
-from pathlib import Path
 
-from manifest import chunk_id_from_file_name, list_chunk_files, preserved_ids
+from manifest import (
+    chunk_id_from_file_name, list_chunk_files, preserved_ids, read_source_text, translation_runs)
+from markdown_code import code_lines
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -209,6 +210,17 @@ def _validate_term_strict(term, idx, path):
         )
 
 
+def surface_key(spelling):
+    """Match whitespace variants without rewriting glossary entries or their IDs."""
+    return ' '.join(spelling.split())
+
+
+def surface_keys(term):
+    """Distinct match keys in source, then alias order."""
+    forms = [term.get('source', ''), *term.get('aliases', [])]
+    return dict.fromkeys(surface_key(s) for s in forms if s.strip()).keys()
+
+
 def _validate_cross_term_invariants(data, path):
     """Term id uniqueness + surface-form uniqueness across terms +
     high_frequency_top_n shape + applied_meta_hashes shape. Run after every
@@ -224,21 +236,22 @@ def _validate_cross_term_invariants(data, path):
             )
         seen_ids[t['id']] = idx
 
-    surface_owner = {}  # surface -> (term_id, "source"|"alias")
+    surface_owner = {}  # normalized spelling -> (term_id, role, original spelling)
     for t in terms:
         surfaces = [(t['source'], 'source')] + [(a, 'alias') for a in t.get('aliases', [])]
         for surface, role in surfaces:
-            if surface in surface_owner:
-                other_id, other_role = surface_owner[surface]
+            key = surface_key(surface)
+            other_id, other_role, original = surface_owner.setdefault(key, (t['id'], role, surface))
+            if other_id != t['id']:
                 raise ValueError(
-                    f"Glossary at {path}: surface form {surface!r} appears as "
-                    f"{other_role} of term id={other_id!r} AND as {role} of term id={t['id']!r}. "
+                    f"Glossary at {path}: surface forms {original!r} ({other_role} of term "
+                    f"id={other_id!r}) and {surface!r} ({role} of term id={t['id']!r}) "
+                    f"match the same text after normalizing whitespace. "
                     f"v2 forbids the same surface form mapping to two different terms — "
                     f"the term table can only list one translation per word. "
                     f"Disambiguate by renaming one source, dropping one alias, or merging "
                     f"the two terms into a single entity."
                 )
-            surface_owner[surface] = (t['id'], role)
 
     if 'high_frequency_top_n' in data:
         top_n_val = data['high_frequency_top_n']
@@ -401,6 +414,124 @@ def save_glossary(path, glossary):
         raise
 
 
+# Applied to lines with whitespace collapsed. Strip a repeated quote prefix
+# only at a wrap. A list marker always starts a new item.
+_PREFIX = re.compile(r'(?:> ?|(?:[-+*:~]|\(?\d+[.)]|\[\^[^]]+\]:) )*')
+_BLOCK = re.compile(r'(?:#{1,6}(?: |$)|:{3,}|\||<!--)')
+_COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?[|+] ?:?-+:?)+\|?')
+
+
+def _table_rows(lines, code, seams):
+    """Yield each table row with the index of its column rule.
+
+    A simple or pipe table ends at a blank line. Pandoc multiline tables
+    have an extra dashed rule above the header and below the final row.
+    seams holds the blank lines that stand between two chunks. The splitter keeps
+    the blank line that ends a table, so without one it cut the table in two.
+    """
+    start = 0
+    rule = None
+    multiline = False
+    for i, line in enumerate(lines):
+        if (rule is not None and line and re.search(r'[|+]', lines[rule])
+                and '|' not in line and not line.startswith(('+', '<!-- tb:'))):
+            start = i  # A line without a pipe ends a pipe table.
+            rule = None
+        if i in code:
+            start = i + 1
+            rule = None
+            multiline = False
+        elif not line:
+            start = i + 1
+            if not multiline and not (rule is not None and i in seams and lines[i - 1] and '' not in lines[i + 1:i + 2]):
+                rule = None
+        elif rule is not None:
+            yield i, rule
+            if multiline and not line.strip('-'):
+                multiline = False
+        elif _COLUMN_RULE.fullmatch(line):
+            rule = i
+            for row in range(start, i + 1):
+                yield row, rule
+            multiline = i > start and not lines[start].strip('-')
+
+
+def _table_text(line, rule):
+    """Fold spaces only where pipes separate the cells. In other tables a tab or
+    a run of spaces is the gap between two columns. The rule cannot tell where to
+    cut a row: Pandoc aligns columns by display width, not by characters."""
+    if '|' in rule or '+' in rule:
+        return surface_key(line)
+    return re.sub(r'[^\S\t]', ' ', line)
+
+
+class _SearchText(str):
+    """Text that _search_text has folded."""
+
+
+def _search_text(text):
+    """The text as the matcher reads it, judged by itself: search_texts() also
+    knows the chunks before it."""
+    return text if isinstance(text, _SearchText) else _SearchText(''.join(_folded(text.split('\n'))))
+
+
+def _folded(lines, seams=()):
+    """Fold paragraph wraps. Retain a newline at block boundaries so a normalized
+    term containing spaces can never match across them. Return a part for each
+    line: the newline or space before it, and its text."""
+    separate = set(code_lines(lines))
+    rows = [surface_key(line) for line in lines]
+    prefixes = [_PREFIX.match(row).group() for row in rows]
+    bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
+    for i, rule in _table_rows(bodies, set(separate), seams):
+        separate.add(i)
+        rows[i] = _table_text(lines[i], lines[rule])
+    parts = []
+    previous_depth = None
+    for i, body in enumerate(bodies):
+        depth = prefixes[i].count('>')
+        item = prefixes[i].strip('> ')
+        standalone = i in separate or not body or _BLOCK.match(body)
+        if standalone or item or previous_depth is None or depth > previous_depth:
+            parts.append(('\n' if i else '') + rows[i])
+        else:
+            parts.append(' ' + body)
+        previous_depth = None if standalone or lines[i].endswith(('  ', '\\')) else depth
+    return parts
+
+
+def search_texts(chunks_dir, strict=False):
+    """The text of each source chunk to translate as the matcher reads it, by
+    file name. A file that cannot be read is left out with a warning, or is an
+    error if strict and not just missing.
+
+    Chunks that follow one another are read together: one can start inside a long
+    list item or table, and only the chunks before it tell. Nothing is known of
+    a chunk after a preserved section or an unreadable file."""
+    runs = []
+    for names in translation_runs(chunks_dir):
+        runs.append({})
+        for name in names:
+            try:
+                runs[-1][name] = read_source_text(chunks_dir, name).split('\n')
+            except (OSError, ValueError) as e:
+                if strict and not isinstance(e, FileNotFoundError):
+                    raise
+                print(f"Warning: could not read {name}: {e}", file=sys.stderr)
+                runs.append({})
+    texts = {}
+    for chunks in runs:
+        lines, starts = [], {}
+        for name, chunk in chunks.items():
+            starts[name] = len(lines)
+            lines += [*chunk, '']
+        parts = _folded(lines, {start - 1 for start in starts.values()})
+        for name, start in starts.items():
+            first, *rest = parts[start:start + len(chunks[name])]
+            texts[name] = _SearchText(''.join([first.lstrip('\n'), *rest]))
+    return texts
+
+
 def _count_in_text(source, text):
     """Count occurrences of source in text. CJK uses substring; ASCII uses
     boundary-aware regex so 'C++' and '.NET' work and 'cat' doesn't match
@@ -412,59 +543,42 @@ def _count_in_text(source, text):
             return 0
         return text.count(source)
     if source.isascii():
+        if source not in text:
+            return 0
         escaped = re.escape(source)
         pattern = rf'(?<!\w){escaped}(?!\w)'
         return len(re.findall(pattern, text))
     return text.count(source)
 
 
-def _appears_in_text(source, text):
-    """Boundary-aware presence check. Single-CJK-char sources return False
-    (would over-match)."""
-    return _count_in_text(source, text) > 0
+def _matches(term, search_text):
+    return any(_count_in_text(s, search_text) for s in surface_keys(term))
 
 
 def _term_appears_in_text(term, text):
     """True if the term's source OR any alias appears in text. Each surface
     form is checked via the same boundary-aware matcher."""
-    if _appears_in_text(term.get('source', ''), text):
-        return True
-    for alias in term.get('aliases', []):
-        if _appears_in_text(alias, text):
-            return True
-    return False
+    return _matches(term, _search_text(text))
 
 
 def count_frequencies(glossary_path, chunks_dir):
     """Count terms in the source chunks selected for translation.
 
-    Frequency = sum of source-occurrences plus every alias-occurrence. Source
+    Each spelling counts once, even if several aliases differ only in whitespace. Source
     chunk discovery excludes `output_chunk*.md` files so re-runs don't
     double-count translated text.
     """
     glossary = load_glossary(glossary_path)
-    chunks_dir_path = Path(chunks_dir)
-
-    preserved = preserved_ids(chunks_dir)
-    chunk_paths = [chunks_dir_path / name for name in list_chunk_files(chunks_dir)
-                   if chunk_id_from_file_name(name) not in preserved]
-
-    if not chunk_paths and not preserved:
+    list_chunk_files(chunks_dir)  # Raises for a stray file, before anything is counted.
+    texts = search_texts(chunks_dir, strict=True).values()
+    if not texts and not preserved_ids(chunks_dir):
         print(f"Warning: no chunk*.md files found under {chunks_dir}", file=sys.stderr)
 
-    all_text_parts = []
-    for p in chunk_paths:
-        try:
-            all_text_parts.append(p.read_text(encoding='utf-8'))
-        except OSError as e:
-            print(f"Warning: could not read {p}: {e}", file=sys.stderr)
-    all_text = '\n'.join(all_text_parts)
+    all_text = '\n'.join(texts)
 
     for term in glossary['terms']:
         total = 0
-        for surface in [term.get('source', '')] + list(term.get('aliases', [])):
-            if not surface:
-                continue
+        for surface in surface_keys(term):
             if _contains_cjk(surface) and len(surface) <= 1:
                 print(
                     f"Warning: skipping frequency count for single-character CJK surface "
@@ -495,7 +609,8 @@ def select_terms_for_chunk(glossary, chunk_text, top_n=None, max_terms=DEFAULT_M
 
     sort_key = lambda t: (-t.get('frequency', 0), t.get('source', ''))
 
-    local_terms = [t for t in terms if t.get('source') and _term_appears_in_text(t, chunk_text)]
+    text = _search_text(chunk_text)
+    local_terms = [t for t in terms if t.get('source') and _matches(t, text)]
     local_terms.sort(key=sort_key)
 
     local_ids = {t.get('id', t.get('source')) for t in local_terms}
@@ -563,9 +678,9 @@ def main():
             if chunk_id_from_file_name(args.chunk_filename) in preserved_ids(args.temp_dir):
                 return  # No translation prompt, even for book-wide top terms.
             glossary = load_glossary(glossary_path)
-            chunk_path = os.path.join(args.temp_dir, args.chunk_filename)
-            with open(chunk_path, 'r', encoding='utf-8') as f:
-                chunk_text = f.read()
+            chunk_text = search_texts(args.temp_dir).get(args.chunk_filename)
+            if chunk_text is None:
+                raise FileNotFoundError(f"no readable chunk {args.chunk_filename} of the book in {args.temp_dir}")
             terms = select_terms_for_chunk(
                 glossary, chunk_text, top_n=args.top_n, max_terms=args.max_terms
             )

@@ -26,6 +26,7 @@ import re
 import stat
 
 from manifest import chunk_id_from_file_name
+from markdown_code import LIST_MARKER, code_blocks
 
 MARKER_FORMAT = "<!-- tb:{chunk:04d}.{block:03d} -->"
 RECORD_FILE = "bilingual.json"
@@ -56,8 +57,7 @@ _HTML_BLOCK_TAGS = frozenset((
     'address article aside audio blockquote canvas center details dialog div dl fieldset figcaption '
     'figure footer form header hgroup iframe main map math menu nav noscript object ol pre script '
     'section style svg table template textarea ul video').split())
-_LIST_ITEM_RE = re.compile(
-    r'(?:[*+-]|\(?(?:\d+|#|[A-Za-z]|[ivxlcdmIVXLCDM]+|@[\w-]*)[.)])(?:[ \t]|\r?$)')
+_LIST_ITEM_RE = re.compile(LIST_MARKER + r'(?:[ \t]|\r?$)')
 _DEFINITION_RE = re.compile(r'[ \t]{0,3}[:~](?:[ \t]|\r?$)')
 
 # Line kinds Scanner.scan gives.
@@ -214,9 +214,14 @@ def number_chunks(texts):
         if MARKER in kinds or START not in kinds:
             numbered.append((text, False))
             continue
+        # Only restrict new insertions. Changing Scanner's marker removal
+        # would leak markers already written by older versions, for example
+        # inside a fence whose Pandoc attributes contain backticks.
+        raw = text.split('\n')
+        inside_code = {i for block in code_blocks(raw) for i in range(block.start + 1, block.stop)}
         lines, block_number = [], 0
-        for line, kind in zip(text.split('\n'), kinds):
-            if kind == START and not _UNDERLINE_RE.fullmatch(line):
+        for i, (line, kind) in enumerate(zip(raw, kinds)):
+            if kind == START and i not in inside_code and not _UNDERLINE_RE.fullmatch(line):
                 block_number += 1
                 lines.append(marker(chunk_number, block_number))
             lines.append(line)

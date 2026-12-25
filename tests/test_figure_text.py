@@ -220,6 +220,70 @@ class WorkspaceMixin:
 
 
 class PlanTests(WorkspaceMixin, unittest.TestCase):
+    def test_indented_images_in_list_items_are_not_code(self):
+        for item in ("a.  Item", "(1) Item", "- Item\n\n  > example", "1. Item\nwrapped", "- a\n    - b\nwrapped",
+                     "[^1]: Note\nwrapped"):
+            with self.subTest(item=item):
+                lines = f"{item}\n\n    ![](diagram.svg)".splitlines()
+                self.assertEqual(list(figure_text._image_lines(lines)), [(len(lines) - 1, ["diagram.svg"])])
+
+    def test_an_image_between_tildes_that_pandoc_reads_as_text_is_not_code(self):
+        for above in ("~~~ Part One ~~~", "Prose.\n~~~", "> Quote.\n~~~", "[^1]: Note\n~~~"):
+            with self.subTest(above=above):
+                lines = f"{above}\n![](diagram.svg)\n~~~~~~~~".split("\n")
+                self.assertEqual([refs for _, refs in figure_text._image_lines(lines)], [["diagram.svg"]])
+
+    def test_an_example_under_a_link_definition_of_several_lines_is_code(self):
+        for above in ('[home]: https://example.org\n  "Homepage"', "[home]:\n  https://example.org"):
+            with self.subTest(above=above):
+                lines = f"{above}\n~~~markdown\n![](diagram.svg)\n~~~".split("\n")
+                self.assertEqual(list(figure_text._image_lines(lines)), [])
+
+    def test_images_in_raw_html_count_only_if_the_page_shows_them(self):
+        for text, refs in (
+                ("<!--\n```markdown\n![](a.svg)\n```\n-->", []), ("<pre>\n```markdown\n![](a.svg)\n```\n</pre>", []),
+                ("Text.\n<!--\n\n![](a.svg)\n<img src=\"b.svg\">\n-->", []), ("<script>\n'<img src=\"a.svg\">'\n</script>", []),
+                ("<pre>\n<img src=\"a.svg\">\n\ntext ![](b.svg)\n</pre>", ["a.svg"]),
+                ("![](a.svg) <!-- ![](b.svg)\n\nmore -->\ntext", ["a.svg"]),
+                ("<!-- ![](a.svg)\n![](b.svg) --> ![](c.svg)", ["c.svg"]),
+                ("![](a.svg)\n<!-- a\n\nb -->", ["a.svg"])):
+            with self.subTest(text=text):
+                found = [ref for _, line_refs in figure_text._image_lines(text.split("\n")) for ref in line_refs]
+                self.assertEqual(found, refs)
+                injected, count = figure_text.inject_text(f"{text}\n\nEnd.", lambda ref: ["::: note", ref, ":::"])
+                self.assertEqual(count, len(refs))
+                if refs:
+                    self.assertEqual(injected, f"{text}\n\n::: note\n{refs[0]}\n:::\n\nEnd.")
+
+    def test_a_chunk_that_starts_inside_a_list_item_keeps_its_images(self):
+        rest = "    ![](a.svg)\n\n    ```md\n    ![](example.svg)\n    ```\n\n    ![](b.svg)\n\n- Next"
+        for start in ("", "        - Sub-item\n\n", "wrapped line\n\n", "  - Sub-item\n\n  More.\n\n"):
+            with self.subTest(start=start):
+                lines = (start + rest).split("\n")
+                refs = [ref for _, refs in figure_text._image_lines(lines) for ref in refs]
+                self.assertEqual(refs, ["a.svg", "b.svg"])
+
+    def test_svg_after_code_is_planned_and_injected_but_examples_are_ignored(self):
+        for sample in (
+            "```pip install demo``` installs the package.",
+            '```{.python title="use `pip`"}\n![](example.svg)\n```',
+            "````md\n```\n![](example.svg)\n````",
+            '```md title="a.md"\n![](example.svg)\n```',
+            "~~~\n    ~~~\n![](example.svg)\n~~~",
+            "- Item\n\n  ```md\n  ![](example.svg)\n    ```",
+        ):
+            with self.subTest(sample=sample), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "diagram.svg").write_text(SVG, encoding="utf-8")
+                chunk = Path(tmp) / "chunk0001.md"
+                text = f"{sample}\n\n![](diagram.svg)\n"
+                chunk.write_text(text, encoding="utf-8")
+                plan = figure_text.plan(tmp)
+                self.assertEqual(plan["skipped"], [])
+                self.assertEqual([item["path"] for item in plan["svg"]], ["diagram.svg"])
+                self.assertEqual(figure_text.inject(tmp)["blocks"], 1)
+                injected = chunk.read_text(encoding="utf-8")
+                self.assertIn(text + '\n::: {.figure-text image="diagram.svg"}\n- Load\n', injected)
+
     def test_preserved_figures_are_skipped_but_a_shared_image_still_works_in_the_body(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)

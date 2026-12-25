@@ -380,7 +380,7 @@ Otherwise:
    }
    ```
 
-   Existing v1 `glossary.json` files are auto-upgraded to v2 on first load. v2 forbids the same surface form (source or alias) appearing in two different terms; if a v1 file has polysemous duplicate sources, the upgrade aborts with a disambiguation message.
+   Existing v1 `glossary.json` files upgrade to v2 on first load. Matching treats runs of whitespace and soft line breaks within a paragraph as a single space. If two terms share a source or alias after whitespace normalization, loading stops without rewriting the file. Resolve the conflict before continuing.
 
 4. **Count frequencies** by running:
 

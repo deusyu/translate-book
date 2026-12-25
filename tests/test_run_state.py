@@ -12,6 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import glossary  # noqa: E402
 import run_state  # noqa: E402
 from manifest import create_manifest  # noqa: E402
 
@@ -348,6 +349,98 @@ class TermRetranslationTests(unittest.TestCase):
                                term("Dodo", "渡渡鸟", 20), term("Two", "二", 30)], top_n=2)
                 self.assertUnchanged("chunk0001")
 
+    def test_only_a_real_wrap_queues_a_previous_translation(self):
+        self.book({'chunk0001': ('# New\nYork is in England.', '# 新\n约克在英国。'),
+                   'chunk0002': ('    New\n    York', '    New\n    York'),
+                   'chunk0003': ('> Near New\n> York.\n\n- Item', '> 靠近新约克。\n\n- 项目'),
+                   'chunk0004': ('    Near New\n    York.', '    靠近新约克。')})
+        self.glossary([])
+        self.record('chunk0001', 'chunk0002', 'chunk0003', 'chunk0004')
+        self.glossary([term('NYC', '纽约', aliases=['New\u00a0York'])])
+        self.assertUnchanged('chunk0001')
+        self.assertUnchanged('chunk0002')
+        self.assertPlanned('chunk0003', 'translate', self.mismatch('NYC'))
+        self.assertPlanned('chunk0004', 'translate', self.mismatch('NYC'))
+
+    def found(self, chunk_id):
+        """Whether the count, the prompt and the plan find New York, added after the translation."""
+        self.glossary([])
+        self.record(chunk_id)
+        self.glossary([term('New York', '纽约')])
+        path = self.dir / 'glossary.json'
+        glossary.count_frequencies(str(path), str(self.dir))
+        table = process_guard.run_script('glossary.py', 'print-terms-for-chunk', str(self.dir), f'{chunk_id}.md')
+        return (json.loads(path.read_text(encoding='utf-8'))['terms'][0]['frequency'], 'New York' in table.stdout,
+                self.plan()[chunk_id]['action'])
+
+    def test_a_chunk_that_is_not_in_the_manifest_changes_nothing(self):
+        text = '~~~\n\n# The Book\n\nNear New\nYork.'
+        self.book({'chunk0001': (text, text)})
+        self.write('chunk9999.md', '~~~\nNew York')
+        self.assertEqual(self.found('chunk0001'), (1, True, 'translate'))
+
+    def test_a_preserved_section_is_no_context_for_the_chunk_after_it(self):
+        text = '    Near New\n    York.'
+        for before, preserved, expected in (('- Entry', True, (0, False, 'unchanged')),
+                                            ('Prose.', True, (0, False, 'unchanged')),
+                                            ('- Entry', False, (1, True, 'translate'))):
+            with self.subTest(before=before, preserved=preserved):
+                self.book({'chunk0001': (before, before), 'chunk0002': (text, text)})
+                if preserved:
+                    create_manifest(str(self.dir), ['chunk0001.md', 'chunk0002.md'], str(self.dir / 'input.md'),
+                                    preservation={'version': 1, 'categories': ['cover'], 'chunks': {
+                                        'chunk0001': {'category': 'cover', 'reason': 'original'}}})
+                self.assertEqual(self.found('chunk0002'), expected)
+
+    def test_a_missing_chunk_is_no_context_for_the_chunk_after_it(self):
+        text = '    Near New\n    York.'
+        self.book({'chunk0001': ('- List', '- List'), 'chunk0002': ('End of list.', 'End.'), 'chunk0003': (text, text)})
+        for _ in range(2):
+            self.assertEqual(self.found('chunk0003'), (0, False, 'unchanged'))
+            (self.dir / 'chunk0002.md').unlink(missing_ok=True)
+
+    def test_a_damaged_chunk_is_an_error_only_where_it_is_needed(self):
+        text = '    Near New\n    York.'
+
+        def link(path):
+            (self.dir / 'notes.md').write_text('- Item', encoding='utf-8')
+            path.unlink()
+            path.symlink_to('notes.md')
+
+        for damage, message in ((link, 'not a regular file but a symlink'),
+                                (lambda path: path.write_bytes(b'\xff'), 'not UTF-8 text')):
+            with self.subTest(message=message):
+                self.book({'chunk0001': ('- List', '- List'), 'chunk0002': (text, text)})
+                self.glossary([])
+                self.record('chunk0002')
+                self.glossary([term('New York', '纽约')])
+                damage(self.dir / 'chunk0001.md')
+                saved = (self.dir / 'glossary.json').read_bytes()
+                for script, action, *args in (
+                        ('glossary.py', 'print-terms-for-chunk', 'chunk0002.md'), ('run_state.py', 'plan'),
+                        ('run_state.py', 'record', 'chunk0002'), ('glossary.py', 'print-terms-for-chunk', 'chunk0001.md'),
+                        ('run_state.py', 'record', 'chunk0001'), ('glossary.py', 'count-frequencies')):
+                    result = process_guard.run_script(script, action, str(self.dir), *args)
+                    needs_it = 'chunk0001' in ''.join(args) or action == 'count-frequencies'
+                    self.assertEqual(result.returncode, int(needs_it), (action, args, result.stderr))
+                    self.assertIn(message, result.stderr)
+                    self.assertIn('chunk0001.md', result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertNotIn('New York', result.stdout)
+                    if action == 'plan':
+                        self.assertEqual(json.loads(result.stdout)['chunks'][1]['action'], 'unchanged')
+                self.assertEqual((self.dir / 'glossary.json').read_bytes(), saved)
+                (self.dir / 'chunk0001.md').unlink()
+
+    def test_a_file_not_named_like_a_chunk_stops_nothing(self):
+        self.book({'chunk0001': ('New York.', '纽约。')})
+        self.glossary([term('New York', '纽约')])
+        (self.dir / 'chunk0001 copy.md').write_text('x', encoding='utf-8')
+        self.record('chunk0001')
+        self.assertUnchanged('chunk0001')
+        result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', str(self.dir), 'chunk0001.md')
+        self.assertIn('| New York |', result.stdout, result.stderr)
+
     # I2
     def test_alias_or_category_edits_of_a_term_in_the_chunk_are_not_a_change(self):
         for lang in ("zh", "de"):
@@ -377,6 +470,14 @@ class TermRetranslationTests(unittest.TestCase):
         self.assertPlanned("chunk0001", "translate", self.changed("Tai"))
 
     # I3
+    def test_an_adopted_proposal_with_different_spacing_is_only_recorded(self):
+        self.book({"chunk0001": ("In New\nYork.", "In New York.")}, "de")
+        self.glossary([])
+        self.propose("chunk0001", ("New\u00a0York", "New York"))
+        self.record("chunk0001")
+        self.glossary([term("New York", "New York")])
+        self.assertPlanned("chunk0001", "record", self.proposed("New York"))
+
     def test_a_term_the_chunk_proposed_and_adopted_as_is_is_only_recorded(self):
         for lang, output, target in (("zh", "「五！」七说。\n", "五"), ("de", "Der Hund bellt.\n", "Hund"),
                                      ("ru", "Кот улыбнулся.\n", "Кот")):

@@ -67,6 +67,165 @@ def make_glossary(*pairs, top_n=20):
 
 
 class CountFrequenciesTests(unittest.TestCase):
+    def test_spaces_and_wrapped_aliases_share_one_count_and_keep_their_spelling(self):
+        chunks = {
+            'chunk0001.md': 'Mr.\u00a0Darcy and Mr.  Darcy met Émile\nZola.\n\n> Mr.\n> Darcy left.',
+            'chunk0002.md': 'The Mr. Darcys. 中国。 서울\n대학교에서',
+        }
+        g = make_glossary(('Fitzwilliam Darcy', '达西'), ('Émile Zola', '左拉'),
+                          ('서울 대학교', '首尔大学'), ('中 ', 'middle'), top_n=0)
+        aliases = ['Mr. Darcy', 'Mr.\u00a0Darcy', ' Mr.  Darcy ']
+        g['terms'][0]['aliases'] = aliases
+        with temp_book_dir(chunks, g) as (tmp, path), mock.patch.object(sys, 'stderr', StringIO()) as err:
+            glossary.count_frequencies(path, tmp)
+            saved = glossary.load_glossary(path)
+        self.assertIn('single-character CJK', err.getvalue())
+        self.assertEqual([t['frequency'] for t in saved['terms']], [3, 1, 1, 0])
+        self.assertEqual(saved['terms'][0]['aliases'], aliases)
+        for name, ids in [('chunk0001.md', [0, 1]), ('chunk0002.md', [2])]:
+            self.assertEqual(glossary.select_terms_for_chunk(saved, chunks[name]),
+                             [saved['terms'][i] for i in ids])
+
+    def test_wraps_follow_the_paragraph_in_its_container(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ('# Travel\nIn New\nYork.', '1. In New\n   York.', '- In New\nYork.',
+                     '[^1]: In New\n    York.', '> In New\nYork.', '> > In New\n> > York.',
+                     '- > In New\n  > York.', '    ~~~\n\nIn New\nYork.', '- Item\nwrapped\n\n    In New\n    York.'):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
+    def test_wraps_do_not_cross_blocks_code_lines_table_rows_or_files(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        examples = [
+            'New\n\nYork', '# New\nYork', '> # New\n> York', 'New  \nYork',
+            'New\n> York', '> New\n>> York', '- New\n- York', '1. New\n2. York',
+            'Intro\n\n    New\n    York', '~~~\n    ~~~\nNew\nYork\n~~~',
+            '```{.text title="use `pip`"}\nNew\nYork\n```', '> ~~~\n> New\n> York\n> ~~~',
+            'City | State\n---- | -----\nA | New\nYork | B', 'City | State\n----+-----\nA | New\nYork | B',
+            '[^1]: ~~~\n    New\n    York\n    ~~~', '[^1]: Note\n[^2]: ~~~\n    New\n    York\n    ~~~', '[^1]:\n    ~~~\n    New\n    York\n    ~~~',
+            '- - ```\n    New\n    York\n    ```', 'A  B\n--- ---\nA  New\nYork  B',
+            '--------\nA  B\n--- ---\nX  Y\n\nA  New\nYork  B\n--------',
+            '-     New\n      York', '1.     New\n       York', '- -     New\n        York', 'Term\n:     New\n      York',
+            '[^1]:        New\n        York', '[home]: https://example.org\n  "Home"\n~~~\nNew\nYork\n~~~',
+        ]
+        for text in examples:
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), [])
+        with temp_book_dir({'chunk0001.md': 'New', 'chunk0002.md': 'York'}, g) as (tmp, path):
+            glossary.count_frequencies(path, tmp)
+            self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], 0)
+
+    def test_a_chunk_that_starts_with_indented_text_is_read_as_part_of_the_book(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        text = '    Near New\n    York.\n'
+        for before, found in [('- Item\n\n    Step.\n', True), ('- Item\nwrapped\n', True), ('Prose.\n', False)]:
+            chunks = {'chunk0001.md': before, 'chunk0002.md': text}
+            with self.subTest(before=before), temp_book_dir(chunks, g) as (tmp, path):
+                glossary.count_frequencies(path, tmp)
+                self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], int(found))
+                self.assertEqual(glossary.select_terms_for_chunk(g, glossary.search_texts(tmp)['chunk0002.md']),
+                                 g['terms'] if found else [])
+                result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, 'chunk0002.md')
+                self.assertEqual('New York' in result.stdout, found, result.stderr)
+
+    def test_every_chunk_of_a_long_list_item_gets_its_wrapped_terms(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        step = '    Near New\n    York today.\n'
+        with temp_book_dir({'chunk0001.md': '- Item\n\n' + step, 'chunk0002.md': step, 'chunk0003.md': step}, g) as (tmp, path):
+            glossary.count_frequencies(path, tmp)
+            self.assertEqual(glossary.load_glossary(path)['terms'][0]['frequency'], 3)
+            for name in ('chunk0001.md', 'chunk0002.md', 'chunk0003.md'):
+                result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, name)
+                self.assertIn('New York', result.stdout, result.stderr)
+        # Nothing in the text alone says that it continues a list.
+        self.assertEqual(glossary.select_terms_for_chunk(g, step), [])
+
+    def test_wraps_match_in_an_item_that_starts_with_up_to_four_spaces(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ('-    New\n     York', '1.    New\n      York', '-     code\n\n  New\n  York', '> New\n    York',
+                     'A | B\n--- | ---\nc | d\nNew\nYork'):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
+    def test_wraps_match_next_to_a_comment_of_several_lines(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text, found in (('Visit New\nYork. <!-- add image\nwhen available -->', True), ('<!-- a\nb --> New\nYork', True),
+                            ('# Guide <!-- a\nb -->\n\nNew\nYork', True), ('Text.\n<!--\nNew\nYork\n-->', False)):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'] if found else [])
+
+    def test_rows_of_a_table_cut_into_chunks_are_not_joined(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for head, rows in (('City | State\n---- | ----\n', 'A | New\nYork | B\n'),
+                           ('City   State\n-----  -----\n', 'A      New\nYork   B\n'),
+                           ('City Town\n---- ----\n', 'ACME New\nYork City\n')):
+            for options in ((), ('--bilingual',)):
+                with self.subTest(head=head, options=options), tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, 'book.md').write_text(f'{head}{rows * 40}\nNear New\nYork.\n', encoding='utf-8')
+                    result = process_guard.run_script('convert.py', 'book.md', '--olang', 'zh', '--chunk-size', '200', *options, cwd=tmp)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    book = Path(tmp, 'book_temp')
+                    chunks = sorted(path.name for path in book.glob('chunk*.md'))
+                    self.assertGreater(len(chunks), 3)
+                    glossary.save_glossary(str(book / 'glossary.json'), g)
+                    glossary.count_frequencies(str(book / 'glossary.json'), str(book))
+                    self.assertEqual(glossary.load_glossary(str(book / 'glossary.json'))['terms'][0]['frequency'], 1)
+                    found = [name for name in chunks if 'New York' in process_guard.run_script(
+                        'glossary.py', 'print-terms-for-chunk', str(book), name).stdout]
+                    self.assertEqual(found, chunks[-1:])
+
+    def test_wraps_match_in_the_paragraph_right_after_a_table(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for rule in ('----|-----', '----+-----'):
+            for rows, found in (('A | B\nNew\nYork', 1), ('A | New\nYork | B', 0)):
+                with self.subTest(rule=rule, rows=rows):
+                    self.assertEqual(len(glossary.select_terms_for_chunk(g, f'City | State\n{rule}\n{rows}')), found)
+
+    def test_without_a_manifest_a_stray_chunk_file_is_an_error(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        with temp_book_dir({'chunk0001.md': '    Near New\n    York.', 'notes.txt': '- Entry'}, g) as (tmp, _):
+            Path(tmp, 'chunk0000.md').symlink_to('notes.txt')
+            result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, 'chunk0001.md')
+            self.assertEqual((result.returncode, result.stdout), (1, ''))
+            self.assertIn('not a regular file but a symlink', result.stderr)
+
+    def test_wraps_match_between_tildes_that_pandoc_reads_as_text(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ('~~~ Part One ~~~\nNear New\nYork.\n~~~~~~~~', 'Prose.\n~~~\nNear New\nYork.\n~~~',
+                     '[^1]: Note\n~~~\nNear New\nYork.\n~~~'):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
+    def test_wraps_match_in_a_note_or_item_that_follows_without_a_blank(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for above in ('[^1]: Note\n[^2]: Note', '- Item\n\n  > Quote.\n- Item', '[^1]: Note\n\n- Item', '[^1]: Note\n- text',
+                      '[^1]: Note\n\n    > Quote.\n[^2]: Note'):
+            with self.subTest(above=above):
+                text = f'{above}\n\n    Near New\n    York.'
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
+    def test_spaces_between_table_columns_are_not_part_of_a_term(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        table = 'City        State\n----------  -------\n'
+        for row, terms in [('New         York', []), ('New\tYork', []),
+                           ('New York    NY', g['terms']), ('New\u00a0York    NY', g['terms'])]:
+            with self.subTest(row=row):
+                self.assertEqual(glossary.select_terms_for_chunk(g, table + row), terms)
+
+    def test_terms_in_a_table_with_wide_characters(self):
+        # Pandoc pads columns to the display width: a Chinese character takes two columns.
+        table = ('  姓名       英文名              地点\n'
+                 '  ---------- ------------------- ------------\n'
+                 '  伊丽莎白   Elizabeth Bennet    彭伯利庄园\n'
+                 '  达西       Fitzwilliam Darcy   伦敦\n')
+        g = make_glossary(('伊丽莎白', 'a'), ('Elizabeth Bennet', 'b'), ('彭伯利庄园', 'c'),
+                          ('Fitzwilliam Darcy', 'd'), ('伦敦', 'e'), top_n=0)
+        with temp_book_dir({'chunk0001.md': table}, g) as (tmp, path):
+            glossary.count_frequencies(path, tmp)
+            saved = glossary.load_glossary(path)
+        self.assertEqual([t['frequency'] for t in saved['terms']], [1] * 5)
+        self.assertEqual(len(glossary.select_terms_for_chunk(saved, table)), 5)
+
     def test_preserved_text_does_not_contribute_frequencies_or_receive_a_term_table(self):
         chunks = {"chunk0001.md": "Tai Tai Tai", "chunk0002.md": "Tai went home."}
         with temp_book_dir(chunks, make_glossary(("Tai", "太一"))) as (tmp, gpath):
@@ -397,6 +556,21 @@ class V1UpgradeTests(unittest.TestCase):
 
 
 class V2ValidationTests(unittest.TestCase):
+    def test_whitespace_collision_between_owners_never_rewrites_the_file(self):
+        old = {'version': 1, 'terms': [{'source': 'New York', 'target': 'A'},
+                                      {'source': 'New\u00a0York', 'target': 'B'}]}
+        current = make_glossary(('New York', 'A'), ('NYC', 'B'))
+        current['terms'][1]['aliases'] = ['New\u00a0York']
+        for data in (old, current):
+            with self.subTest(version=data['version']), temp_book_dir(glossary_data=data) as (_, path):
+                before = Path(path).read_bytes()
+                with self.assertRaisesRegex(ValueError, 'whitespace'):
+                    glossary.load_glossary(path)
+                self.assertEqual(Path(path).read_bytes(), before)
+                with self.assertRaisesRegex(ValueError, 'New York.*NYC'):
+                    glossary.save_glossary(path, current)
+                self.assertEqual(Path(path).read_bytes(), before)
+
     def _save_raw(self, tmp, payload):
         # Bypass save_glossary's invariant checks so we can probe load-time validation.
         path = os.path.join(tmp, 'glossary.json')

@@ -1465,6 +1465,30 @@ class MergeBlankOutputTests(unittest.TestCase):
             self.assertIn("一。", merged)
             self.assertIn("二。", merged)
 
+    def test_merge_keeps_code_indentation_after_blank_lines(self):
+        for manifest in (True, False):
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as tmp:
+                temp_dir = self._workspace(tmp)
+                if not manifest:
+                    (temp_dir / "manifest.json").unlink()
+                self._write(temp_dir / "output_chunk0001.md", "\n   One.  \n")
+                self._write(temp_dir / "output_chunk0002.md", "\n \t\n    ~~~\n\nTwo.\n")
+                ok, log = self._merge(temp_dir)
+                self.assertTrue(ok, log)
+                self.assertEqual((temp_dir / "output.md").read_text(encoding="utf-8"),
+                                 "One.\n\n    ~~~\n\nTwo.\n\n")
+
+    def test_bilingual_pairs_and_completeness_keep_code_indentation(self):
+        for indent in ("    ", "\t", " \t", "  \t", "   \t"):
+            with self.subTest(indent=indent), tempfile.TemporaryDirectory() as tmp:
+                source, translation = indent + "source", indent + "translation"
+                chunks = [("chunk0001.md", source, translation, False)]
+                paired = merge_and_build.pair_book(chunks)
+                Path(tmp, "output.md").write_text(translation + "\n\n", encoding="utf-8")
+                merge_and_build._check_complete(tmp, chunks, paired)
+                for whole in (set(), {0}):
+                    self.assertEqual(merge_and_build._unit_pairs([0], paired, whole), [(source, translation)])
+
 
 class FootnoteValidationTests(unittest.TestCase):
     def _write(self, path, content):
@@ -2502,7 +2526,7 @@ class HeadingOutlineTests(unittest.TestCase):
                 "output_chunk0001.md": (
                     "# 第一章 标题\n"
                     "\n"
-                    "```bash\n"
+                    "```bash title=\"setup.sh\"\n"
                     "# install deps\n"
                     "```\n"
                     "\n"

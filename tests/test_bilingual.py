@@ -182,6 +182,14 @@ class NumberingTests(unittest.TestCase):
                 self.assertGreater(len(numbered), len(plain))
                 self.assertEqual([b for b in numbered if not is_marker_block(b)], plain)
 
+    def test_quoted_attributes_protect_new_code_but_old_markers_still_strip(self):
+        code = '```{.python title="use `pip`"}\nstart\n\nprint(1)\n```'
+        (numbered, marked), = bilingual.number_chunks([code])
+        self.assertTrue(marked)
+        self.assertEqual(numbered, '<!-- tb:0001.001 -->\n' + code)
+        old = numbered.replace('print(1)', '<!-- tb:0001.002 -->\nprint(1)')
+        self.assertEqual(bilingual.strip_book([old], [True]), [code])
+
     def test_a_rule_closes_a_table_only_before_a_blank_line(self):
         kinds = bilingual.Scanner().scan("Text.\n\n---\n\nMore.\n\nTitle\n---\nText.\n\n"
                                          "---\ntitle: x\n---\n\nAfter.")
