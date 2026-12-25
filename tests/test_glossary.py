@@ -105,6 +105,8 @@ class CountFrequenciesTests(unittest.TestCase):
             '[^1]: ~~~\n    New\n    York\n    ~~~', '[^1]: Note\n[^2]: ~~~\n    New\n    York\n    ~~~', '[^1]:\n    ~~~\n    New\n    York\n    ~~~',
             '- - ```\n    New\n    York\n    ```', 'A  B\n--- ---\nA  New\nYork  B',
             '--------\nA  B\n--- ---\nX  Y\n\nA  New\nYork  B\n--------',
+            '-     New\n      York', '1.     New\n       York', '- -     New\n        York', 'Term\n:     New\n      York',
+            '[^1]:        New\n        York', '[home]: https://example.org\n  "Home"\n~~~\nNew\nYork\n~~~',
         ]
         for text in examples:
             with self.subTest(text=text):
@@ -137,6 +139,40 @@ class CountFrequenciesTests(unittest.TestCase):
                 self.assertIn('New York', result.stdout, result.stderr)
         # Nothing in the text alone says that it continues a list.
         self.assertEqual(glossary.select_terms_for_chunk(g, step), [])
+
+    def test_wraps_match_in_an_item_that_starts_with_up_to_four_spaces(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for text in ('-    New\n     York', '1.    New\n      York', '-     code\n\n  New\n  York', '> New\n    York',
+                     'A | B\n--- | ---\nc | d\nNew\nYork'):
+            with self.subTest(text=text):
+                self.assertEqual(glossary.select_terms_for_chunk(g, text), g['terms'])
+
+    def test_rows_of_a_table_cut_into_chunks_are_not_joined(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        for head, rows in (('City | State\n---- | ----\n', 'A | New\nYork | B\n'),
+                           ('City   State\n-----  -----\n', 'A      New\nYork   B\n')):
+            for options in ((), ('--bilingual',)):
+                with self.subTest(head=head, options=options), tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, 'book.md').write_text(f'{head}{rows * 40}\nNear New\nYork.\n', encoding='utf-8')
+                    result = process_guard.run_script('convert.py', 'book.md', '--olang', 'zh', '--chunk-size', '200', *options, cwd=tmp)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    book = Path(tmp, 'book_temp')
+                    chunks = sorted(path.name for path in book.glob('chunk*.md'))
+                    self.assertGreater(len(chunks), 3)
+                    glossary.save_glossary(str(book / 'glossary.json'), g)
+                    glossary.count_frequencies(str(book / 'glossary.json'), str(book))
+                    self.assertEqual(glossary.load_glossary(str(book / 'glossary.json'))['terms'][0]['frequency'], 1)
+                    found = [name for name in chunks if 'New York' in process_guard.run_script(
+                        'glossary.py', 'print-terms-for-chunk', str(book), name).stdout]
+                    self.assertEqual(found, chunks[-1:])
+
+    def test_without_a_manifest_a_stray_chunk_file_is_an_error(self):
+        g = make_glossary(('New York', '纽约'), top_n=0)
+        with temp_book_dir({'chunk0001.md': '    Near New\n    York.', 'notes.txt': '- Entry'}, g) as (tmp, _):
+            Path(tmp, 'chunk0000.md').symlink_to('notes.txt')
+            result = process_guard.run_script('glossary.py', 'print-terms-for-chunk', tmp, 'chunk0001.md')
+            self.assertEqual((result.returncode, result.stdout), (1, ''))
+            self.assertIn('not a regular file but a symlink', result.stderr)
 
     def test_wraps_match_between_tildes_that_pandoc_reads_as_text(self):
         g = make_glossary(('New York', '纽约'), top_n=0)

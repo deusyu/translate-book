@@ -2560,7 +2560,10 @@ def parse_structural_blocks(content):
 
         # Only a complete, top-level fence can safely be closed and
         # reopened between chunks. Other code must keep its indentation.
-        if i in code and not code[i].is_text:
+        # Code on the first line of a note, or indented code on that of an item,
+        # stays in the note or list.
+        if i in code and not code[i].is_text and not _FOOTNOTE_DEF_RE.match(line) and (
+                code[i].fence or _is_indented_text(line) or not re.match(r'(?:[-*+]|\d+\.)\s', stripped)):
             block = code[i]
             if not block.fence:
                 kind = 'indented_code'
@@ -2651,17 +2654,18 @@ def parse_structural_blocks(content):
         # Footnote definition plus its indented continuation paragraphs. Kept
         # whole so that a continuation cannot be translated as body text.
         if _FOOTNOTE_DEF_RE.match(line):
-            block_lines = [line]
-            i += 1
+            start = i
+            i = code[i].stop if i in code else i + 1
             while i < len(lines):
-                if _is_indented_text(lines[i]) or (
+                if i in code and code[i].nested:
+                    i = code[i].stop
+                elif _is_indented_text(lines[i]) or (
                     not lines[i].strip() and i + 1 < len(lines) and _is_indented_text(lines[i + 1])
                 ):
-                    block_lines.append(lines[i])
                     i += 1
                 else:
                     break
-            blocks.append(('\n'.join(block_lines), 'footnote'))
+            blocks.append(('\n'.join(lines[start:i]), 'footnote'))
             continue
 
         # Image line (standalone or with surrounding caption)
@@ -2716,12 +2720,18 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
             current_parts = []
             current_size = 0
 
+    previous = ''
     for text, btype in blocks:
         block_size = len(text)
+        # Tildes right under other text, such as an item, are text. The blank
+        # line between two chunks would make them open a code block.
+        glued = btype == 'paragraph' and previous.strip() and text.lstrip().startswith('~~~')
+        previous = text
 
         # If a single block is oversized, handle degradation
         if block_size > target_size * 2 and not preserve:
-            flush()
+            if not glued:
+                flush()
             if btype in ('footnote', 'container'):
                 # A continuation paragraph cut loose from its `[^N]:` line
                 # loses its indent when chunks are merged and becomes body text.
@@ -2736,6 +2746,11 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
             for chunk in sub_chunks:
                 if len(chunk) > target_size * 2:
                     print(f"  WARNING: Oversized {btype} ({len(chunk)} chars), kept in one chunk")
+            if glued:
+                if not current_parts:
+                    current_parts.append(chunks.pop())
+                current_parts.append(sub_chunks.pop(0))
+                flush()
             chunks.extend(sub_chunks)
             continue
 
@@ -2743,8 +2758,11 @@ def merge_blocks_to_chunks(blocks, target_size=6000, *, preserve=False):
         if btype == 'heading' and current_size > 0:
             flush()
 
+        if glued and not current_parts:
+            current_parts.append(chunks.pop())
+            current_size = len(current_parts[0])
         # Would adding this block exceed target?
-        if current_size + block_size > target_size and current_parts:
+        elif not glued and current_size + block_size > target_size and current_parts:
             flush()
 
         current_parts.append(text)

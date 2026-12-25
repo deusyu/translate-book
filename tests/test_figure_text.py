@@ -233,6 +233,12 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
                 lines = f"{above}\n![](diagram.svg)\n~~~~~~~~".split("\n")
                 self.assertEqual([refs for _, refs in figure_text._image_lines(lines)], [["diagram.svg"]])
 
+    def test_an_example_under_a_link_definition_of_several_lines_is_code(self):
+        for above in ('[home]: https://example.org\n  "Homepage"', "[home]:\n  https://example.org"):
+            with self.subTest(above=above):
+                lines = f"{above}\n~~~markdown\n![](diagram.svg)\n~~~".split("\n")
+                self.assertEqual(list(figure_text._image_lines(lines)), [])
+
     def test_a_chunk_that_starts_inside_a_list_item_keeps_its_images(self):
         rest = "    ![](a.svg)\n\n    ```md\n    ![](example.svg)\n    ```\n\n    ![](b.svg)\n\n- Next"
         for start in ("", "        - Sub-item\n\n", "wrapped line\n\n", "  - Sub-item\n\n  More.\n\n"):

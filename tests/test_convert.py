@@ -2071,7 +2071,10 @@ class MarkdownFenceTests(unittest.TestCase):
                      "Prose.\n- Item\n~~~", "Prose.\n***\n~~~",
                      "<https://example.org>\n~~~", "<em>Part One</em>\n~~~", "> Quote.\n<hr>\n~~~",
                      "~~~ Chapter 1: E = mc² ~~~", "~~~ {Interlude} ~~~", "~~~ {.sh} text",
-                     "Prose.\n~~~\nls\n~~~\n~~~", "~~~ Part One ~~~\nText.\n~~~~~~~~\nMore.\n~~~"):
+                     "Prose.\n~~~\nls\n~~~\n~~~", "~~~ Part One ~~~\nText.\n~~~~~~~~\nMore.\n~~~",
+                     "Contact us at <li@example.org>\n~~~", "Text \\<div>\n~~~", "Text <p-x>\n~~~",
+                     "<!-- a --> text <!-- b -->\n~~~", "[Note]: see [the appendix] first\n~~~",
+                     '[Ann]: "No." She left.\n~~~', "- Item\n\n  More.\n~~~", "1. Item\n\n   - Item\n~~~"):
             with self.subTest(text=text):
                 book = f"{text}\n\n# The Book\n\nProse.\n\n~~~sh\n# sample\n~~~\n\n# Next"
                 blocks = convert.parse_structural_blocks(book)
@@ -2101,6 +2104,56 @@ class MarkdownFenceTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 opens = '"one\\n\\ntwo"' in result.stdout
                 self.assertEqual(any("one\n\ntwo" in block for block, _ in convert.parse_structural_blocks(text)), opens)
+
+    @process_guard.needs("pandoc")
+    def test_lines_that_only_resemble_a_block_are_text_above_a_fence(self):
+        """Each kind of line that ends a paragraph, next to lines that nearly are one."""
+        alone = (
+            "Text <div>", "Text \\<div>", "Text \\\\<div>", "Text <li@example.org>", "Text <p:x>", "Text <p-x>", "Text <div",
+            "Text < div>", "Text <p a=b c='<' d=\"e\">", 'Text <p "a">', "Text <td@a b>", "Text <h1x>", "Text </div >",
+            'Text <div\nclass="a">', 'Text <a href="<div>">', "<div>text", "Text `<div>`",
+            "<!-- a -->", "<!-- a\nb -->", "<!-- a --> b", "<!-- a --> b <!-- c -->", "<video>\na\n</video>",
+            "[a]: b", "[a]: b c", "[a]: b\n  \"C\"", "[a]:\n  b", "[a]:\n  b\n  'C'", "[a]: b\n  (C)", '[a]: b "C" d',
+            '[a]: b\n"C" d', "[a]: <b c>", '[a]: b "C" {.d}', "[a]: b\nc", "[a]: see [b] c", "[a]: b [c](d)", "[@a]: b", "[a b",
+            "|a|b|", "|a|b|\n|-|-|\n|c|d|", "a|b\n-|-\nc|d", "a|b\n-|-\nc", "| a", "| a\n  b", "| a\nb",
+            "+---+\n| a |\n+---+", "+---+\n| a |", "*-*", "- - *", "--",
+            "- a\n\n  b", "- a\n\nb", "- a\n\n  b\n- c", "- a\n\n  - b", "1. a\n\n   b\nc", "- a\n\n  # b", "-     a", "  # a")
+        after_prose = ("<!-- a -->", "[a]: b", "<div>", "<video>", "a|b\n-|-\nc|d", "| a")
+        for above in (*alone, *(f"Prose.\n{above}" for above in after_prose)):
+            with self.subTest(above=above):
+                text = f"Start.\n\n{above}\n~~~sh\none\n\ntwo\n~~~\n"
+                result = process_guard.run_tool(
+                    "pandoc", "-f", "markdown+smart+east_asian_line_breaks+ascii_identifiers", "-t", "json", input=text)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = text.split("\n")
+                code = [lines[block.start:block.stop] for block in convert.code_blocks(lines) if not block.is_text]
+                self.assertEqual(["~~~sh", "one", "", "two", "~~~"] in code, '"one\\n\\ntwo"' in result.stdout)
+
+    def test_an_unclosed_fence_right_under_a_tag_hides_the_rest_of_the_chunk(self):
+        self.assertEqual(convert.code_lines(["<div>", "```sh", "# comment"], include_unclosed=True), {1, 2})
+
+    def test_a_note_that_starts_with_code_is_one_block(self):
+        for first in ("       code\n        more", "-     code", "~~~\n    x\n    ~~~", "```\n    x\n\n    y\n    ```"):
+            with self.subTest(first=first):
+                note = f"[^1]: {first}\n\n    Text."
+                blocks = convert.parse_structural_blocks(f"{note}\n\nProse.")
+                self.assertEqual([block for block in blocks if block[0]], [(note, "footnote"), ("Prose.", "paragraph")])
+
+    def test_text_in_tildes_stays_in_the_chunk_of_the_text_above_it(self):
+        for above in ("- Item\n\n  More.", "> Quote.", "[^1]: Note"):
+            for below in ("~~~", "~~~\nls\n~~~", "~~~\n" + "word\n" * 60 + "~~~"):
+                for size in (5, 20, 40):
+                    with self.subTest(above=above, below=below[:8], size=size), contextlib.redirect_stdout(io.StringIO()):
+                        text = f"Prose.\n\n{above}\n{below}\n\n# Next"
+                        chunks = convert.merge_blocks_to_chunks(convert.parse_structural_blocks(text), size)
+                        self.assertEqual([c for c in chunks if c.lstrip().startswith("~~~")], [])
+                        self.assertEqual("".join("\n".join(chunks).split()), "".join(text.split()))
+
+    def test_an_item_that_starts_with_code_stays_in_its_list(self):
+        for item in ("-     code\n      more", "1.     code\n       more"):
+            with self.subTest(item=item):
+                text = f"{item}\n\n  Text.\n- b"
+                self.assertEqual(convert.parse_structural_blocks(text), [(text, "list")])
 
     def test_a_tilde_fence_pandoc_reads_as_text_stays_whole_up_to_a_blank(self):
         for text in ("~~~ python linenums\n# hello\n~~~", "Prose.\n~~~sh\n# hello\n~~~",

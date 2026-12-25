@@ -336,20 +336,15 @@ def translation_runs(temp_dir):
     """The source files to translate, as lists of files that follow one another
     in the book: preserved sections come between two lists.
 
-    Without a usable manifest these are all files named like a chunk."""
+    Without a usable manifest these are all chunk files, and list_chunk_files
+    raises ValueError for a stray one."""
     manifest = _load_manifest(temp_dir, preservation_only=True)
     if manifest:
         preserved = manifest.get("preservation", {}).get("chunks", {})
         chunks = [(chunk["source_file"], chunk["id"] in preserved)
                   for chunk in sorted(manifest["chunks"], key=lambda c: c["order"])]
     else:
-        names = {}
-        for name in os.listdir(temp_dir):
-            try:
-                names[name] = int(chunk_id_from_file_name(name)[len('chunk'):])
-            except ValueError:
-                continue
-        chunks = [(name, False) for name in sorted(names, key=names.get)]
+        chunks = [(name, False) for name in list_chunk_files(temp_dir)]
     runs = [[]]
     for name, is_preserved in chunks:
         if is_preserved:

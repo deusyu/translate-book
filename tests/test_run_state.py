@@ -392,6 +392,13 @@ class TermRetranslationTests(unittest.TestCase):
                                         'chunk0001': {'category': 'cover', 'reason': 'original'}}})
                 self.assertEqual(self.found('chunk0002'), expected)
 
+    def test_a_missing_chunk_is_no_context_for_the_chunk_after_it(self):
+        text = '    Near New\n    York.'
+        self.book({'chunk0001': ('- List', '- List'), 'chunk0002': ('End of list.', 'End.'), 'chunk0003': (text, text)})
+        for _ in range(2):
+            self.assertEqual(self.found('chunk0003'), (0, False, 'unchanged'))
+            (self.dir / 'chunk0002.md').unlink(missing_ok=True)
+
     def test_a_file_not_named_like_a_chunk_stops_nothing(self):
         self.book({'chunk0001': ('New York.', '纽约。')})
         self.glossary([term('New York', '纽约')])

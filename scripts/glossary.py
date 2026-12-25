@@ -28,6 +28,7 @@ Lives at <temp_dir>/glossary.json and is meant to be hand-edited.
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -421,23 +422,38 @@ _BLOCK = re.compile(r'(?:#{1,6}(?: |$)|:{3,}|\||<!--)')
 _COLUMN_RULE = re.compile(r'-{2,}(?: -{2,})+|\|?:?-+:?(?: ?[|+] ?:?-+:?)+\|?')
 
 
-def _table_rows(lines, code):
+def _goes_on(lines, i, rule):
+    """Whether the table with this rule goes on in the chunk that starts after
+    line i. The splitter keeps the blank line that ends a table, so it cut one
+    in two only if there is none, and then the lines still look like rows."""
+    if not lines[i - 1].strip():
+        return False
+    gap = r'\|' if '|' in rule or '+' in rule else r'\S(?:[ \xa0]{2,}|\t)\s*\S'
+    return any(re.search(gap, line) for line in itertools.takewhile(str.strip, itertools.islice(lines, i + 1, None)))
+
+
+def _table_rows(raw, lines, code, seams):
     """Yield each table row with the index of its column rule.
 
     A simple or pipe table ends at a blank line. Pandoc multiline tables
     have an extra dashed rule above the header and below the final row.
+    raw holds the lines before folding, and seams the blank lines that stand
+    between two chunks.
     """
     start = 0
     rule = None
     multiline = False
     for i, line in enumerate(lines):
+        if rule is not None and line and '|' in lines[rule] and '|' not in line and not line.startswith('<!-- tb:'):
+            start = i  # A line without a pipe ends a pipe table.
+            rule = None
         if i in code:
             start = i + 1
             rule = None
             multiline = False
         elif not line:
             start = i + 1
-            if not multiline:
+            if not multiline and not (rule is not None and i in seams and _goes_on(raw, i, lines[rule])):
                 rule = None
         elif rule is not None:
             yield i, rule
@@ -463,20 +479,21 @@ class _SearchText(str):
     """Text that _search_text has folded."""
 
 
-def _search_text(text, code=None):
-    """Fold paragraph wraps once per chunk. Retain a newline at block boundaries
-    so a normalized term containing spaces can never match across them.
+def _search_text(text):
+    """The text as the matcher reads it, judged by itself: search_texts() also
+    knows the chunks before it."""
+    return text if isinstance(text, _SearchText) else _SearchText(''.join(_folded(text.split('\n'))))
 
-    code holds the indices of the chunk's code lines. Without it, they are
-    looked for in the text alone."""
-    if isinstance(text, _SearchText):
-        return text
-    lines = text.split('\n')
-    separate = set(code_lines(lines) if code is None else code)
+
+def _folded(lines, seams=()):
+    """Fold paragraph wraps. Retain a newline at block boundaries so a normalized
+    term containing spaces can never match across them. Return a part for each
+    line: the newline or space before it, and its text."""
+    separate = set(code_lines(lines))
     rows = [surface_key(line) for line in lines]
     prefixes = [_PREFIX.match(row).group() for row in rows]
     bodies = [row[len(prefix):] for row, prefix in zip(rows, prefixes)]
-    for i, rule in _table_rows(bodies, separate):
+    for i, rule in _table_rows(lines, bodies, set(separate), seams):
         separate.add(i)
         rows[i] = _table_text(lines[i], lines[rule])
     parts = []
@@ -486,35 +503,39 @@ def _search_text(text, code=None):
         item = prefixes[i].strip('> ')
         standalone = i in separate or not body or _BLOCK.match(body)
         if standalone or item or previous_depth is None or depth > previous_depth:
-            if i:
-                parts.append('\n')
-            parts.append(rows[i])
+            parts.append(('\n' if i else '') + rows[i])
         else:
-            parts.extend((' ', body))
+            parts.append(' ' + body)
         previous_depth = None if standalone or lines[i].endswith(('  ', '\\')) else depth
-    return _SearchText(''.join(parts))
+    return parts
 
 
 def search_texts(chunks_dir):
     """The text of each source chunk to translate as the matcher reads it, by
     file name. An unreadable file is left out.
 
-    Code is looked for across the chunks: one can start inside a long list item,
-    where only the chunks before it tell indented text from code."""
-    texts = {}
-    for run in translation_runs(chunks_dir):
-        chunks, lines = {}, []
-        for name in run:
+    Chunks that follow one another are read together: one can start inside a long
+    list item or table, and only the chunks before it tell. Nothing is known of
+    a chunk after a preserved section or an unreadable file."""
+    runs = []
+    for names in translation_runs(chunks_dir):
+        runs.append({})
+        for name in names:
             try:
-                text = (Path(chunks_dir) / name).read_text(encoding='utf-8')
+                runs[-1][name] = (Path(chunks_dir) / name).read_text(encoding='utf-8').split('\n')
             except OSError as e:
                 print(f"Warning: could not read {name}: {e}", file=sys.stderr)
-                continue
-            chunks[name] = text, len(lines)
-            lines += text.split('\n') + ['']
-        code = code_lines(lines)
-        for name, (text, start) in chunks.items():
-            texts[name] = _search_text(text, {i for i in range(text.count('\n') + 1) if start + i in code})
+                runs.append({})
+    texts = {}
+    for chunks in runs:
+        lines, starts = [], {}
+        for name, chunk in chunks.items():
+            starts[name] = len(lines)
+            lines += [*chunk, '']
+        parts = _folded(lines, {start - 1 for start in starts.values()})
+        for name, start in starts.items():
+            first, *rest = parts[start:start + len(chunks[name])]
+            texts[name] = _SearchText(''.join([first.lstrip('\n'), *rest]))
     return texts
 
 
