@@ -362,6 +362,23 @@ class TermRetranslationTests(unittest.TestCase):
         self.assertPlanned('chunk0003', 'translate', self.mismatch('NYC'))
         self.assertPlanned('chunk0004', 'translate', self.mismatch('NYC'))
 
+    def test_only_prose_after_a_split_table_queues_and_records_a_wrapped_term(self):
+        chunks = {
+            'chunk0001': 'City   Town\n----   ----\nACME   New\nYork   City',
+            'chunk0002': '       Hold\n       Hold\nACME   New\nYork   City',
+            'chunk0003': '\n    New\n    York\n',
+            'chunk0004': 'Near New\nYork.',
+        }
+        self.book({key: (text, text) for key, text in chunks.items()})
+        self.glossary([])
+        self.record(*chunks)
+        self.glossary([term('New York', '纽约')])
+        self.assertEqual(run_state.plan(str(self.dir))['translation_chunk_ids'], ['chunk0004'])
+        self.record(*chunks)
+        records = run_state.load_run_state(str(self.dir))['chunks']
+        self.assertEqual([records[key]['local_entity_targets'] for key in chunks],
+                         [{}, {}, {}, {'New York': '纽约'}])
+
     def found(self, chunk_id):
         """Whether the count, the prompt and the plan find New York, added after the translation."""
         self.glossary([])
