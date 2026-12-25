@@ -121,6 +121,12 @@ def file_hash(filepath):
     return h.hexdigest()
 
 
+def source_chunk_hash(temp_dir, name):
+    """Hash the original bytes only after the same file check as read_source_text."""
+    _check_regular(temp_dir, name)
+    return file_hash(os.path.join(temp_dir, name))
+
+
 def read_source_text(temp_dir, name):
     """Read a source chunk. Raises OSError, or ValueError naming the file if it
     is not a regular file with UTF-8 text."""

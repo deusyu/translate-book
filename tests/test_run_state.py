@@ -415,6 +415,57 @@ class TermRetranslationTests(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.found('chunk0003'), (0, False, 'unchanged'))
             (self.dir / 'chunk0002.md').unlink(missing_ok=True)
+        self.assertPlanned('chunk0002', 'translate', 'manifest_source_hash_changed')
+
+    def test_without_a_glossary_the_plan_does_not_open_a_source_link_for_hashing(self):
+        self.book({'chunk0001': ('Text.', 'Text.'), 'chunk0002': ('Other.', 'Other.')})
+        source = self.dir / 'chunk0001.md'
+        source.unlink()
+        source.symlink_to('.')  # Opening the target would raise IsADirectoryError.
+        (self.dir / 'output_chunk0001.md').unlink()
+        result = process_guard.run_script('run_state.py', 'plan', str(self.dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('symlink', result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan['invalid_source_chunk_ids'], ['chunk0001'])
+        self.assertEqual(plan['translation_chunk_ids'], [])
+        self.assertEqual(plan['record_only_chunk_ids'], ['chunk0002'])
+
+    def test_a_source_symlink_needs_repair_even_when_its_target_has_the_recorded_hash(self):
+        self.book({'chunk0001': ('Near New York.', 'Near New York.'),
+                   'chunk0002': ('Other text.', 'Other text.')})
+        self.glossary([])
+        self.record('chunk0001', 'chunk0002')
+        self.glossary([term('New York', '纽约')])
+        before = run_state.plan(str(self.dir))
+        self.assertEqual(before['translation_chunk_ids'], ['chunk0001'])
+
+        source = self.dir / 'chunk0001.md'
+        target = source.rename(self.dir / 'notes.md')
+        source.symlink_to(target.name)
+
+        def run(action):
+            result = process_guard.run_script('run_state.py', action, str(self.dir))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('chunk0001.md', result.stderr)
+            self.assertIn('symlink', result.stderr)
+            return json.loads(result.stdout)
+
+        plan = run('plan')
+        self.assertEqual([item['action'] for item in plan['chunks']], ['repair', 'unchanged'])
+        self.assertEqual(plan['chunks'][0]['reasons'], ['source_not_regular'])
+        self.assertEqual(plan['invalid_source_chunk_ids'], ['chunk0001'])
+        self.assertEqual(plan['unchanged_chunk_ids'], ['chunk0002'])
+        self.assertEqual(plan['translation_chunk_ids'], [])
+        self.assertEqual(plan['record_only_chunk_ids'], [])
+        status = run('status')
+        self.assertEqual((status['invalid_source_chunks'], status['unchanged'],
+                          status['translation_needed'], status['record_only_needed']), (1, 1, 0, 0))
+        self.assertEqual(run('record-all')['recorded_chunk_ids'], ['chunk0002'])
+
+        source.unlink()
+        target.rename(source)
+        self.assertEqual(run_state.plan(str(self.dir)), before)
 
     def test_a_damaged_chunk_is_an_error_only_where_it_is_needed(self):
         text = '    Near New\n    York.'
@@ -424,8 +475,8 @@ class TermRetranslationTests(unittest.TestCase):
             path.unlink()
             path.symlink_to('notes.md')
 
-        for damage, message in ((link, 'not a regular file but a symlink'),
-                                (lambda path: path.write_bytes(b'\xff'), 'not UTF-8 text')):
+        for damage, message, expected in ((link, 'not a regular file but a symlink', 'repair'),
+                                          (lambda path: path.write_bytes(b'\xff'), 'not UTF-8 text', 'translate')):
             with self.subTest(message=message):
                 self.book({'chunk0001': ('- List', '- List'), 'chunk0002': (text, text)})
                 self.glossary([])
@@ -445,7 +496,8 @@ class TermRetranslationTests(unittest.TestCase):
                     self.assertNotIn('Traceback', result.stderr)
                     self.assertNotIn('New York', result.stdout)
                     if action == 'plan':
-                        self.assertEqual(json.loads(result.stdout)['chunks'][1]['action'], 'unchanged')
+                        chunks = json.loads(result.stdout)['chunks']
+                        self.assertEqual([c['action'] for c in chunks], [expected, 'unchanged'])
                 self.assertEqual((self.dir / 'glossary.json').read_bytes(), saved)
                 (self.dir / 'chunk0001.md').unlink()
 

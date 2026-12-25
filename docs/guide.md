@@ -421,6 +421,8 @@ The skill launches subagents in batches (default: 8 concurrent). Each subagent:
 
 Before launching subagents, `scripts/run_state.py plan <temp_dir>` decides which chunks need translation, which existing outputs only need state recording, and which are unchanged. Use `--retranslate-untracked` only when adopting an old temp dir whose existing outputs should be forced through the current glossary. If a run is interrupted, re-running skips chunks that already have valid output files and current state. Failed chunks are retried once automatically.
 
+For chunks marked for translation in the manifest, `plan` lists symlinks and other non-regular source files under `invalid_source_chunk_ids` (action `repair`). `status` counts them in `invalid_source_chunks`. They stay out of the translation and recording queues, including `record-all`. Restore the original chunks as regular files and rerun the plan before building.
+
 <a id="build"></a>
 
 ### Step 3: Merge & Build

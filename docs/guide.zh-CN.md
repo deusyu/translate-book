@@ -421,6 +421,8 @@ Skill 分批启动 subagent（默认 8 路并发）。每个 subagent：
 
 启动 subagent 前，`scripts/run_state.py plan <temp_dir>` 会判断哪些 chunk 需要翻译、哪些已有输出只需记录状态、哪些无需处理。只有在接管旧 temp 目录且明确希望现有输出按当前术语表重译时，才使用 `--retranslate-untracked`。如果运行中断，重新运行会跳过已有合法输出且状态仍有效的 chunk。翻译失败的 chunk 会自动重试一次。
 
+如果清单中待翻译的源 chunk 是符号链接或其他非普通文件，`plan` 会将它列入 `invalid_source_chunk_ids`，动作标为 `repair`。`status` 用 `invalid_source_chunks` 单独统计。这些 chunk 不进入翻译和记录队列，`record-all` 也会跳过它们。构建前请将对应的原文分块恢复为普通文件，再运行一次 `plan`。
+
 <a id="build"></a>
 
 ### 第三步：合并与构建
