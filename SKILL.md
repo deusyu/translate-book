@@ -450,10 +450,15 @@ Capture stdout JSON:
 
 - `translation_chunk_ids` — chunks to translate in this run.
 - `preserved_chunk_ids` — originals copied locally. Leave them out of every batch.
+- `invalid_source_chunk_ids` — source files that are symlinks or other
+  non-regular files (action `repair`, reason `source_not_regular`).
 - `record_only_chunk_ids` — existing valid outputs that need `run_state.json`
   records but do not need translation.
 - `unchanged_chunk_ids` — existing outputs already consistent with the current
   source chunks and glossary.
+
+If `invalid_source_chunk_ids` is non-empty, report those ids and leave their
+files untouched. Other chunks can still be recorded or translated.
 
 If `record_only_chunk_ids` is non-empty, record them before launching
 sub-agents: write the ids to `<temp_dir>/record_ids.txt` with your
@@ -463,8 +468,10 @@ file-writing tool, one per line, replacing any earlier list, then run:
 python3 "{baseDir}/scripts/run_state.py" record "<temp_dir>" < "<temp_dir>/record_ids.txt"
 ```
 
-Use `translation_chunk_ids` as the work queue for Step 4. If it is empty, skip
-to Step 5.
+Use `translation_chunk_ids` as the work queue for Step 4. Once the queue is
+empty, proceed to Step 5 only if `invalid_source_chunk_ids` is also empty.
+Otherwise stop and repeat Step 3.7 once the original source chunks have been
+restored as regular files.
 
 ### 4. Parallel Translation with Sub-Agents
 
@@ -528,7 +535,9 @@ python3 "{baseDir}/scripts/glossary.py" print-terms-for-chunk "<temp_dir>" "chun
 
 Capture stdout. The CLI emits a 3-column markdown table (`原文 | 别名 | 译文`) of every term that either appears in this chunk (by source OR any alias) OR is in the top-N most-frequent terms book-wide. Inject the table as `{TERM_TABLE}` in rule #13 of the translation prompt. **If stdout is empty (no glossary, or no relevant terms), omit rule #13 from this chunk's prompt entirely** — do not leave a dangling `{TERM_TABLE}` placeholder.
 
-**Neighbor context assembly** — before spawning a sub-agent, run:
+**Neighbor context assembly** — if either neighbor is in
+`invalid_source_chunk_ids`, omit neighbor context for this chunk. Otherwise,
+before spawning a sub-agent, run:
 
 ```bash
 python3 "{baseDir}/scripts/chunk_context.py" "<temp_dir>" "chunk<NNNN>.md"
@@ -761,6 +770,8 @@ Also run the selective re-translation state snapshot:
 python3 "{baseDir}/scripts/run_state.py" status "<temp_dir>"
 ```
 
+If `invalid_source_chunks` is nonzero, return to Step 3.7 before building.
+
 Surface a one-line summary in the verification report:
 
 > Translated chunks: 50 • Meta files: 48 found / 47 consumed • Malformed: 1 (chunk0099 — see stderr) • Chunks missing meta: chunk0017, chunk0042
@@ -951,8 +962,10 @@ If the user finds problems in a few places after the build, fix the affected
 chunks rather than `output.md`: whenever a chunk changes, the build re-merges
 `output.md` from the chunks and discards edits made there.
 
-For any section selection, run the Step 3.7 plan first. Limit file searches and
-edits to outputs outside `preserved_chunk_ids`. Never clear, edit, record or
+Run the Step 3.7 plan first. Leave the outputs of `invalid_source_chunk_ids`
+untouched until the original source files are restored and checked again.
+For any section selection, limit file searches and edits to outputs
+outside `preserved_chunk_ids`. Never clear, edit, record or
 retranslate a preserved copy. A new selection needs a new `temp_root`.
 
 1. Find the chunk: search only eligible files in `<temp_dir>/output_chunk*.md` for the passage

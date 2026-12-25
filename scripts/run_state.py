@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 import glossary as glossary_mod
 from manifest import (check_chunk_id, chunk_file_name, chunk_id_from_file_name, file_hash,
-                      list_chunk_files, load_manifest, read_output_text)
+                      list_chunk_files, load_manifest, read_output_text, source_chunk_hash)
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -417,11 +417,13 @@ def plan(temp_dir, retranslate_untracked=False):
         "glossary_hash": glossary_hash,
         "translation_chunk_ids": [],
         "preserved_chunk_ids": [],
+        "invalid_source_chunk_ids": [],
         "record_only_chunk_ids": [],
         "unchanged_chunk_ids": [],
         "chunks": [],
         "decision_rules": [
             "preserved_original",
+            "source_not_regular",
             "missing_output_or_empty_output",
             "blank_or_unreadable_output",
             "manifest_source_hash_changed",
@@ -447,7 +449,6 @@ def plan(temp_dir, retranslate_untracked=False):
 
     for entry in entries:
         chunk_id = entry["id"]
-        source_path = os.path.join(temp_dir, entry["source_file"])
         output_path = os.path.join(temp_dir, entry["output_file"])
         item = {
             "chunk_id": chunk_id,
@@ -462,6 +463,19 @@ def plan(temp_dir, retranslate_untracked=False):
             item["action"] = "preserve"
             _reason(item, "preserved_original")
             result["preserved_chunk_ids"].append(chunk_id)
+            result["chunks"].append(item)
+            continue
+
+        try:
+            current_source_hash = source_chunk_hash(temp_dir, entry["source_file"])
+        except FileNotFoundError:
+            current_source_hash = ""
+        except ValueError as e:
+            if not glossary:  # Otherwise search_texts already warned about this file.
+                print(f"Warning: {e}", file=sys.stderr)
+            item["action"] = "repair"
+            _reason(item, "source_not_regular")
+            result["invalid_source_chunk_ids"].append(chunk_id)
             result["chunks"].append(item)
             continue
 
@@ -482,7 +496,6 @@ def plan(temp_dir, retranslate_untracked=False):
                 item["action"] = "translate"
                 _reason(item, "blank_output")
 
-        current_source_hash = file_hash(source_path) if os.path.exists(source_path) else ""
         manifest_source_hash = entry.get("manifest_source_hash", "")
         if item["action"] == "unchanged" and manifest_source_hash:
             if current_source_hash != manifest_source_hash:
@@ -560,6 +573,7 @@ def status(temp_dir):
         "tracked_chunks": len(set(state["chunks"]).difference(preserved)),
         "source_chunks": len(planned["chunks"]),
         "preserved_chunks": len(preserved),
+        "invalid_source_chunks": len(planned["invalid_source_chunk_ids"]),
         "translation_needed": len(planned["translation_chunk_ids"]),
         "record_only_needed": len(planned["record_only_chunk_ids"]),
         "unchanged": len(planned["unchanged_chunk_ids"]),
