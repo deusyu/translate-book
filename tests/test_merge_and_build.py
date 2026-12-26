@@ -2559,6 +2559,20 @@ class FormatResultTests(unittest.TestCase):
                 os.path.join(self.temp_dir, "book_doc.html"), self.temp_dir, ".pdf", "zh-CN")
         return status, out.getvalue()
 
+    def test_interrupted_build_shows_publisher_diagnostics_and_reraises_the_signal(self):
+        root = Path(self.temp_dir)
+        for interrupt in (KeyboardInterrupt(), merge_and_build.Terminated(signal.SIGTERM)):
+            interrupt.stdout, interrupt.stderr = "rendering progress", "renderer diagnostic"
+            out = io.StringIO()
+            with mock.patch.object(merge_and_build, "run_tree", side_effect=interrupt), \
+                    contextlib.redirect_stdout(out), self.assertRaises(type(interrupt)) as raised:
+                merge_and_build.generate_format(str(root / "book_doc.html"), self.temp_dir, ".pdf", "zh-CN")
+            self.assertIs(raised.exception, interrupt)
+            self.assertIn("rendering progress", out.getvalue())
+            self.assertIn("renderer diagnostic", out.getvalue())
+            self.assertFalse(list(root.glob(".publish-*")))
+            self.assertFalse((root / "book.pdf").exists())
+
     def test_generate_format_tells_the_publisher_exit_statuses_apart(self):
         cases = [
             (calibre_html_publish.EXIT_TIMED_OUT, merge_and_build.FORMAT_TIMED_OUT),

@@ -30,7 +30,7 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
                       read_output_text, validate_for_merge)
 from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE,
                                   _move_into_place, calibre_timeout)
-from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, TimedOut, find_calibre_convert,
+from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, Terminated, TimedOut, find_calibre_convert,
                             publisher_environment, run_pandoc, run_tree)
 from convert import Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request
 from markdown_code import code_lines
@@ -1871,7 +1871,8 @@ class CalibreOnce:
 
 
 def _print_publisher_output(result):
-    for output in (result.stdout, result.stderr):
+    # A signal can arrive before the runner has opened its pipes.
+    for output in (getattr(result, "stdout", ""), getattr(result, "stderr", "")):
         for line in output.rstrip().splitlines()[-PUBLISH_OUTPUT_LINES:]:
             print(f"  {line}")
 
@@ -1960,6 +1961,9 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
         # Background shells may ignore SIGINT even before Python starts.
         result = run_tree(cmd, publisher_timeout, env=publisher_environment(),
                           stop_signal=signal.SIGTERM, stop_wait=PUBLISHER_STOP_WAIT)
+    except (KeyboardInterrupt, Terminated) as e:
+        _print_publisher_output(e)
+        raise
     except TimedOut as e:
         print(f"Failed to generate {output_ext} (calibre_html_publish.py timed out after {e.timeout} seconds):")
         _print_publisher_output(e)
