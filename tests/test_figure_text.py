@@ -4,6 +4,7 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
 import struct
 import sys
@@ -146,14 +147,44 @@ class SidecarTests(unittest.TestCase):
         self.assertIsNone(self.error(self.sidecar()))
         self.assertIsNone(self.error(self.sidecar(kind="photo", blocks=[])))
 
+    def test_overlay_boxes_map_the_raw_blocks_to_rendered_indices(self):
+        sidecar = self.sidecar(blocks=["123", "Web  server", "Client", " Web\nserver "], boxes=[
+            [1, 0, 0, 50, 20, 15], [2, 50, 0, 100, 20, 20],
+            [3, 10, 20, 40, 50, 20], [4, 50, 20, 100, 50, 20], [2, 0, 50, 50, 80, 20],
+        ])
+        self.assertEqual(figure_text.overlay_boxes(sidecar, (100, 80)), [
+            [1, 50, 0, 100, 20, 20], [2, 10, 20, 40, 50, 20],
+            [1, 50, 20, 100, 50, 20], [1, 0, 50, 50, 80, 20],
+        ])
+        self.assertEqual(figure_text.overlay_boxes(dict(sidecar, kind="photo"), (100, 80)), [])
+
+    def test_ignore_only_bad_boxes_without_losing_labels(self):
+        good = [1, 10, 20, 120, 90, 15]
+        bad = [None, "string", {}, False, [], good[:-1], good + [0]]
+        for i, value in ((0, True), (0, 0), (0, 2), (1, -1), (2, -1), (3, 10), (3, 121),
+                         (4, 20), (4, 91), (5, 0), (5, 71), (5, 15.0), (5, "15")):
+            bad.append(good[:i] + [value] + good[i + 1:])
+        sidecar = self.sidecar(boxes=bad + [good])
+        self.assertIsNone(self.error(sidecar))
+        self.assertEqual(figure_text.overlay_boxes(sidecar, (120, 90)), [good])
+        self.assertEqual(figure_text.overlay_boxes(sidecar, (None, None)), [])
+        for boxes in (None, "string", {}, [good] * (figure_text.MAX_BOXES + 1)):
+            self.assertIsNone(self.error(self.sidecar(boxes=boxes)))
+            self.assertEqual(figure_text.overlay_boxes(self.sidecar(boxes=boxes), (120, 90)), [])
+        self.assertEqual(figure_text.overlay_boxes(self.sidecar(), (120, 90)), [])
+
     def test_rejects_schema_violations(self):
         self.assertIn("version", self.error(self.sidecar(version=2)))
+        self.assertIn("version", self.error(self.sidecar(version=True)))
         self.assertIn("sha256", self.error(self.sidecar(sha256="b" * 64)))
         self.assertIn("kind", self.error(self.sidecar(kind="poster")))
         self.assertIn("list of strings", self.error(self.sidecar(blocks="Client")))
         self.assertIn("list of strings", self.error(self.sidecar(blocks=["ok", 3])))
         self.assertIn("file name", self.error(self.sidecar(sha256="x"), sha="x"))
         self.assertIn("object", self.error(["Client"]))
+        for label in (" ", "\x00", "\ud800"):
+            with self.subTest(label=label):
+                self.assertIn("block 1", self.error(self.sidecar(blocks=[label])))
 
     def test_rejects_oversized_text(self):
         self.assertIn("at most", self.error(self.sidecar(blocks=["x"] * (figure_text.MAX_BLOCKS + 1))))
@@ -168,6 +199,47 @@ class SidecarTests(unittest.TestCase):
             sidecar, error = figure_text.load_sidecar(path)
         self.assertIsNone(sidecar)
         self.assertIn("cannot read JSON", error)
+
+
+class FigureBlockTests(unittest.TestCase):
+    OPEN = '::: {.figure-text image="images/flow.png"}'
+    SOURCE = OPEN + "\n- Client\n- Load \\*balancer\\*\n:::"
+    OUTPUT = OPEN + "\n- 客户端\n- 负载均衡器\n:::"
+
+    def test_ranges_keep_markdown_escapes_and_repeated_images(self):
+        text = "Text\n\n" + self.SOURCE + "\n\n" + self.SOURCE + "\n"
+        items = ["Client", r"Load \*balancer\*"]
+        self.assertEqual(figure_text.figure_block_ranges(text),
+                         [(2, 6, self.OPEN, items), (7, 11, self.OPEN, items)])
+        self.assertEqual(figure_text.figure_blocks(text), [(self.OPEN, items)] * 2)
+        self.assertIsNone(figure_text.figure_text_error(text, text.replace(self.SOURCE, self.OUTPUT)))
+
+    def test_missing_extra_reordered_and_empty_labels_fail_validation(self):
+        other = self.SOURCE.replace('flow.png', 'other.png')
+        for output, message in (
+                (self.OUTPUT.replace("- 客户端\n", ""), "expected 2 items, found 1"),
+                (self.OUTPUT.replace("- 客户端", "- 客户端\n- 服务器"), "expected 2 items, found 3"),
+                (self.OUTPUT.replace("- 客户端", "-  \t"), "nonempty"),
+                (self.OUTPUT.replace("- 客户端", "客户端"), "nonempty"),
+                (self.OUTPUT.replace("- 客户端", "1. 客户端"), "nonempty"),
+                (self.OUTPUT + "\n\n" + self.OUTPUT, "extra   opening lines"),
+                (self.OUTPUT[:-3], "without a closing"),
+                ("", "missing opening lines")):
+            with self.subTest(output=output):
+                self.assertIn(message, figure_text.figure_text_error(self.SOURCE, output))
+        self.assertIn("out of order", figure_text.figure_text_error(
+            self.SOURCE + "\n\n" + other, other + "\n\n" + self.OUTPUT))
+
+    def test_code_and_raw_html_are_untouched(self):
+        for example in ("~~~markdown\n" + self.SOURCE + "\n~~~",
+                        "    " + self.SOURCE.replace("\n", "\n    "),
+                        "<pre>\n" + self.SOURCE + "\n</pre>", "<!--\n" + self.SOURCE + "\n-->"):
+            with self.subTest(example=example):
+                text = example + "\n\n" + self.SOURCE + "\n"
+                self.assertEqual(figure_text.figure_blocks(text), figure_text.figure_blocks(self.SOURCE))
+                self.assertEqual(figure_text.without_figure_blocks(text), example + "\n")
+                self.assertEqual(figure_text.inject_text(text, lambda ref: None), (example + "\n", 0))
+                self.assertIsNone(figure_text.figure_text_error(example, ""))
 
 
 class WorkspaceMixin:
@@ -220,6 +292,90 @@ class WorkspaceMixin:
 
 
 class PlanTests(WorkspaceMixin, unittest.TestCase):
+    def test_inline_code_and_hidden_references_do_not_request_vision(self):
+        text = ('`![](example.png)` <!-- ![](hidden.png) --> ![](shown.png)\n'
+                '`<img src="code.png">` <script>![](script.png)</script>')
+        self.assertEqual(list(figure_text._image_lines(text.split("\n"))), [(0, ["shown.png"])])
+
+    def test_queue_excludes_external_unsafe_and_unlisted_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            (root / "other.png").write_bytes(self.PHOTO)
+            (root / "images" / "linked.png").symlink_to("photo.png")
+            (root / "images" / "linked").symlink_to(".")
+            refs = ("other.png", "images/../other.png", "images/%2e%2e/other.png",
+                    "images/%00photo.png", "images/linked.png", "images/linked/photo.png",
+                    "%2Fimages/photo.png", "file:images/photo.png", "//example.com/a.png")
+            (root / "chunk0001.md").write_text(" ".join(f"![]({ref})" for ref in refs), encoding="utf-8")
+            (root / "chunk0002.md").write_text("![](./images/flow.png)", encoding="utf-8")
+            (root / "chunk0003.md").write_text("![](images/photo.png)", encoding="utf-8")
+            result = figure_text.plan(tmp)
+            self.assertEqual([q["paths"] for q in result["queue"]], [["images/flow.png"]])
+            self.assertEqual([s["path"] for s in result["skipped"]], list(refs))
+            self.write_sidecar(root, self.PHOTO)
+            self.assertEqual(figure_text.inject(tmp)["updated_chunks"], [])
+
+    def test_never_follow_links_for_reading_or_writing_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            sidecar = self.write_sidecar(root, self.FLOW)
+            other = sidecar.rename(root / "original.json")
+            sidecar.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "link"):
+                figure_text.plan(tmp)
+            self.assertIn("link", figure_text.validate(tmp)["invalid"][0]["error"])
+            self.assertEqual(figure_text.inject(tmp)["blocks"], 1)  # Local SVG only.
+            folder = sidecar.parent
+            target = folder.rename(root / "other")
+            folder.symlink_to(target)
+            for operation in (figure_text.plan, figure_text.validate, figure_text.inject):
+                with self.assertRaisesRegex(ValueError, "link"):
+                    operation(tmp)
+
+    def test_resume_warns_before_removing_blocks_with_a_missing_transcription(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            sidecar = self.write_sidecar(root, self.FLOW)
+            figure_text.inject(tmp)
+            self.assertEqual(figure_text.plan(tmp)["unresolved_blocks"], [])
+            sidecar.unlink()
+            result = figure_text.plan(tmp)
+            self.assertEqual(result["unresolved_blocks"], [
+                {"path": "images/flow.png", "chunks": ["chunk0001.md"]},
+                {"path": "images/copy of flow.png", "chunks": ["chunk0002.md"]}])
+            self.write_sidecar(root, self.FLOW)
+            (root / "images" / "arch.svg").unlink()
+            self.assertEqual(figure_text.plan(tmp)["unresolved_blocks"],
+                             [{"path": "images/arch.svg", "chunks": ["chunk0002.md"]}])
+
+    def test_image_tags_in_labels_are_not_images_on_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            chunk = root / "chunk0001.md"
+            real_image = "![Screenshot](images/flow.png)"
+            original = f"{real_image}\n\nEnd.\n"
+            chunk.write_text(original, encoding="utf-8")
+            create_manifest(tmp, [chunk.name], root / "input.md")
+            self.write_sidecar(root, self.FLOW, kind="screenshot", blocks=[
+                '<img src="images/photo.png">', '<img src="images/flow.png">', '<img src="https://example.org/">'])
+            figure_text.inject(tmp)
+            injected = chunk.read_text(encoding="utf-8")
+            self.assertIn(r'\<img src="images/photo.png"\>', injected)
+            self.assertEqual(figure_text.without_figure_blocks(injected), original)
+            result = figure_text.plan(tmp)
+            self.assertEqual(result["counts"], {"queue": 0, "done": 1, "svg": 0, "skipped": 0})
+            self.assertEqual(result["unresolved_blocks"], [])
+            extra = self.write_sidecar(root, self.PHOTO)
+            self.assertEqual(figure_text.validate(tmp)["unused"], [f"figure_text/{extra.name}"])
+            self.assertEqual(figure_text.inject(tmp)["updated_chunks"], [])
+
+            # A literal label mentioning the same path cannot keep an orphan
+            # block alive once the actual image reference has disappeared.
+            chunk.write_text(injected.replace(real_image, "Gone."), encoding="utf-8")
+            result = figure_text.plan(tmp)
+            self.assertFalse(any(result["counts"].values()))
+            self.assertEqual(result["unresolved_blocks"], [{"path": "images/flow.png", "chunks": [chunk.name]}])
+
     def test_indented_images_in_list_items_are_not_code(self):
         for item in ("a.  Item", "(1) Item", "- Item\n\n  > example", "1. Item\nwrapped", "- a\n    - b\nwrapped",
                      "[^1]: Note\nwrapped"):
@@ -297,6 +453,8 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
             self.assertEqual(result["queue"][0]["chunks"], ["chunk0001.md"])
             self.write_sidecar(temp_dir, self.FLOW)
             photo = self.write_sidecar(temp_dir, self.PHOTO)
+            [position] = figure_text.plan(tmp, overlay=True)["position_queue"]
+            self.assertEqual(position["paths"], ["images/flow.png"])
             self.assertEqual(figure_text.validate(tmp)["unused"], [f"figure_text/{photo.name}"])
             manifest = load_manifest(tmp)
             self.assertEqual(figure_text.inject(tmp)["updated_chunks"], ["chunk0001.md"])
@@ -352,6 +510,16 @@ class PlanTests(WorkspaceMixin, unittest.TestCase):
 class InjectTests(WorkspaceMixin, unittest.TestCase):
     def inject(self, temp_dir):
         return figure_text.inject(str(temp_dir))
+
+    def test_a_malformed_block_does_not_leave_the_book_half_injected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            self.write_sidecar(root, self.FLOW)
+            (root / "chunk0002.md").write_text(FigureBlockTests.SOURCE[:-3] + "\nProse.\n", encoding="utf-8")
+            before = self.snapshot(root)
+            with self.assertRaisesRegex(ValueError, "without a closing"):
+                self.inject(root)
+            self.assertEqual(self.snapshot(root), before)
 
     def test_inserts_text_after_the_caption_and_only_for_rendered_kinds(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -470,6 +638,54 @@ class CliTests(WorkspaceMixin, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["counts"]["queue"], 2)
 
+    def test_overlay_plan_only_revisits_cached_labels_without_positions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            flow = self.write_sidecar(root, self.FLOW, blocks=["1", "Client", "Client"])
+            self.write_sidecar(root, (root / "images" / "icon.png").read_bytes())
+            self.write_sidecar(root, SVG.encode())
+            normal = figure_text.plan(tmp)
+            self.assertNotIn("position_queue", normal)
+            before = self.snapshot(root)
+            code, out, err = self.run_main("plan", tmp, "--overlay")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.snapshot(root), before)
+            result = json.loads(out)
+            [position] = result.pop("position_queue")
+            self.assertEqual(normal, result)
+            self.assertEqual(position["blocks"], ["1", "Client", "Client"])
+            self.assertEqual(position["paths"], ["images/flow.png", "images/copy of flow.png"])
+            self.assertEqual(position["sha256"], sha256(self.FLOW))
+            self.assertEqual(position["sidecar"], str(flow.relative_to(root)))
+            self.assertEqual((position["width"], position["height"]), (400, 300))
+            self.assertEqual(result["queue"][0]["paths"], ["images/photo.png"])
+            data = json.loads(flow.read_text(encoding="utf-8"))
+            for boxes in ([], [[2, 1, 1, 60, 20, 10]]):
+                flow.write_text(json.dumps(dict(data, boxes=boxes)), encoding="utf-8")
+                self.assertEqual(figure_text.plan(tmp, overlay=True)["position_queue"], [])
+                self.assertNotIn("box_warnings", figure_text.validate(tmp))
+            for kind, blocks in (("photo", ["Client"]), ("diagram", ["123"]), ("text", [])):
+                self.write_sidecar(root, self.PHOTO, kind=kind, blocks=blocks)
+                self.assertEqual(figure_text.plan(tmp, overlay=True)["position_queue"], [])
+
+    def test_validate_reports_bad_positions_without_invalidating_text_or_changing_chunks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_workspace(tmp)
+            flow = self.write_sidecar(root, self.FLOW)
+            figure_text.inject(tmp)
+            data = json.loads(flow.read_text(encoding="utf-8"))
+            for boxes in (False, [[1, 10, 10, 401, 20, 8]], [[1, 10, 10, 80, 20, 8], [2]]):
+                flow.write_text(json.dumps(dict(data, boxes=boxes)), encoding="utf-8")
+                before = self.snapshot(root)
+                code, out, err = self.run_main("validate", tmp)
+                self.assertEqual(code, 0, err)
+                result = json.loads(out)
+                self.assertEqual(result["invalid"], [])
+                self.assertEqual(result["valid"], [str(flow.relative_to(root))])
+                self.assertEqual(result["box_warnings"][0]["file"], result["valid"][0])
+                self.assertEqual(figure_text.inject(tmp)["updated_chunks"], [])
+                self.assertEqual(before, self.snapshot(root))
+
     def test_validate_fails_on_an_invalid_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)
@@ -483,11 +699,21 @@ class CliTests(WorkspaceMixin, unittest.TestCase):
         self.assertEqual(bad_code, 1)
         self.assertEqual(len(json.loads(bad_out)["invalid"]), 1)
 
+    def test_planning_honors_an_explicit_pandoc_even_when_it_is_broken(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'custom-pandoc'
+            with mock.patch.dict(os.environ, {'PYPANDOC_PANDOC': str(path)}):
+                self.assertFalse(figure_text.plan(tmp)['pandoc_available'])
+                path.write_text('#!/bin/sh\nexit 1\n')
+                path.chmod(0o700)
+                self.assertTrue(figure_text.plan(tmp)['pandoc_available'])
+
     def test_inject_refuses_without_pandoc(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)
             self.write_sidecar(temp_dir, self.FLOW)
             with mock.patch.object(figure_text.shutil, "which", return_value=None):
+                self.assertFalse(figure_text.plan(str(temp_dir))["pandoc_available"])
                 code, _, err = self.run_main("inject", str(temp_dir))
             chunk1 = (temp_dir / "chunk0001.md").read_text(encoding="utf-8")
         self.assertEqual(code, 1)

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Build a fresh bilingual fixture and check the offline readers in Chromium."""
 
+import json
 import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
+import hashlib
 
 try:
-    from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
+    from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 except ImportError:
     sys.exit("Install Playwright in a development environment and run python -m playwright install chromium.")
 
@@ -17,7 +19,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import bilingual
 import convert
+import figure_text
 import merge_and_build as build
+from design_tokens import expand_tokens
+from figure_overlay import FigureOverlay
 
 
 def render_books(folder):
@@ -42,7 +47,20 @@ def render_books(folder):
     translated, marked = bilingual.number_chunks([target])[0]
     if not marked:
         sys.exit("Could not prepare the translated sample.")
-    (folder / "output_chunk0001.md").write_text(translated, encoding="utf-8")
+    # Exercise the same injection point as the skill, after numbering.
+    entry, = figure_text.plan(str(folder))["queue"]
+    sidecar = folder / entry["sidecar"]
+    sidecar.parent.mkdir()
+    sidecar.write_text(json.dumps({
+        "version": 1, "sha256": entry["sha256"], "kind": "diagram",
+        "blocks": ["Rabbit", "Watch", "Chain", "Left", "Right", long_word, "Pocket"],
+    }), encoding="utf-8")
+    labels = ["白兔", "怀表", "表链", "左", "右", "仙境" * 30, "衣袋"]
+    injected, count = figure_text.inject_text(translated, lambda ref: figure_text.render_block(ref, labels))
+    if count != 1 or figure_text.inject(str(folder))["blocks"] != 1:
+        sys.exit("Expected one set of figure labels.")
+    (folder / "output_chunk0001.md").write_text(injected, encoding="utf-8")
+    (folder / "config.txt").write_text("input_lang=en\noutput_lang=zh\n", encoding="utf-8")
 
     title, lang = "爱丽丝梦游仙境", build.get_lang_config("zh")
     if not (build.merge_markdown_files(folder) and build.convert_md_to_html(folder, title, lang)
@@ -79,6 +97,17 @@ CHECK_PAGE = """(bilingual) => {
           'no space below chapter heading');
     const images = [...document.images];
     check(images.length === 1 && images[0].naturalWidth > 0, 'missing or duplicate illustration');
+    const labels = document.querySelectorAll('.figure-text table');
+    check(labels.length === 1, 'missing or duplicate figure labels');
+    const items = [...document.querySelectorAll('.figure-text tbody tr')];
+    check(items.length === 7 && items[0].cells[0].textContent === 'Rabbit' &&
+        items[0].cells[1].textContent === '白兔', 'incorrect label pairs');
+    for (const row of items) {
+        if (!row.offsetHeight) continue;
+        const [left, right] = [...row.cells].map(rect);
+        check(Math.abs(left.top - right.top) <= 1 && left.right <= right.left + 1, 'misaligned labels');
+        check([...row.cells].every(c => c.scrollWidth <= c.clientWidth + 1), 'label overflow');
+    }
     if (bilingual) {
         const rows = document.querySelectorAll('.pair:not(.figure)');
         check(rows.length >= 4 && !document.querySelector('.pair.whole'), 'lost paragraph pairs');
@@ -157,6 +186,19 @@ def check_toc(page, mobile, side, capture, errors):
             errors.append("click outside did not dismiss the side panel")
 
 
+def capture_page(page, path):
+    """Retry one failed Chromium frame capture without reloading the page."""
+    try:
+        page.screenshot(path=path, animations="disabled")
+    except BrowserError as exc:
+        if "Protocol error (Page.captureScreenshot): Unable to capture screenshot" not in str(exc):
+            raise
+        print(f"Chromium could not capture {path.name}. Retrying after the next paint.", flush=True)
+        page.wait_for_function("""() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))""")
+        page.screenshot(path=path, animations="disabled")
+
+
 def inspect(browser, folder, name, failures):
     dual = name == "book_bilingual"
     for width, height in [(320, 640), (390, 844), (480, 840), (481, 840), (768, 1024), (769, 1024),
@@ -171,10 +213,30 @@ def inspect(browser, folder, name, failures):
 
         def capture(state):
             if width in (390, 768, 1440):
-                page.screenshot(path=folder / f"{name}-{width}-{state}.png", animations="disabled")
+                capture_page(page, folder / f"{name}-{width}-{state}.png")
 
         capture("reading")
         errors = page.evaluate(CHECK_PAGE, dual)
+        labels = page.locator(".figure-text tbody tr:visible")
+        more = page.locator(".figure-toggle")
+        if name == 'book_doc':
+            if labels.count() != 7 or more.count():
+                errors.append("export must show all labels without a button")
+        elif more.count() == 1:
+            if labels.count() != 5 or more.get_attribute("aria-expanded") != "false":
+                errors.append("expected a collapsed label table")
+            more.press("Enter")
+            if labels.count() != 7 or more.get_attribute("aria-expanded") != "true":
+                errors.append("keyboard could not expand all labels")
+            errors.extend(page.evaluate(CHECK_PAGE, dual))
+            page.locator(".figure-text").evaluate("el => el.scrollIntoView({block: 'center'})")
+            capture("labels")
+            more.press("Space")
+            if labels.count() != 5 or not more.evaluate("el => el === document.activeElement"):
+                errors.append("keyboard could not collapse labels or lost focus")
+            page.evaluate("scrollTo(0, 0)")
+        else:
+            errors.append("expected exactly one label toggle")
         if name != "book_doc":
             try:
                 check_toc(page, mobile, dual and width >= 1100, capture, errors)
@@ -203,13 +265,17 @@ def inspect(browser, folder, name, failures):
         if width == 390:
             page.add_style_tag(content="html { font-size: 200% }")
             capture("large-text")
+            if more.count():
+                more.press("Enter")
             errors.extend("large text: " + error for error in page.evaluate(CHECK_PAGE, dual))
-        if errors:
-            failures.append(f"{name} {width}px: {', '.join(errors)}")
         if width == 1440:
             page.set_viewport_size({"width": 816, "height": 1056})
             page.emulate_media(media="print")
-            page.screenshot(path=folder / f"{name}-print.png", animations="disabled")
+            capture_page(page, folder / f"{name}-print.png")
+            if labels.count() != 7 or more.is_visible():
+                errors.append("print must show all labels without a button")
+            page.locator(".figure-text").evaluate("el => el.scrollIntoView({block: 'center'})")
+            capture_page(page, folder / f"{name}-labels-print.png")
             if name == "book_doc":
                 # Calibre can lose the body's inherited wrapping during PDF conversion.
                 page.evaluate("document.body.style.overflowWrap = 'normal'")
@@ -219,7 +285,96 @@ def inspect(browser, folder, name, failures):
                     failures.append("export clips long table cells or code without inherited wrapping")
             if page.locator("#tocToggle:visible, #tocSidebar:visible, #tocOverlay:visible, .toc-bar:visible").count():
                 failures.append(f"{name}: navigation visible in print")
+        if errors:
+            failures.append(f"{name} {width}px: {', '.join(errors)}")
         page.close()
+
+
+def check_overlay(browser, folder):
+    """Use browser-measured label boxes to exercise the same layout in all three readers."""
+    dest = folder / 'overlay'
+    (dest / 'images').mkdir(parents=True)
+    sample = browser.new_page(offline=True)
+    sample.set_content(expand_tokens("""
+        <style>article { display:inline-block; padding:$tb-space-8$;
+            font: $tb-type-title$ / $tb-leading-reading$ sans-serif; }</style>
+        <article><span>Source</span><br><span>Result</span></article>"""))
+    boxes = sample.locator('article').evaluate("""article => {
+        const area = article.getBoundingClientRect();
+        const em = parseFloat(getComputedStyle(article).fontSize);
+        return Array.from(article.children).filter(n => n.tagName === 'SPAN').map((n, i) => {
+            const r = n.getBoundingClientRect(), y = Math.round(r.top-area.top+(r.height-em)/2);
+            return [i+1, Math.floor(r.left-area.left), y, Math.ceil(r.right-area.left), y+em, em];
+        });
+    }""")
+    data = sample.locator('article').screenshot(path=dest / 'images' / 'sample.png')
+    sample.close()
+    digest = hashlib.sha256(data).hexdigest()
+    (dest / 'figure_text').mkdir()
+    sidecar = dest / 'figure_text' / (digest + '.json')
+    transcription = dict(version=1, sha256=digest, kind='diagram', blocks=['Source', 'Result'])
+    sidecar.write_text(json.dumps(dict(transcription, boxes=boxes)), encoding='utf-8')
+    md = dest / 'input.md'
+    md.write_text('![Labels](images/sample.png)\n\nFigure 1. Sample labels\n', encoding='utf-8')
+    # An unnumbered caption stays between the image and its table.
+    convert._do_split_and_manifest(str(dest), str(md), 1000, bilingual=False)
+    assert figure_text.inject(str(dest))['blocks'] == 1
+    src = (dest / 'chunk0001.md').read_text(encoding='utf-8')
+    tgt = src.replace('- Source', '- 来源').replace('- Result', '- 结果')
+    tgt = tgt.replace('Figure 1. Sample labels', '图 1　示例标签')
+    (dest / 'output_chunk0001.md').write_text(tgt, encoding='utf-8')
+    (dest / 'config.txt').write_text('input_lang=en\noutput_lang=zh\n', encoding='utf-8')
+    cfg, overlay = build.get_lang_config('zh'), FigureOverlay(dest)
+    build.preview_figures(dest, '图内试译', cfg, 'en')
+    assert build.merge_markdown_files(dest)
+    assert build.convert_md_to_html(dest, '图内试译', cfg, overlay=overlay)
+    assert build.build_bilingual_page(dest, '图内试译', cfg, source_lang='en', overlay=overlay)[0] == build.FORMAT_OK
+    for name in ['figure_preview', 'book', 'book_bilingual']:
+        for width in (320, 390, 480, 481, 768, 769, 1099, 1100, 1440):
+            page = browser.new_page(offline=True, viewport={'width': width, 'height': 844})
+            page.set_default_timeout(3000)
+            page.goto((dest / (name + '.html')).as_uri())
+            plan = page.locator('#tb-figure-layout').evaluate("s => Object.values(JSON.parse(s.textContent))[0]")
+            assert plan == overlay.results['images/sample.png']
+            if name != 'figure_preview':
+                assert page.locator('figure + p + .figure-text').count() == 1
+            assert page.locator('.tb-words span:visible').count() == 2, (name, width, 'expected two labels')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if width in (390, 768, 1440):
+                capture_page(page, folder / f'overlay-{name}-{width}.png')
+            page.locator('.tb-original').press('Enter')
+            assert not page.locator('.tb-words').is_visible()
+            page.locator('.tb-translated').press('Space')
+            assert page.locator('.tb-words').is_visible()
+            page.locator('.tb-magnify').press('Enter')
+            assert page.locator('.tb-zoom').count() == 1
+            page.keyboard.press('Escape')
+            assert not page.locator('.tb-zoom').count()
+            if width == 390:
+                page.add_style_tag(content='html { font-size: 200% }')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if width == 1440:
+                with page.expect_download() as download:
+                    page.locator('.tb-save').click()
+                assert download.value.path().read_bytes() == data
+                page.emulate_media(media='print')
+                assert not page.locator('.tb-controls:visible, .tb-words:visible').count()
+                assert page.locator('tbody tr:visible').count() == 2
+                capture_page(page, folder / f'overlay-{name}-print.png')
+            page.close()
+
+    # A repeated label can be missing even if every table row has a placement.
+    page = browser.new_page(offline=True, viewport={'width': 390, 'height': 844})
+    page.goto((dest / 'book.html').as_uri())
+    html = (dest / 'book.html').read_text(encoding='utf-8')
+    assert '"repeats":{}' in html
+    page.set_content(html.replace('"repeats":{}', '"repeats":{"1":2}'))
+    assert page.locator('.tb-warning:visible').count() == 1
+    assert not page.locator('.tb-words').is_visible()
+    page.locator('.tb-translated').click()
+    assert page.locator('.tb-words span:visible').count() == 2
+    capture_page(page, folder / 'overlay-repeated-390.png')
+    page.close()
 
 
 def main():
@@ -235,6 +390,7 @@ def main():
         browser = pw.chromium.launch()
         for name in ("book", "book_bilingual", "book_doc"):
             inspect(browser, folder, name, failures)
+        check_overlay(browser, folder)
         browser.close()
     if failures:
         sys.exit("\n".join(failures))

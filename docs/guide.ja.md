@@ -44,6 +44,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **複数フォーマット出力** — HTML（フローティング目次付き）、DOCX、EPUB、PDF
 - **オプションの出力設定** — EPUB 表紙の明示指定、一時ディレクトリの親ディレクトリ変更、ユーザー向けのエクスポート別名
 - **対訳ページ（オプション）** — 最初の変換時に対訳版を指定すると、原文と訳文を段落ごとに並べた `book_bilingual.html` も生成します。
+- **[図中の文字の翻訳](#figure-text)** — 希望すれば、元の画像を保ったまま図の下にラベルの原文と訳文を並べます。
 - **シェルコマンドと書籍データの分離** — スキルは書籍のパス、タイトル、本文をファイル経由でスクリプトに渡します。これらをコマンドに埋め込むことはありません。
 - **多言語対応** — 任意の言語コードを指定できます。例：zh、en、ja、ko、fr、de、es、イタリア語の it、地域付きの zh-TW や pt-BR
 
@@ -173,6 +174,28 @@ Claude Code と Cursor ではスラッシュコマンドも使えます:
 OpenCode では、依頼文に `@translate-book` を含めます。
 
 サブエージェントを起動できるホストでは、スキルが変換、分割、並列翻訳、検証、マージ、出力を行います。各ホストの検証状況は[互換性](#compatibility)をご覧ください。
+
+<a id="figure-text"></a>
+
+#### 図中の文字を翻訳する
+
+> `manual.epub` を日本語に訳してください。図やグラフ、スクリーンショットの中の文字も翻訳してください。
+
+既定ではキャプションや代替テキストを翻訳し、画像認識モデルは呼び出しません。[図中の文字の翻訳](https://github.com/deusyu/translate-book/issues/66)を明示的に依頼すると、まずエージェントが重複を除いた認識対象の画像数を知らせます。画像ごとにモデルの呼び出しが 1 回増える場合があります。SVG のテキストはローカルで抽出し、同じ画像には保存済みの認識結果を再利用します。原文のまま残す部分は対象外です。再開時に画像認識を依頼しなくても、すでに取り込んだ図中の文字は残ります。
+
+まずローカルの画像を 1 枚試しに読み取り、残りをバッチ処理します。サブエージェントが画像を読み取れない場合も、SVG のテキストと保存済みの認識結果を使って翻訳を続けます。小さすぎる画像や判読できなかった画像など、処理を見送ったものは理由とともに報告します。図中の文字の翻訳には Pandoc が必要です。Pandoc がない場合は新たな画像認識を省きます。図中の文字を取り込み済みの書籍を再生成する際にも Pandoc が必要です。
+
+図中の文字と本文には同じ用語集を使います。たとえば図に「Load balancer」とあれば、`book.html` では図の下に原文と訳文の「ロードバランサー」が並びます。長い一覧は展開して読めます。電子書籍と印刷版にはすべての項目を表示します。認識処理で抽出済みの画像ファイルを変更することはありません。書籍の取り込み時や DOCX、EPUB、PDF への出力時に Calibre が画像を再エンコードすることがあるため、画像のバイト列が元のファイルと異なる場合があります。
+
+**図の上に訳文を重ねる（実験機能）**　「図中の文字も翻訳して」と頼むと、図の下に対訳表が付きます。訳文を元の位置に重ねたい場合は、その旨を明示してください。
+
+> `manual.epub` を日本語に訳してください。図中の元の位置に訳文を重ねて、まず数枚のプレビューを見せてください。
+
+翻訳前にエージェントが `python3 scripts/figure_text.py plan book_temp --overlay` を実行します。画像認識モデルは文字を読み取るときに位置も返します。文字を読み取り済みで座標がない画像は、元の文字を変えずに位置だけを調べます。エージェントは座標を認識結果の `boxes` に保存し、Pillow で背景色や余白をローカルで確認します。モデルが示した位置が検査を通った場合にだけ、図に訳文を重ねます。Pillow がない場合は元の画像と対訳表だけを表示します。位置がずれることがあるため、元の画像と見比べてください。
+
+翻訳後に `python3 scripts/merge_and_build.py --temp-dir book_temp --figure-preview` を実行すると、ラベルの訳文があるローカル画像を書籍の先頭から重複を除いて最大 3 枚選び、`figure_preview.html` を作成します。仕上がりを確認してから、`python3 scripts/merge_and_build.py --temp-dir book_temp --figure-overlay` で書籍全体に適用できます。全体を自動処理するように頼んだ場合は、エージェントが確認を待たずに進めます。
+
+`book.html` と `book_bilingual.html` では元の画像への切り替え、拡大、保存ができます。一部だけ訳せた図は「一部の訳文」で確認できます。オフライン保存用に各ページに埋め込む元画像は合計 16 MiB までです。上限を超えた画像は「原図を開く」から保存できます。隣の `images/` ディレクトリも残してください。印刷時や JavaScript が無効な場合は、元の画像と対訳表を表示します。DOCX、EPUB、PDF も同じ形式です。座標や表示オプションを変更した場合は、[`--delete-outputs` で再生成してください](#build)。
 
 <a id="sections"></a>
 
@@ -443,7 +466,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書名" --cover cover.jpg --export-name "翻訳後の書名"
 ```
 
-`--title` はリーダーのページヘッダーに表示されるメタデータのタイトルになるため、書名号（`《》`）や引用符を付けずに渡してください（外側の `《》` は取り除かれます）。`--cover` は、指定した画像を EPUB を生成する Calibre のステップに渡します。`--export-name` は、パイプラインの正規の成果物 `book.*` を残したまま、`translated-title.epub` のような別名のコピーを作ります。`book_doc`、`book_bilingual`、`input`、`output` という名前（大文字小文字を区別しない）は予約されており、HTML の別名が一時ディレクトリ内の `book_doc.html`、`book_bilingual.html`、`input.html`、`output.html` を上書きしてしまうため、ビルド前に拒否されます。
+`--title` はリーダーのページヘッダーに表示されるメタデータのタイトルになるため、書名号（`《》`）や引用符を付けずに渡してください（外側の `《》` は取り除かれます）。`--cover` は、指定した画像を EPUB を生成する Calibre のステップに渡します。`--export-name` は、パイプラインの正規の成果物 `book.*` を残したまま、`translated-title.epub` のような別名のコピーを作ります。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` という名前（大文字小文字を区別しない）は予約されており、HTML の別名が一時ディレクトリ内の `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html`、`output.html` を上書きしてしまうため、ビルド前に拒否されます。
 
 スキルはこれらをコマンドラインで渡しません。タイトルや名前は本文と同じ扱いだからです。エージェントは翻訳後のタイトル、エクスポート名、上書きする著者を一時ディレクトリの `title.txt`、`export_name.txt`、`author.txt` に書き、`merge_and_build.py --temp-dir <temp_dir>` を実行します。フラグがなければスクリプトがこれらのファイルを読みます。`--cover` がなければ、`<temp_dir>/request.json` に書かれた表紙画像を使います。
 
@@ -461,7 +484,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 
 ビルド後も中間ファイルは一時ディレクトリに残るため、問題のある数か所を直すのに書籍全体を再翻訳する必要はありません。該当する `output_chunkNNNN.md` を編集して `python3 scripts/run_state.py record <temp_dir> chunkNNNN` を実行するか、そのファイルを削除してスキルを再実行し、再翻訳させます。`record` はそのチャンクを現在の用語集とソースに一致するものとして記録するので、先に `python3 scripts/run_state.py plan <temp_dir>` を実行してください。用語集やソースの変更によってそのチャンクが再翻訳の対象になっている場合は、その変更も編集に反映するか、代わりに再翻訳します。ソースチャンク自体を編集した場合は、`manifest.json` に変更が記録されるよう先に `convert.py` を再実行してください。そうしないとマージは "Source changed since splitting" で停止します。この再実行では `--strip-page-numbers` などのページ番号フラグを付けないでください。チャンクが存在すると、それらのフラグはチャンクを捨てる代わりに `convert.py` を止めます。再実行では、翻訳後に用語が変わった他のチャンクが再翻訳の対象に並ぶこともあります。その場合、スキルは再翻訳する前に確認します。最後に `merge_and_build.py` を再実行します。`output.md` より新しいチャンクがあれば再マージし、出力を作り直します。`output.md` 自体は編集しないでください。以降の再マージでチャンクから作り直されます。`--cleanup` は `chunk*.md`、`output_chunk*.md`、`input.*`、`output.html` を完全に削除するため、こうした修正はできなくなります。書籍を仕上げ終えたときだけ使ってください。
 
-**注意:** `{book_name}_temp/` は 1 回の翻訳実行のための作業ディレクトリです。タイトル、著者、テンプレート、画像アセットを変更する場合は、新しい一時ディレクトリを使うか、再実行の前に `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してください（以前のビルドが `build_outputs.json` に記録し、その後変更されていない最終成果物 `book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html` と `--export-name` のコピーを削除し、チャンクと翻訳は残します。これらの名前のほかのファイル、たとえば記録を残さない旧バージョンが作った成果物や、その後編集したファイルは、理由を示して残し、エラーで終了します。それらを自分で削除または移動してから、もう一度実行してください）。出力言語を変える場合は翻訳し直しになるため、新しい一時ディレクトリを使ってください。
+**注意:** `{book_name}_temp/` は 1 回の翻訳実行のための作業ディレクトリです。タイトル、著者、テンプレート、画像アセットを変更する場合は、新しい一時ディレクトリを使うか、再実行の前に `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してください（以前のビルドが `build_outputs.json` に記録し、その後変更されていない最終成果物 `book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html` と `--export-name` のコピーを削除し、チャンクと翻訳は残します。これらの名前のほかのファイル、たとえば記録を残さない旧バージョンが作った成果物や、その後編集したファイルは、理由を示して残し、エラーで終了します。それらを自分で削除または移動してから、もう一度実行してください）。出力言語を変える場合は翻訳し直しになるため、新しい一時ディレクトリを使ってください。
 
 <a id="structure"></a>
 
@@ -483,7 +506,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | Calibre での変換用に DOCX の一時コピーに区画の境界を記入 |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | 取り込んだ Markdown から表紙、扉、章の境界、目次リンクを検出 |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | Calibre の HTMLZ に残る見出しとページ先頭のアンカーから PDF の区画を識別 |
-| [`scripts/figure_text.py`](../scripts/figure_text.py) | 画像の一覧作成、認識結果の検証、チャンクへの図中文字の挿入。スキルからはまだ自動で呼び出されません。 |
+| [`scripts/figure_text.py`](../scripts/figure_text.py) | 依頼に応じて画像を一覧にし、`figure_text/<sha256>.json` の認識結果を検証し、用語の抽出前に図中の原文をチャンクに挿入します。 |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | 対訳ページ用の段落マーカーと、それによる原文と訳文の組み合わせ |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | チャンクのマージ → HTML → DOCX/EPUB/PDF |
 | [`scripts/calibre_html_publish.py`](../scripts/calibre_html_publish.py) | フォーマット変換用の Calibre ラッパー |
@@ -570,7 +593,3 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 - **一時作業ディレクトリの場所の設定（リリース済み）。** `convert.py --temp-root <dir>` を明示しない限り、カレントディレクトリに `{book_name}_temp/` を作るデフォルトの挙動は変わりません。（context: closed #4）
 - **Calibre/Pandoc の生成物の、より安全なクリーンアップ（一部リリース済み）。** ページ番号と Calibre マーカーの除去は回帰テストで守られており、年、章番号、単調でない単独の数字は残ります。テストを伴いながら、クリーンアップを段階的に改善していきます。（context: closed #5）
 - **ユーザー向けエクスポート名のオプション（リリース済み）。** `merge_and_build.py --export-name <stem>` は、パイプラインの正規の成果物 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf` を残したまま、別名のコピーを作ります。（context: closed #6）
-
-### 次のステップ — 画像内のテキスト（issue #66）
-
-[issue #66](https://github.com/deusyu/translate-book/issues/66) の最初の部分として、[PR #68](https://github.com/deusyu/translate-book/pull/68) で `scripts/figure_text.py` が追加されました。このスクリプトは、認識待ちの画像を一覧にし、認識結果の sidecar ファイルを検証し、そのテキストをチャンクに挿入して、本文と一緒に翻訳されるようにします。SKILL.md からはまだ呼び出されていません。

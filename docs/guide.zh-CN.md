@@ -44,6 +44,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **多格式输出** — HTML（含浮动目录）、DOCX、EPUB、PDF
 - **自定义输出** — 可指定 EPUB 封面、临时目录的位置和导出文件的别名。
 - **双语对照页（可选）** — 如果第一次转换时就提出要双语版，导出时会多生成一份 `book_bilingual.html`，方便逐段核对原文和译文。
+- **[图内文字翻译](#figure-text)** — 按需在图下逐条列出原文和译文，保留原图。
 - **命令与书籍数据分离** — Skill 将书籍路径、书名和正文写入文件，脚本从文件读取，命令中只保留固定内容。
 - **翻译语言** — 可指定目标语言代码，如 zh、en、ja、ko、fr、de、es、it，也可加上地区，如 zh-TW、pt-BR。
 
@@ -173,6 +174,28 @@ $translate-book 把 /path/to/book.pdf 翻译成简体中文。
 在 OpenCode 中，在请求里写上 `@translate-book`。
 
 在能启动子代理的宿主中，Skill 负责转换、拆分、并行翻译、校验、合并和导出。各宿主的实测状态见[兼容性](#compatibility)。
+
+<a id="figure-text"></a>
+
+#### 翻译图内文字
+
+> 把 `manual.epub` 翻成中文，示意图、图表和截图里的文字也一起翻译。
+
+默认只翻译图注、替代文本等已有文字，不调用视觉模型。明确要求[翻译图内文字](https://github.com/deusyu/translate-book/issues/66)后，Agent 会先告诉你有多少张不同的图片需要识别。每张可能增加一次模型调用。SVG 中的文本在本地提取，相同图片复用已保存的识别结果。保留原文的章节不参与识别。续译时，即使没有再次要求识别图片，已加入分块的图内文字也会保留。
+
+Agent 先试读一张本地图片，再分批处理其余图片。如果子代理无法读图，仍会利用 SVG 文本和已有的识别结果继续翻译。Agent 会说明哪些图片因太小、看不清等原因跳过。图内文字功能需要 Pandoc。缺少 Pandoc 时会跳过新的识别任务，已有图内文字的书重新生成时仍需安装 Pandoc。
+
+图内文字和正文共用术语表。比如图中有个框写着 “Load balancer”，`book.html` 会在图下并排显示原文和译文“负载均衡器”。列表较长时可以展开，电子书和打印版会直接列出全部条目。识别过程不会改动提取出来的图片文件。Calibre 在导入书籍或生成 DOCX、EPUB、PDF 时可能会重新编码图片，因此成品中的图片与原文件未必逐字节相同。
+
+**图内翻译（实验性）**　说“翻译图里的文字”会得到图下对照。要把译文放回图中，请明确提出。
+
+> 把 `manual.epub` 翻成中文，把译文放回图中原来的位置，先给我看几张样图。
+
+翻译前，Agent 会运行 `python3 scripts/figure_text.py plan book_temp --overlay`。视觉模型读图时同时给出文字位置。已有识别结果但缺少坐标的图片只需补定位，原文保持不变。Agent 把坐标保存在识别文件的 `boxes` 字段中，再用 Pillow 在本地检查底色和边界。只有模型给出坐标且通过检查的文字，才会在图中显示译文。缺少 Pillow 时只保留原图和图下对照。译文可能错位，请对照原图核实。
+
+翻译完成后，运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --figure-preview`，会从已有标签译文的本地图片中按书中顺序取前 3 张不同的图，生成 `figure_preview.html`。看过效果后，可以运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --figure-overlay` 处理全书。若明确要求自动跑完全书，Agent 会直接继续，无需等待确认。
+
+`book.html` 和 `book_bilingual.html` 支持切回原图、放大和保存原图。局部译文需要点按查看。每页最多内嵌 16 MiB 的原图供离线下载，超出时可点“打开原图”另存。请保留同目录的 `images/`。打印、禁用 JavaScript 或导出 DOCX、EPUB、PDF 时显示原图和对照表。修改坐标或图内翻译选项后，请[使用 `--delete-outputs` 重新生成](#build)。
 
 <a id="sections"></a>
 
@@ -441,7 +464,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名"
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名" --cover cover.jpg --export-name "译后书名"
 ```
 
-`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`book_bilingual`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`input.html` 或 `output.html`。
+`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html` 或 `output.html`。
 
 Skill 不在命令行上传这些值，因为书名和文件名都属于书中文字。agent 把译后书名、导出名和要覆盖的作者分别写进 temp 目录里的 `title.txt`、`export_name.txt` 和 `author.txt`，再运行 `merge_and_build.py --temp-dir <temp_dir>`；没有对应参数时，脚本会读取这些文件。没有 `--cover` 时，它使用 `<temp_dir>/request.json` 里写的封面图片。
 
@@ -459,7 +482,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 构建完成后中间文件会保留在 temp 目录里，因此少量译文有问题时不必整本重译：可以直接修改对应的 `output_chunkNNNN.md`，再运行 `python3 scripts/run_state.py record <temp_dir> chunkNNNN`；也可以删除该文件后重新运行 Skill 重译它。`record` 会把这个 chunk 标记为与当前术语表和源文一致，所以先运行 `python3 scripts/run_state.py plan <temp_dir>` 看一下：如果这个 chunk 因为术语表或源文有改动而被列入重译，就在修改时一并改掉，或者改为重译。如果改动的是源 chunk 本身，要先重跑 `convert.py`，让 `manifest.json` 记下新内容，否则合并会报“Source changed since splitting”。这次重跑不要带 `--strip-page-numbers` 这类页码参数：chunk 已存在时它们会让 `convert.py` 停下，而不是丢掉 chunk。重新运行 Skill 时，计划里还可能列出翻译之后术语有变动的其他 chunk，Skill 会先询问再重译。然后重跑 `merge_and_build.py`：只要有 chunk 比 `output.md` 新，它就会重新合并并重新生成各格式成品。不要直接改 `output.md` — 之后任何一次重新合并都会用 chunk 重建它。`--cleanup` 会永久删除 `chunk*.md`、`output_chunk*.md`、`input.*` 和 `output.html`，之后就无法再做这类局部修订；只在整本书定稿后使用。
 
-**注意：** `{book_name}_temp/` 是单次翻译运行的工作目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
+**注意：** `{book_name}_temp/` 是单次翻译运行的工作目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
 
 <a id="structure"></a>
 
@@ -481,7 +504,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | 在 DOCX 临时副本中标记区块边界，供 Calibre 转换 |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | 在导入的 Markdown 中识别封面、扉页、章节边界和目录链接 |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | 根据 Calibre HTMLZ 中的标题和页首锚点识别 PDF 区段 |
-| [`scripts/figure_text.py`](../scripts/figure_text.py) | 列出图片、校验识别结果并将图内文字插入分块。Skill 尚未自动调用该脚本。 |
+| [`scripts/figure_text.py`](../scripts/figure_text.py) | 按需列出图片，校验 `figure_text/<sha256>.json` 中的识别结果，在术语采样前把图内原文插入分块。 |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | 合并 chunks → HTML → DOCX/EPUB/PDF |
 | [`scripts/calibre_html_publish.py`](../scripts/calibre_html_publish.py) | Calibre 格式转换封装 |
@@ -570,7 +593,3 @@ Phase 1 让术语表按批次增长,因此第一批看到的术语表最小,drif
 - **可配置的 temp 工作目录位置（已发布）**。`convert.py --temp-root <dir>` 保留默认 cwd-local `{book_name}_temp/` 行为，只有显式传参时才改变父目录。(context: closed #4)
 - **更安全的 Calibre/Pandoc 噪声清理（部分已发布）**。页码和 Calibre marker 清理已有回归测试保护，保留年份、章节编号和非单调独立数字。后续清理规则继续在测试下增量增加。(context: closed #5)
 - **可选的面向用户导出文件名（已发布）**。`merge_and_build.py --export-name <stem>` 生成 alias/copy，同时流水线内部 canonical 产物仍保持 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf`。(context: closed #6)
-
-### 下一步 — 图内文字（issue #66）
-
-[PR #68](https://github.com/deusyu/translate-book/pull/68) 是 [issue #66](https://github.com/deusyu/translate-book/issues/66) 的第一部分，新增了 `scripts/figure_text.py`：列出待识别的图片、校验识别结果的 sidecar 文件、把识别出的文字注入 chunk，让它和正文一起翻译。SKILL.md 目前还没有调用它。

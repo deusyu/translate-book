@@ -76,6 +76,11 @@ dimensions in reader styles. Zero, intrinsic sizing and proportional layout
 Add a token for any new fixed measurement and explain the need here. Keep
 language fonts in the existing language configuration.
 
+The optional HTML figure overlay uses `leading-diagram` for one or two lines
+of tightly set labels inside a measured image region. Positions, font size and
+background follow the original pixels. Keep ordinary reading controls and the
+complete label table outside that coordinate system.
+
 ## Every frontend change
 
 1. Read this file and the [reader design skill](.agents/skills/translate-book-design/SKILL.md)

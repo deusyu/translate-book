@@ -33,7 +33,7 @@ import merge_and_build  # noqa: E402
 
 class ConvertWithPandocTests(unittest.TestCase):
     @staticmethod
-    def make_html(cmd, *, on_stderr):
+    def make_html(cmd, *, on_stderr, input_text=None):
         Path(cmd[cmd.index("-o") + 1]).write_text("<p>test</p>")
 
     def test_renders_tex_math_as_mathml(self):
@@ -54,7 +54,7 @@ class ConvertWithPandocTests(unittest.TestCase):
             "[WARNING] Could not convert TeX math a & b, rendering as TeX:\n  a & b\n    ^\n  unexpected '&'\n"
             "[WARNING] Could not convert TeX math x \\quad \\\\, rendering as TeX:\n  unexpected control sequence \\\\\n"
         )
-        def emit(cmd, *, on_stderr):
+        def emit(cmd, *, on_stderr, input_text=None):
             self.make_html(cmd, on_stderr=on_stderr)
             for byte in stderr.encode("utf-8"):
                 on_stderr(bytes([byte]))
@@ -642,7 +642,8 @@ class OutputsRecordTests(unittest.TestCase):
             merge_and_build.main()
 
         copies = ["My Book.html", "My Book_doc.html", "My Book.docx", "My Book.epub", "My Book.pdf"]
-        outputs = [name for name in merge_and_build.BUILD_OUTPUTS if name != "book_bilingual.html"]
+        outputs = [name for name in merge_and_build.BUILD_OUTPUTS
+                   if name not in ("book_bilingual.html", "figure_preview.html")]
         self.assert_recorded_as_they_are(outputs + copies)
         self.assertFalse((self.temp_dir / "book_bilingual.html").exists())
 
@@ -899,7 +900,7 @@ class DeleteOutputsTests(unittest.TestCase):
             self.assertEqual(self.files(temp_dir), sorted(self.KEPT + decoys + [self.RECORD]))
             self.assertEqual(_recorded(temp_dir), {})
             self.assertEqual(list(Path(tmp).glob("pwned*")), [])
-            self.assertIn("Deleted 12 file(s):", out)
+            self.assertIn(f"Deleted {len(self.OUTPUTS) + 5} file(s):", out)
             self.assertIn("Nothing was built; run the build command to rebuild.", out)
             self.assertEqual(self.leftovers(temp_dir), [])
 
@@ -1740,6 +1741,84 @@ class FigureTextValidationTests(unittest.TestCase):
         ok, out = self._validate(self.SOURCE, "![流程](images/flow.png)\n\n之后。\n")
         self.assertFalse(ok)
         self.assertIn("translate it again", out)
+
+    def test_dropped_label_invalidates_even_a_cached_merge(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as log:
+            root = Path(tmp)
+            self._write(root / "chunk0001.md", self.SOURCE)
+            self._write(root / "output_chunk0001.md", self.TRANSLATED.replace("- 客户端\n", ""))
+            self._write(root / "output.md", "stale result")
+            self.assertFalse(merge_and_build.merge_markdown_files(root))
+            self.assertIn("expected 2 items, found 1", log.getvalue())
+            self.assertFalse((root / "output.md").exists())
+
+    def test_no_fallback_converter_leaks_figure_markdown(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            self._write(root / "chunk0001.md", self.SOURCE)
+            self._write(root / "output_chunk0001.md", self.TRANSLATED)
+            self.assertTrue(merge_and_build.merge_markdown_files(root))
+            with mock.patch.object(merge_and_build, "check_pandoc_available", return_value=False):
+                self.assertFalse(merge_and_build.convert_md_to_html(root, "T", merge_and_build.get_lang_config("en")))
+            self.assertFalse((root / "book.html").exists())
+
+    def test_figure_markers_cannot_disappear_or_change_order(self):
+        from figure_text import figure_blocks
+        tables = merge_and_build._FigureTables('en_GB', 'zh_TW')
+        masked = tables.mask(figure_blocks(self.SOURCE * 2), self.TRANSLATED * 2)
+        self.assertEqual(tables.expand(masked).count('圖中原文'), 2)
+        with self.assertRaisesRegex(ValueError, 'dropped or reordered'):
+            tables.expand(masked.replace(tables.prefix + '0-->', ''))
+
+    @process_guard.needs("pandoc")
+    def test_label_pairs_are_literal_in_both_readers_and_export(self):
+        from figure_text import escape_markdown
+        from bilingual import save_record
+        literal = '<img src="phantom.png"> & *a* [x] ' + r'C:\disk'
+        source = self.SOURCE.replace("Client", escape_markdown(literal)).replace("After.", "")
+        target = self.TRANSLATED.replace("客户端", "图像 <script> & [^1]").replace("之后。", "")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                process_guard.library_processes("pandoc"):
+            root = Path(tmp)
+            marker = '<!-- tb:0001.001 -->\n'
+            self._write(root / "chunk0001.md", marker + source)
+            self._write(root / "output_chunk0001.md", marker + target)
+            self._write(root / "config.txt", "input_lang=en_GB\n")
+            save_record(tmp, ["chunk0001.md"])
+            self.assertTrue(merge_and_build.merge_markdown_files(tmp))
+            cfg = merge_and_build.get_lang_config("zh")
+            self.assertTrue(merge_and_build.convert_md_to_html(tmp, "T", cfg))
+            status, why = merge_and_build.build_bilingual_page(tmp, "T", cfg, source_lang="en_GB")
+            self.assertEqual(status, merge_and_build.FORMAT_OK, why)
+            for name in ("book.html", "book_doc.html", "book_bilingual.html"):
+                page = (root / name).read_text(encoding="utf-8")
+                self.assertEqual(page.count('<img '), 1)
+                self.assertEqual(page.count('class="figure-text"'), 1)
+                self.assertIn(r'<td lang="en-GB" dir="auto">&lt;img src="phantom.png"&gt; &amp; *a* [x] C:\disk</td>', page)
+                self.assertIn('<td lang="zh-CN" dir="auto">图像 &lt;script&gt; &amp; [^1]</td>', page)
+                self.assertNotIn('<!--tb-figure-', page)
+            self.assertNotIn('phantom.png', (root / 'output.md').read_text(encoding="utf-8"))
+
+    @process_guard.needs("pandoc")
+    def test_preserved_example_is_not_a_label_table(self):
+        from manifest import create_manifest
+        example = '::: {.figure-text image="kept.png"}\nA literal example.\n:::\n'
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                process_guard.library_processes("pandoc"):
+            root = Path(tmp)
+            for name in ('chunk0001.md', 'output_chunk0001.md'):
+                self._write(root / name, example)
+            self._write(root / "chunk0002.md", self.SOURCE)
+            self._write(root / "output_chunk0002.md", self.TRANSLATED)
+            create_manifest(tmp, ["chunk0001.md", "chunk0002.md"], root / "input.md", preservation={
+                "version": 1, "categories": ["cover"],
+                "chunks": {"chunk0001": {"category": "cover", "reason": "test"}},
+            })
+            self.assertTrue(merge_and_build.merge_markdown_files(root))
+            self.assertTrue(merge_and_build.convert_md_to_html(root, "T", merge_and_build.get_lang_config("zh")))
+            page = (root / "book.html").read_text(encoding="utf-8")
+            self.assertEqual(page.count('图中原文'), 1)
+            self.assertIn('A literal example.', page)
 
     def test_merge_fails_and_removes_stale_output_on_divergence(self):
         from manifest import create_manifest
@@ -2899,7 +2978,8 @@ class NameFilesTests(unittest.TestCase):
     def build(self, *args, out=None):
         calls = {}
 
-        def html(temp_dir, title, lang_cfg, author):
+        def html(temp_dir, title, lang_cfg, author, overlay=None):
+            self.assertIsNone(overlay)
             calls.update(title=title, author=author)
             return True
 

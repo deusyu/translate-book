@@ -8,6 +8,7 @@ as a pandoc fenced div, so the regular translation pass, the glossary and
 run_state cover it like any other text. Image files are only ever read.
 
   plan <temp_dir>      JSON list of the referenced images that still need recognition
+  plan <temp_dir> --overlay  Also list cached transcriptions that still need positions
   validate <temp_dir>  Check every sidecar under <temp_dir>/figure_text/
   inject <temp_dir>    Insert or refresh the figure-text blocks in chunk*.md
 
@@ -18,6 +19,11 @@ Sidecar <temp_dir>/figure_text/<SHA-256 of the image file>.json:
 Blocks hold the text as it appears in the image, untranslated. Only kinds in
 RENDERED_KINDS are injected. SVG images need no sidecar: the text of their
 <text> elements is used unless a sidecar exists for them.
+
+For the optional overlay, boxes is a list of [block, left, top, right, bottom,
+line_height] in original image pixels, measured from the top left. Block numbers
+start at one. Right and bottom are exclusive. Multiple boxes may refer to one
+block. An empty list records an attempt that found no reliable positions.
 
 Sidecars stay out of images/ because merge_and_build.py rebuilds the ebook
 formats whenever a file there is newer than they are.
@@ -32,12 +38,13 @@ import shutil
 import struct
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from markdown_code import code_blocks
-from manifest import (chunk_id_from_file_name, file_hash, list_chunk_files, load_manifest,
-                      preserved_ids, save_manifest)
+from calibre_runner import _pandoc_path
+from markdown_code import _CODE_SPAN, code_blocks, code_lines
+from manifest import file_hash, list_chunk_files, load_manifest, save_manifest
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -49,6 +56,7 @@ SIDECAR_DIR = "figure_text"
 RENDERED_KINDS = ("diagram", "chart", "screenshot", "table", "text")
 KINDS = RENDERED_KINDS + ("photo", "decorative", "formula", "code", "other")
 MAX_BLOCKS = 100
+MAX_BOXES = 200
 MAX_BLOCK_CHARS = 500
 MAX_TOTAL_CHARS = 4000
 # Image formats that vision-capable runtimes commonly accept as input.
@@ -60,7 +68,8 @@ _SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 _MD_IMG_RE = re.compile(r'(?<!\\)!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)')
 _HTML_IMG_RE = re.compile(r'<img\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.IGNORECASE)
 _URI_SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
-_BLOCK_OPEN_RE = re.compile(r'^::: \{\.figure-text image="[^"]*"\}$')
+_BLOCK_OPEN_RE = re.compile(r'^::: \{\.figure-text image="([^"]+)"\}$')
+_ITEM_RE = re.compile(r'-[ \t]+(\S.*)')
 _CAPTION_RE = re.compile(
     r'^[*_]{0,2}(?:figure|fig\.|figura|abbildung|abb\.|рисунок|рис\.|图|圖|図)\s*(?:[a-z][.\-])?\d',
     re.IGNORECASE,
@@ -138,7 +147,7 @@ def svg_text_blocks(data):
         return []
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError, ValueError):
         return []
     blocks = []
     for elem in root.iter():
@@ -173,11 +182,11 @@ def _svg_element_text(elem):
 
 def check_sidecar(data, sha256):
     """Return (sidecar, None) when data is a valid sidecar for sha256, else (None, reason)."""
-    if not _SHA256_RE.match(sha256):
+    if not _SHA256_RE.fullmatch(sha256):
         return None, "file name must be the image's SHA-256 (64 lowercase hex digits)"
     if not isinstance(data, dict):
         return None, "top level must be a JSON object"
-    if data.get("version") != SIDECAR_VERSION:
+    if type(data.get("version")) is not int or data["version"] != SIDECAR_VERSION:
         return None, f"version must be {SIDECAR_VERSION}"
     if data.get("sha256") != sha256:
         return None, "sha256 must match the file name"
@@ -189,6 +198,8 @@ def check_sidecar(data, sha256):
     if len(blocks) > MAX_BLOCKS:
         return None, f"{len(blocks)} blocks; at most {MAX_BLOCKS} allowed"
     for n, block in enumerate(blocks, 1):
+        if not block.strip() or '\0' in block or re.search(r'[\ud800-\udfff]', block):
+            return None, f"block {n} must be nonempty UTF-8 text without NUL characters"
         if len(block) > MAX_BLOCK_CHARS:
             return None, f"block {n} has {len(block)} characters; at most {MAX_BLOCK_CHARS} allowed"
     total = sum(len(b) for b in blocks)
@@ -197,18 +208,63 @@ def check_sidecar(data, sha256):
     return data, None
 
 
+def _valid_boxes(sidecar, size):
+    """Optional geometry can never invalidate the transcription."""
+    boxes = sidecar.get("boxes")
+    if not isinstance(boxes, list) or len(boxes) > MAX_BOXES:
+        return
+    width, height = size
+    if not width or not height:
+        return
+    for box in boxes:
+        if not isinstance(box, list) or len(box) != 6 or any(type(n) is not int for n in box):
+            continue
+        index, left, top, right, bottom, em = box
+        if (1 <= index <= len(sidecar["blocks"]) and 0 <= left < right <= width
+                and 0 <= top < bottom <= height and 0 < em <= bottom - top):
+            yield box
+
+
+def overlay_boxes(sidecar, size):
+    """Map raw block numbers to the deduplicated labels in the figure table."""
+    if sidecar["kind"] not in RENDERED_KINDS:
+        return []
+    blocks = sidecar["blocks"]
+    indices = {text: i for i, text in enumerate(_renderable(blocks), 1)}
+    result = []
+    for index, *bounds in _valid_boxes(sidecar, size):
+        text = ' '.join(blocks[index - 1].split())
+        if text in indices:
+            result.append([indices[text], *bounds])
+    return result
+
+
+def _regular_sidecar(path):
+    return not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1
+
+
 def load_sidecar(path):
     """Return (sidecar, None) for a valid sidecar file, else (None, reason)."""
+    path = Path(path)
+    if not _regular_sidecar(path):
+        return None, "sidecar must be a regular file, not a link"
     try:
         with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         return None, f"cannot read JSON: {e}"
-    return check_sidecar(data, Path(path).stem)
+    return check_sidecar(data, path.stem)
 
 
 def _sidecar_rel(sha256):
     return f"{SIDECAR_DIR}/{sha256}.json"
+
+
+def _sidecar_dir(temp_dir):
+    directory = Path(temp_dir) / SIDECAR_DIR
+    if directory.is_symlink() or directory.exists() and not directory.is_dir():
+        raise ValueError(f"{directory} must be a directory, not a link or file")
+    return directory
 
 
 # =============================================================================
@@ -218,12 +274,21 @@ def _sidecar_rel(sha256):
 def _chunk_files(temp_dir):
     # Filter occurrences before deduplicating images. A cover image can also
     # appear in a translated chapter and still needs recognition there.
-    preserved = preserved_ids(temp_dir)
-    return [Path(temp_dir) / name for name in list_chunk_files(temp_dir)
-            if chunk_id_from_file_name(name) not in preserved]
+    names = list_chunk_files(temp_dir)
+    manifest = load_manifest(temp_dir)
+    if manifest:
+        preserved = manifest.get("preservation", {}).get("chunks", {})
+        selected = {chunk["source_file"] for chunk in manifest["chunks"] if chunk["id"] not in preserved}
+        names = [name for name in names if name in selected]
+    return [Path(temp_dir) / name for name in names]
 
 
 def _line_image_refs(line, markdown=True):
+    if '![' not in line and '<' not in line:
+        return []
+    if markdown:
+        line = _CODE_SPAN.sub(' ', line)
+        line = re.sub(r'<!--.*?-->|<(script|style|textarea)\b[^>]*>.*?</\1\s*>', ' ', line, flags=re.I)
     found = [(m.start(), m.group(1)) for m in _MD_IMG_RE.finditer(line)] if markdown else []
     found += [(m.start(), m.group(2)) for m in _HTML_IMG_RE.finditer(line)]
     return [ref for _, ref in sorted(found)]
@@ -261,26 +326,43 @@ def _image_lines(lines, ranges=None):
 
 
 def resolve_ref(temp_dir, ref):
-    """Return the referenced file as a POSIX path relative to temp_dir, or None
-    for remote, data, absolute and out-of-tree references."""
+    """Only local, unlinked book images are eligible for recognition."""
     ref = ref.strip()
     if ref.startswith('<') and ref.endswith('>'):
         ref = ref[1:-1]
-    if not ref or ref.startswith(('#', '/', '\\')) or _URI_SCHEME_RE.match(ref):
+    ref = unquote(ref.split('#', 1)[0].split('?', 1)[0])
+    if not ref or ref.startswith('/') or '\\' in ref or _URI_SCHEME_RE.match(ref) or re.search(r'[\x00-\x1f]', ref):
         return None
-    root = os.path.realpath(temp_dir)
-    full = os.path.realpath(os.path.join(root, unquote(ref.split('#', 1)[0].split('?', 1)[0])))
-    if not full.startswith(root + os.sep):
+    relative = Path(ref)
+    # Legacy workspaces also use SVG files next to their chunks. They are
+    # parsed locally and never go to a vision model.
+    local_svg = len(relative.parts) == 1 and relative.suffix.lower() == '.svg'
+    if '..' in relative.parts or (relative.parts[:1] != ('images',) and not local_svg):
         return None
-    return Path(os.path.relpath(full, root)).as_posix()
+    full = Path(temp_dir)
+    try:
+        for part in relative.parts:
+            full = full / part
+            if full.is_symlink():
+                return None
+    except OSError:
+        return None
+    return relative.as_posix()
 
 
-def _referenced_images(temp_dir):
+def _referenced_images(temp_dir, injected=None):
     """Return ({local path: [chunk names]}, {other ref: [chunk names]}) in order of first use."""
     local, other = {}, {}
     for chunk in _chunk_files(temp_dir):
-        lines = chunk.read_text(encoding='utf-8').split('\n')
-        for _, refs in _image_lines(lines):
+        text = chunk.read_text(encoding='utf-8')
+        ranges = figure_block_ranges(text)
+        if injected is not None:
+            for _, _, opening, _ in ranges:
+                path = unquote(_BLOCK_OPEN_RE.fullmatch(opening).group(1))
+                injected.setdefault(path, set()).add(chunk.name)
+        # An image of HTML markup can itself contain an <img> tag. Only the
+        # surrounding manuscript can supply image references on a later run.
+        for _, refs in _image_lines(remove_blocks(text.split('\n'), ranges=ranges)):
             for ref in refs:
                 path = resolve_ref(temp_dir, ref)
                 chunks = local.setdefault(path, []) if path else other.setdefault(ref, [])
@@ -294,6 +376,8 @@ def _read_image(temp_dir, path):
     if not os.path.isfile(full):
         return None, None
     data = Path(full).read_bytes()
+    if not path.startswith('images/') and image_info(data)[0] != 'svg':
+        return None, None
     return data, hashlib.sha256(data).hexdigest()
 
 
@@ -307,35 +391,60 @@ def _add_by_hash(entries, sha256, path, chunks, **fields):
     entry["chunks"].extend(c for c in chunks if c not in entry["chunks"])
 
 
-def plan(temp_dir, min_side=DEFAULT_MIN_SIDE, min_area=DEFAULT_MIN_AREA):
+def _pandoc_available():
+    """Use the same executable as the build, without spawning a process during planning."""
+    candidate = _pandoc_path()
+    return bool(candidate and shutil.which(candidate))
+
+
+def plan(temp_dir, min_side=DEFAULT_MIN_SIDE, min_area=DEFAULT_MIN_AREA, overlay=False):
     """List images referenced by chunks selected for translation. Read-only.
 
     queue:   raster images without a valid sidecar, for a vision sub-agent
     done:    images with a valid sidecar
+    position_queue: subset of done that needs locations only (overlay mode)
     svg:     SVG images, whose text is read from the file itself
     skipped: missing, non-local, too small, or in a format vision input does not take
+    unresolved_blocks: existing labels that an injection now would remove
     """
-    local, other = _referenced_images(temp_dir)
+    sidecar_dir = _sidecar_dir(temp_dir)
+    injected = {}
+    local, other = _referenced_images(temp_dir, injected)
     queue, done, svg, skipped = {}, {}, [], []
+    positions = {}
     for path, chunks in local.items():
         data, sha256 = _read_image(temp_dir, path)
         if data is None:
             skipped.append({"path": path, "reason": "missing", "chunks": chunks})
             continue
         fmt, width, height = image_info(data)
+        small = width is not None and (min(width, height) < min_side or width * height < min_area)
         sidecar_rel = _sidecar_rel(sha256)
-        sidecar_path = os.path.join(temp_dir, sidecar_rel)
-        sidecar, error = load_sidecar(sidecar_path) if os.path.exists(sidecar_path) else (None, None)
+        sidecar_path = Path(temp_dir) / sidecar_rel
+        # A queued sidecar is also a write destination for the agent. Never
+        # suggest replacing a link, a directory or another special file.
+        sidecar, error = load_sidecar(sidecar_path) if os.path.lexists(sidecar_path) else (None, None)
+        if error and not _regular_sidecar(sidecar_path):
+            raise ValueError(f"{sidecar_rel}: {error}")
         if sidecar:
             _add_by_hash(done, sha256, path, chunks, kind=sidecar["kind"], blocks=len(sidecar["blocks"]))
+            if sidecar["kind"] in RENDERED_KINDS and _renderable(sidecar["blocks"]):
+                if path in injected:
+                    injected[path].difference_update(chunks)
+                if (overlay and "boxes" not in sidecar and fmt in VISION_FORMATS
+                        and width and height and not small):
+                    _add_by_hash(positions, sha256, path, chunks, format=fmt, width=width, height=height,
+                                 sidecar=sidecar_rel, blocks=sidecar["blocks"])
         elif fmt == 'svg':
             entry = {"path": path, "chunks": chunks, "blocks": len(_renderable(svg_text_blocks(data)))}
+            if path in injected and entry["blocks"]:
+                injected[path].difference_update(chunks)
             if error:
                 entry["sidecar_error"] = error
             svg.append(entry)
         elif fmt not in VISION_FORMATS:
             skipped.append({"path": path, "reason": "unsupported_format", "chunks": chunks})
-        elif width is not None and (min(width, height) < min_side or width * height < min_area):
+        elif small:
             skipped.append({"path": path, "reason": "small", "width": width, "height": height, "chunks": chunks})
         else:
             fields = {"format": fmt, "width": width, "height": height, "sidecar": sidecar_rel}
@@ -345,8 +454,12 @@ def plan(temp_dir, min_side=DEFAULT_MIN_SIDE, min_area=DEFAULT_MIN_AREA):
     skipped += [{"path": ref, "reason": "not_local", "chunks": chunks} for ref, chunks in other.items()]
     return {
         "temp_dir": temp_dir,
-        "sidecar_dir": os.path.join(temp_dir, SIDECAR_DIR),
+        "sidecar_dir": str(sidecar_dir),
+        "pandoc_available": _pandoc_available(),
+        "unresolved_blocks": [{"path": path, "chunks": sorted(chunks)}
+                              for path, chunks in injected.items() if chunks],
         "queue": list(queue.values()),
+        **({"position_queue": list(positions.values())} if overlay else {}),
         "done": list(done.values()),
         "svg": svg,
         "skipped": skipped,
@@ -356,13 +469,13 @@ def plan(temp_dir, min_side=DEFAULT_MIN_SIDE, min_area=DEFAULT_MIN_AREA):
 
 def validate(temp_dir):
     """Check every sidecar file. Unused ones match no image the chunks reference."""
-    sidecar_dir = Path(temp_dir) / SIDECAR_DIR
+    sidecar_dir = _sidecar_dir(temp_dir)
     files = sorted(sidecar_dir.glob('*.json')) if sidecar_dir.is_dir() else []
-    referenced = set()
+    referenced = {}
     for path in _referenced_images(temp_dir)[0]:
-        sha256 = _read_image(temp_dir, path)[1]
+        data, sha256 = _read_image(temp_dir, path)
         if sha256:
-            referenced.add(sha256)
+            referenced[sha256] = image_info(data)[1:]
     result = {"valid": [], "invalid": [], "unused": []}
     for path in files:
         rel = f"{SIDECAR_DIR}/{path.name}"
@@ -373,6 +486,13 @@ def validate(temp_dir):
         result["valid"].append(rel)
         if path.stem not in referenced:
             result["unused"].append(rel)
+        elif "boxes" in sidecar:
+            boxes = sidecar["boxes"]
+            accepted = sum(1 for _ in _valid_boxes(sidecar, referenced[path.stem]))
+            if not isinstance(boxes, list) or accepted != len(boxes):
+                result.setdefault("box_warnings", []).append({
+                    "file": rel, "error": f"Invalid positions ignored. Expected at most {MAX_BOXES} in-bounds boxes."
+                })
     return result
 
 
@@ -409,23 +529,91 @@ def render_block(path, blocks):
     return [f'::: {{.figure-text image="{quote(path)}"}}'] + [f'- {escape_markdown(t)}' for t in items] + [':::']
 
 
-def remove_blocks(lines):
+def figure_block_ranges(text):
+    """Return (start, stop, opening, items) for each injected block in order.
+
+    Indices refer to text.split('\n'), with stop exclusive. Items keep their
+    Markdown escapes but not the list marker. Never consume a code example or
+    guess how far to remove text when a block is malformed.
+    """
+    if '.figure-text' not in text:
+        return []
+    lines = text.split('\n')
+    code = code_lines(lines)
+    blocks = []
+    start = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if i not in code and _BLOCK_OPEN_RE.fullmatch(stripped):
+            if start is not None:
+                break
+            start, opening, items, malformed = i, stripped, [], False
+        elif start is not None:
+            if i not in code and stripped == ':::':
+                if malformed or not items:
+                    raise ValueError(f"{opening} at line {start + 1}: expected one nonempty '- ' item "
+                                     "per line of figure text")
+                blocks.append((start, i + 1, opening, items))
+                start = None
+            elif stripped:
+                match = _ITEM_RE.fullmatch(stripped)
+                if i in code or not match:
+                    malformed = True
+                else:
+                    items.append(match.group(1))
+    if start is not None:
+        raise ValueError(f"blocks without a closing ::: line: 1 (at line {start + 1})")
+    return blocks
+
+
+def figure_blocks(text):
+    """Ordered (opening line, escaped list items) pairs, including repeats."""
+    return [(opening, items) for _, _, opening, items in figure_block_ranges(text)]
+
+
+def figure_text_error(source, output):
+    """One structural check for recording, resuming and merging a translation."""
+    try:
+        expected = figure_blocks(source)
+        actual = figure_blocks(output)
+    except ValueError as error:
+        return str(error)
+    if not expected and not actual:
+        return None
+    before = Counter(line for line, _ in expected)
+    after = Counter(line for line, _ in actual)
+    if before != after:
+        return (f"missing opening lines (count): {sorted((before - after).items()) or 'none'}\n"
+                f"  extra   opening lines (count): {sorted((after - before).items()) or 'none'}")
+    for (line, items), (translated, labels) in zip(expected, actual):
+        if line != translated:
+            return f"figure-text blocks out of order, expected {line}"
+        if len(items) != len(labels):
+            return f"{line} expected {len(items)} items, found {len(labels)}"
+    return None
+
+
+def remove_blocks(lines, *, ranges=None):
     """Drop injected figure-text blocks and the blank line inserted before each."""
+    if ranges is None:
+        ranges = figure_block_ranges('\n'.join(lines))
+    if not ranges:
+        return lines
     out = []
-    i = 0
-    while i < len(lines):
-        if not _BLOCK_OPEN_RE.match(lines[i]):
-            out.append(lines[i])
-            i += 1
-            continue
-        if out and out[-1] == '':
-            out.pop()
-        i += 1
-        while i < len(lines) and lines[i].startswith('- '):
-            i += 1
-        if i < len(lines) and lines[i] == ':::':
-            i += 1
+    pos = 0
+    for start, stop, _, _ in ranges:
+        end = start - 1 if start > pos and not lines[start - 1] else start
+        out.extend(lines[pos:end])
+        pos = stop
+    out.extend(lines[pos:])
     return out
+
+
+def without_figure_blocks(text):
+    """The original Markdown outside injected labels. Malformed blocks raise ValueError."""
+    if '.figure-text' not in text:
+        return text
+    return '\n'.join(remove_blocks(text.split('\n')))
 
 
 def _run_end(lines, i, code, html):
@@ -479,7 +667,7 @@ def _image_block(temp_dir, path, invalid):
         return None
     sidecar_rel = _sidecar_rel(sha256)
     sidecar_path = os.path.join(temp_dir, sidecar_rel)
-    if os.path.exists(sidecar_path):
+    if os.path.lexists(sidecar_path):
         sidecar, error = load_sidecar(sidecar_path)
         if sidecar:
             return render_block(path, sidecar["blocks"]) if sidecar["kind"] in RENDERED_KINDS else None
@@ -510,6 +698,7 @@ def _update_manifest(temp_dir, changed):
 
 def inject(temp_dir):
     """Insert or refresh figure-text blocks in chunks selected for translation."""
+    _sidecar_dir(temp_dir)
     cache, invalid = {}, {}
 
     def block_for(ref):
@@ -520,16 +709,23 @@ def inject(temp_dir):
             cache[path] = _image_block(temp_dir, path, invalid)
         return cache[path]
 
-    changed = {}
+    # Check all blocks before rewriting any chunk. A malformed block near
+    # the end of a book must not leave earlier chunks ahead of the manifest.
+    pending = {}
     blocks = 0
     for chunk in _chunk_files(temp_dir):
         old_text = chunk.read_text(encoding='utf-8')
         new_text, count = inject_text(old_text, block_for)
         blocks += count
         if new_text != old_text:
-            old_hash = file_hash(chunk)
-            chunk.write_text(new_text, encoding='utf-8')
-            changed[chunk.name] = (old_hash, file_hash(chunk))
+            if chunk.stat().st_nlink != 1:
+                raise ValueError(f"Cannot update hard-linked chunk: {chunk}")
+            pending[chunk] = new_text
+    changed = {}
+    for chunk, new_text in pending.items():
+        old_hash = file_hash(chunk)
+        chunk.write_text(new_text, encoding='utf-8')
+        changed[chunk.name] = (old_hash, file_hash(chunk))
     temp_path = Path(temp_dir)
     return {
         "blocks": blocks,
@@ -550,6 +746,7 @@ def main(argv=None):
 
     p_plan = sub.add_parser('plan', help="List the referenced images that still need recognition")
     p_plan.add_argument('temp_dir')
+    p_plan.add_argument('--overlay', action='store_true', help="Also request positions for cached labels")
     p_plan.add_argument('--min-side', type=int, default=DEFAULT_MIN_SIDE,
                         help=f"Skip raster images with a shorter side in pixels (default: {DEFAULT_MIN_SIDE})")
     p_plan.add_argument('--min-area', type=int, default=DEFAULT_MIN_AREA,
@@ -568,14 +765,14 @@ def main(argv=None):
 
     try:
         if args.cmd == 'plan':
-            _print_json(plan(args.temp_dir, args.min_side, args.min_area))
+            _print_json(plan(args.temp_dir, args.min_side, args.min_area, overlay=args.overlay))
         elif args.cmd == 'validate':
             result = validate(args.temp_dir)
             _print_json(result)
             if result["invalid"]:
                 return 1
         elif args.cmd == 'inject':
-            if shutil.which('pandoc') is None:
+            if not _pandoc_available():
                 print("Error: pandoc not found. Figure-text blocks are pandoc fenced divs; "
                       "merge_and_build.py's fallback converters would print them as plain text.",
                       file=sys.stderr)

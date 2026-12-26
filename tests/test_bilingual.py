@@ -599,7 +599,7 @@ class TemplateTests(unittest.TestCase):
         page = merge_and_build.bilingual_template()
         base = TEMPLATE_HTML
         self.assertIn("max-width: 1280px;", page)
-        self.assertNotIn("max-width: 700px;", page)
+        self.assertNotIn("body { max-width: 700px; }", page)
         self.assertIn("@media (max-width: 768px)", page)
         self.assertIn("$toc$", page)
         self.assertEqual(page.count("</style>"), 1)

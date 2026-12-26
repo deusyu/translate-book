@@ -26,6 +26,7 @@ TOKENS = {
     "type-title": "2rem",
     "type-print": f"{PRINT_POINTS}pt",
     "leading-heading": "1.4",
+    "leading-diagram": "1.1",
     "leading-reading": "1.8",
     "leading-export": "1.6",
     "leading-print": "1.5",

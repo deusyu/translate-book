@@ -44,6 +44,7 @@ Each chunk goes to a separate subagent with a fresh context window. This limits 
 - **Multi-format output** — HTML (with floating TOC), DOCX, EPUB, PDF
 - **Optional output controls** — explicit EPUB cover, custom temp root, and user-facing export aliases
 - **Bilingual page (optional)** — request a bilingual edition on the first run to get `book_bilingual.html` with each paragraph alongside its translation.
+- **[Text inside figures](#figure-text)** — ask for a list of original labels and translations below each figure. The image stays intact.
 - **Shell commands** — the skill passes file paths, titles and other book text to the scripts through files, keeping that text out of the commands.
 - **Multi-language** — any language code, e.g. zh, en, ja, ko, fr, de, es, it (Italian), or one with a region such as zh-TW or pt-BR
 
@@ -181,6 +182,28 @@ In Claude Code and Cursor, you can also use the slash command:
 In OpenCode, mention `@translate-book` in the request.
 
 On a host that can launch subagents, the skill coordinates conversion, splitting, parallel translation, validation and export. See [Compatibility](#compatibility) for the hosts tested so far.
+
+<a id="figure-text"></a>
+
+#### Translate text inside figures
+
+> Translate `manual.epub` into Chinese. Include the text inside diagrams, charts and screenshots.
+
+By default, the skill translates captions and alt text without calling a vision model. When you explicitly request [figure text](https://github.com/deusyu/translate-book/issues/66), the agent first reports how many distinct images need recognition. Each can cost an extra model call. The skill reads SVG text locally and reuses saved transcriptions for identical images. It skips preserved sections. On resume, existing labels stay in place even if you don’t request another recognition pass.
+
+The agent tries one local image before processing the rest in batches. If subagents cannot read images, translation continues with the available SVG text and saved transcriptions. The agent reports skipped images, including small or unreadable ones. Figure text requires Pandoc. Without it, the agent skips new recognition. A book that already has figure text needs Pandoc to rebuild.
+
+Each label uses the same glossary as the surrounding text. Under the original image, `book.html` shows the source and translation together, for example **Load balancer → 负载均衡器**. Expand long lists to see all labels. The ebook and print versions show the complete list. Recognition leaves the extracted image files untouched. Calibre can re-encode images when importing a book or exporting DOCX, EPUB or PDF, so the embedded bytes can differ.
+
+**Show translations on the image (experimental).** Asking to translate figure text gives you the table below each image. To place translations over the original labels, ask explicitly.
+
+> Translate `manual.epub` into Chinese. Put the translated labels back on the diagrams and show me a preview first.
+
+The agent runs `python3 scripts/figure_text.py plan book_temp --overlay` before translation. The vision model reports label positions while it reads each image. For images already transcribed without positions, it adds only the positions. The agent saves them in `boxes` alongside the original labels. Pillow checks the background and margins locally. The reader places translations on the image only where the model’s coordinates pass these checks. Without Pillow, the reader shows the original image and the table. Check alignment against the original.
+
+After translation, run `python3 scripts/merge_and_build.py --temp-dir book_temp --figure-preview`. Open `figure_preview.html` to see the first three distinct local images with translated labels, or fewer if the book has fewer. To apply the overlay to the whole book, run `python3 scripts/merge_and_build.py --temp-dir book_temp --figure-overlay`. If you ask for an automatic full run, the agent proceeds without pausing for review.
+
+In `book.html` and `book_bilingual.html`, you can switch to the original, zoom in and save the image. Select “Partial translation” to see incomplete overlays. Each page embeds up to 16 MiB of original images for offline downloads. Use “Open original” to save larger files. Keep the adjacent `images/` directory. Print, browsers without JavaScript, DOCX, EPUB and PDF keep the original image and the table. If you change positions or overlay options, [rebuild with `--delete-outputs`](#build).
 
 <a id="sections"></a>
 
@@ -449,7 +472,7 @@ Optional output flags:
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated title" --cover cover.jpg --export-name "translated-title"
 ```
 
-`--title` becomes the metadata title that readers show in page headers, so pass it without 书名号 or quotes (a wrapping `《》` is stripped). `--cover` passes an explicit image to the EPUB Calibre step. `--export-name` creates alias copies such as `translated-title.epub` while preserving the canonical `book.*` pipeline artifacts. The names `book_doc`, `book_bilingual`, `input` and `output` (case-insensitive) are reserved and rejected before building, because their HTML alias would overwrite `book_doc.html`, `book_bilingual.html`, `input.html` or `output.html` in the temp dir.
+`--title` becomes the metadata title that readers show in page headers, so pass it without 书名号 or quotes (a wrapping `《》` is stripped). `--cover` passes an explicit image to the EPUB Calibre step. `--export-name` creates alias copies such as `translated-title.epub` while preserving the canonical `book.*` pipeline artifacts. The names `book_doc`, `book_bilingual`, `figure_preview`, `input` and `output` (case-insensitive) are reserved and rejected before building, because their HTML alias would overwrite `book_doc.html`, `book_bilingual.html`, `figure_preview.html`, `input.html` or `output.html` in the temp dir.
 
 The skill passes none of these on the command line, because titles and names are book text. Its agent writes the translated title, the export name and an author override to `title.txt`, `export_name.txt` and `author.txt` in the temp dir and runs `merge_and_build.py --temp-dir <temp_dir>`, which reads those files when the flags are absent. Without `--cover`, it uses the cover image that `<temp_dir>/request.json` names.
 
@@ -467,7 +490,7 @@ The build ends with a list of format results. A format is OK when this build mad
 
 Intermediate files stay in the temp dir after the build, so a few bad passages can be fixed without re-translating the book. Either edit the affected `output_chunkNNNN.md` and run `python3 scripts/run_state.py record <temp_dir> chunkNNNN`, or delete the file and re-run the skill to re-translate it. `record` marks the chunk as matching the current glossary and source, so run `python3 scripts/run_state.py plan <temp_dir>` first: if that chunk is queued for re-translation because the glossary or its source changed, apply those changes in your edit or re-translate it instead. If the source chunk itself was edited, re-run `convert.py` first so `manifest.json` records the change; otherwise the merge stops with "Source changed since splitting". Leave out page-number flags such as `--strip-page-numbers` on that re-run: once chunks exist they make `convert.py` stop rather than discard the chunks. A re-run may also queue other chunks with a glossary term that changed after they were translated; the skill asks before re-translating those. Then re-run `merge_and_build.py`: it re-merges when a chunk is newer than `output.md` and regenerates the outputs. Do not edit `output.md` itself — any later re-merge rebuilds it from the chunks. `--cleanup` permanently deletes `chunk*.md`, `output_chunk*.md`, `input.*` and `output.html`, which rules such fixes out; use it only when you are done with the book.
 
-**Note:** `{book_name}_temp/` is a working directory for a single translation run. If you change the title, author, template, or image assets, either use a fresh temp directory or run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` before re-running: it deletes the final artifacts (`book.html`, `book_doc.html`, `output.html`, `book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`) and the `--export-name` copies that earlier builds recorded in `build_outputs.json`, if they are unchanged since, and keeps the chunks and translations. Any other file under those names, such as an output of a version that kept no record or one edited since, it leaves and lists with the reason, and exits with an error; delete or move those files yourself, then run it again. A different output language needs a new translation, so use a fresh temp directory for it.
+**Note:** `{book_name}_temp/` is a working directory for a single translation run. If you change the title, author, template, or image assets, either use a fresh temp directory or run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` before re-running: it deletes the final artifacts (`book.html`, `book_doc.html`, `output.html`, `book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`, `figure_preview.html`) and the `--export-name` copies that earlier builds recorded in `build_outputs.json`, if they are unchanged since, and keeps the chunks and translations. Any other file under those names, such as an output of a version that kept no record or one edited since, it leaves and lists with the reason, and exits with an error; delete or move those files yourself, then run it again. A different output language needs a new translation, so use a fresh temp directory for it.
 
 <a id="structure"></a>
 
@@ -489,7 +512,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | Mark section boundaries in a temporary DOCX copy for Calibre |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | Detect covers, titles, section boundaries and contents links in imported Markdown |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | Identify PDF sections from headings and page anchors in Calibre HTMLZ |
-| [`scripts/figure_text.py`](../scripts/figure_text.py) | Lists images, checks recognition files and inserts extracted text into chunks. The skill does not invoke it automatically. |
+| [`scripts/figure_text.py`](../scripts/figure_text.py) | On request, lists images, checks transcriptions in `figure_text/<sha256>.json` and inserts source labels into chunks before glossary sampling. |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | Merge chunks → HTML → DOCX/EPUB/PDF |
 | [`scripts/calibre_html_publish.py`](../scripts/calibre_html_publish.py) | Calibre wrapper for format conversion |
@@ -576,7 +599,3 @@ Recent PR discussions also surfaced several useful workflow improvements, but th
 - **Configurable temp workspace location (shipped).** `convert.py --temp-root <dir>` keeps the default cwd-local `{book_name}_temp/` behavior unless explicitly overridden. (context: closed #4)
 - **Safer Calibre/Pandoc artifact cleanup (partly shipped).** Page-number and Calibre-marker cleanup is regression-tested, preserving years, chapter numbers, and non-monotonic standalone numbers. Continue improving cleanup incrementally under tests. (context: closed #5)
 - **Optional user-facing export names (shipped).** `merge_and_build.py --export-name <stem>` creates alias copies while preserving canonical pipeline artifacts as `book.html`, `book_doc.html`, `book.docx`, `book.epub`, and `book.pdf`. (context: closed #6)
-
-### Next — Text inside figures (issue #66)
-
-[PR #68](https://github.com/deusyu/translate-book/pull/68), the first part of [issue #66](https://github.com/deusyu/translate-book/issues/66), added `scripts/figure_text.py`: it lists the images awaiting recognition, validates the recognition sidecars, and injects their text into the chunks so it is translated with the body. SKILL.md does not call it yet.

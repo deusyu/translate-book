@@ -106,6 +106,47 @@ class RunStateTests(unittest.TestCase):
         self.assertEqual(plan["translation_chunk_ids"], [])
         self.assertEqual(plan["record_only_chunk_ids"], ["chunk0001", "chunk0002"])
 
+    def test_figure_labels_are_checked_before_reusing_or_recording_outputs(self):
+        source = '![Flow](images/a.png)\n\n::: {.figure-text image="images/a.png"}\n- Tai\n- Client\n:::\n'
+        translated = source.replace("Tai", "太一").replace("Client", "客户端")
+        for glossary_enabled in (True, False):
+            tmp, root = self._workspace()
+            with tmp, self.subTest(glossary=glossary_enabled):
+                if not glossary_enabled:
+                    (root / "glossary.json").unlink()
+                self._write(root / "chunk0001.md", source)
+                create_manifest(tmp.name, ["chunk0001.md", "chunk0002.md"], root / "input.md")
+                output = root / "output_chunk0001.md"
+                self._write(output, "![流程](images/a.png)\n")
+                plan = run_state.plan(tmp.name)
+                self.assertEqual(plan["translation_chunk_ids"], ["chunk0001"])
+                self.assertEqual(plan["record_only_chunk_ids"], ["chunk0002"])
+                self.assertEqual(plan["chunks"][0]["reasons"][0]["code"], "figure_text_mismatch")
+                with self.assertRaisesRegex(ValueError, "figure_text_mismatch"):
+                    run_state.record_chunks(tmp.name, ["chunk0001"])
+                self.assertFalse((root / "run_state.json").exists())
+
+                self._write(output, translated)
+                run_state.record_chunks(tmp.name, ["chunk0001"])
+                self.assertEqual(run_state.plan(tmp.name)["unchanged_chunk_ids"], ["chunk0001"])
+                record = run_state.load_run_state(tmp.name)["chunks"]["chunk0001"]
+                self.assertEqual(record["entity_ids_used"], ["Tai"] if glossary_enabled else [])
+
+                self._write(output, translated.replace("- 太一\n", ""))
+                plan = run_state.plan(tmp.name)
+                self.assertEqual(plan["translation_chunk_ids"], ["chunk0001"])
+                self.assertIn("expected 2 items, found 1", plan["chunks"][0]["reasons"][0]["detail"])
+                self.assertEqual(run_state.status(tmp.name)["translation_needed"], 1)
+
+    def test_preserved_figure_blocks_are_not_planned_even_if_the_copy_is_missing(self):
+        tmp, root = self._workspace(preserve_first=True)
+        with tmp:
+            self._write(root / "chunk0001.md", '::: {.figure-text image="a.png"}\n- Tai\n:::\n')
+            (root / "output_chunk0001.md").unlink()
+            plan = run_state.plan(tmp.name)
+            self.assertEqual(plan["preserved_chunk_ids"], ["chunk0001"])
+            self.assertEqual(plan["translation_chunk_ids"], [])
+
     def test_retranslate_untracked_flag_marks_existing_outputs_for_translation(self):
         tmp, temp_dir = self._workspace()
         with tmp:
