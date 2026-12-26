@@ -85,7 +85,7 @@
         const image = [...images].find(img => img.src === src && !img.closest('a, .tb-stage'));
         if (!image || !image.complete || !image.naturalWidth) return;
         const notice = node('div', 'tb-warning');
-        const bar = node('div', 'tb-controls'), modes = node('div','tb-modes'), actions = node('div','');
+        const bar = node('div', 'tb-controls'), modes = node('div','tb-figure-modes'), actions = node('div','');
         const view = node('span','tb-view'), stage = node('span','tb-stage'), layer = node('span','tb-words');
         const off = node('button','tb-original',ui[2]), on = node('button','tb-translated',ui[0]);
         const zoom = node('button','tb-magnify',ui[3]), save = node('a','tb-save',ui[5]);
@@ -98,6 +98,17 @@
         image.before(view);
         view.append(stage);
         stage.append(image,layer);
+        // Chapter navigation indexed the original blocks before image load.
+        // Only new siblings at the book root need to follow the figure.
+        if (bar.parentElement.matches('main')) {
+            const siblings = figure === image ? [notice, bar, view] : [notice, bar];
+            function syncChapter() {
+                const away = figure.classList.contains('tb-away');
+                for (const el of siblings) el.classList.toggle('tb-away', away);
+            }
+            syncChapter();
+            new MutationObserver(syncChapter).observe(figure, {attributeFilter: ['class']});
+        }
         stage.style.setProperty('--tb-width',width*1.65+'px');
         layer.setAttribute('aria-hidden','true');
         actions.append(zoom,save);

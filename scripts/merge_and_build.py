@@ -1227,6 +1227,33 @@ def _new_heading_id(number, taken_ids):
     return heading_id
 
 
+_CHAPTER_NUMBER = re.compile(
+    r'^(?:第\s*[〇零一二三四五六七八九十百千万两兩\d]+\s*[章回]|'
+    r'(?:chapter|chapitre|kapitel|capítulo)\s+(?:\d+|[ivxlcdm]+)\b)', re.I)
+
+
+def _chapter_level(toc_data):
+    """Use one level of the rendered outline in both HTML readers.
+
+    Ignore Pandoc's title. A repeated chapter number pattern can identify
+    chapters under part headings. Never promote a lone chapter's subsections.
+    """
+    headings = [item for item in toc_data if not item.get('title') and item['text'].strip()]
+    candidates = []
+    for level in (1, 2, 3):
+        peers = [h for h in headings if h['level'] == level]
+        if not peers:
+            continue
+        numbered = sum(bool(_CHAPTER_NUMBER.match(h['text'].strip())) for h in peers)
+        if numbered >= 2:
+            return level
+        if len(peers) >= 2:
+            candidates.append(level)
+        elif numbered or re.fullmatch(r'(?:[IVX]+|\d+)[.、]?', peers[0]['text'].strip()):
+            break
+    return candidates[0] if candidates else None
+
+
 def generate_simple_toc_html(toc_data):
     """Generate simple HTML for table of contents"""
     if not toc_data:
@@ -1234,6 +1261,7 @@ def generate_simple_toc_html(toc_data):
 
     toc_html = '<ul>\n'
     current_level = 1
+    chapter_level = _chapter_level(toc_data)
 
     for item in toc_data:
         level = item['level']
@@ -1249,7 +1277,8 @@ def generate_simple_toc_html(toc_data):
                 toc_html += '</ul></li>\n'
                 current_level -= 1
 
-        toc_html += f'<li><a href="#{heading_id}">{text}</a></li>\n'
+        marker = ' data-tb-chapter' if level == chapter_level and not item.get('title') else ''
+        toc_html += f'<li{marker}><a href="#{heading_id}">{text}</a></li>\n'
 
     while current_level > 1:
         toc_html += '</ul></li>\n'
@@ -1285,7 +1314,9 @@ def insert_toc_with_bs4(html_file):
         # (Pandoc and python-markdown give each one); keep it.
         heading_id = heading.get('id') or _new_heading_id(len(toc_data) + 1, taken_ids)
         heading['id'] = heading_id
-        toc_data.append({'level': level, 'text': text, 'id': heading_id})
+        toc_data.append({'level': level, 'text': _html_lib.escape(text),
+                         'id': _html_lib.escape(heading_id, quote=True),
+                         'title': heading.find_parent(id='title-block-header') is not None})
 
     if not toc_data:
         print("No headings found for TOC")
@@ -1349,7 +1380,8 @@ def insert_toc_with_regex(html_file):
         return False
 
     taken_ids = {_id_value(m) for m in _ID_ATTR_RE.finditer(html_content)}
-    toc_html = '<ul>\n'
+    toc_data = []
+    title_header = re.search(r'<header\b[^>]*\bid="title-block-header".*?</header>', html_content, re.S)
     pieces = []
     copied_to = 0
     for i, match in enumerate(headings):
@@ -1369,15 +1401,13 @@ def insert_toc_with_regex(html_file):
             pieces.append(f'<{tag} id="{heading_id}"{opening[1 + len(tag):]}')
             copied_to = match.start(2)
 
-        if level > 1:
-            for _ in range(level - 1):
-                toc_html += '  '
         href = heading_id.replace('"', '&quot;')
-        toc_html += f'<li><a href="#{href}">{clean_text}</a></li>\n'
+        toc_data.append({'level': level, 'text': clean_text, 'id': href,
+                         'title': bool(title_header and title_header.start() <= match.start() < title_header.end())})
 
     pieces.append(html_content[copied_to:])
     html_content = ''.join(pieces)
-    toc_html += '</ul>\n'
+    toc_html = generate_simple_toc_html(toc_data)
 
     toc_content_pattern = r'(<div[^>]*class="toc-content[^"]*"[^>]*>).*?(</div>)'
     if re.search(toc_content_pattern, html_content, re.DOTALL):

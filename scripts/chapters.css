@@ -1,0 +1,107 @@
+/* Reader controls are optional. Without scripts or on paper the manuscript is complete. */
+.tb-reader, .tb-turn, .tb-modes { display: none; }
+
+@media screen {
+    .tb-paged > .tb-away { display: none !important; }
+    .tb-paged > :is(.book-title, #title-block-header) > h1:only-child,
+    .tb-duplicate > h1:only-child { display: none; }
+    .tb-reader, .tb-turn, .tb-modes {
+        font: $tb-type-secondary$ / $tb-leading-heading$ system-ui, sans-serif;
+        color: $tb-secondary$;
+        text-align: start;
+    }
+    .tb-reader {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: $tb-space-3$;
+        margin-bottom: $tb-space-6$;
+    }
+    .tb-paged .tb-reader { justify-content: space-between; margin-bottom: $tb-space-2$; }
+    .tb-reader > .tb-modes { flex-wrap: wrap; }
+    .tb-running-title { display: none; }
+    .tb-paged .tb-running-title { display: block; flex: 1 1 $tb-rail$; font-weight: 600; }
+    .tb-modes {
+        display: flex;
+        padding: $tb-space-1$;
+        background: $tb-muted$;
+        border-radius: $tb-radius-block$;
+    }
+    .toc-sidebar .tb-modes { margin-bottom: $tb-space-4$; }
+    .tb-modes button, .tb-contents {
+        min-height: $tb-touch$;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+        background: transparent;
+        border-radius: $tb-radius-inline$;
+    }
+    .tb-modes button { flex: 1 1 auto; min-width: 0; padding: $tb-space-1$ $tb-space-4$; }
+    .toc-sidebar .tb-modes button { padding-inline: $tb-space-2$; }
+    .tb-modes button[aria-pressed="true"] {
+        color: $tb-paper$;
+        background: $tb-accent$;
+    }
+    .tb-modes button[aria-pressed="false"]:hover { color: $tb-accent$; }
+    .tb-paged > .tb-turn {
+        display: grid;
+        container-type: inline-size;
+        grid-template-columns: minmax($tb-touch$, 1fr) auto minmax($tb-touch$, 1fr);
+        gap: $tb-space-2$;
+        align-items: center;
+        padding: $tb-space-2$ 0;
+    }
+    .tb-turn:last-child {
+        margin-top: $tb-space-8$;
+        border-top: $tb-hairline$ solid $tb-line$;
+    }
+    .tb-reader + .tb-turn {
+        margin-bottom: $tb-space-6$;
+        border-bottom: $tb-hairline$ solid $tb-line$;
+    }
+    .tb-turn a:not([hidden]), .tb-contents {
+        display: flex;
+        align-items: center;
+        gap: $tb-space-2$;
+        min-height: $tb-touch$;
+        text-decoration: none;
+    }
+    .tb-turn a:hover, .tb-contents:hover { text-decoration: underline; }
+    .tb-turn a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tb-prev::before { content: "←"; }
+    .tb-next::after { content: "→"; }
+    .tb-next { justify-content: end; }
+    .tb-contents { grid-column: 2; padding: 0 $tb-space-2$; color: $tb-accent$; }
+    .tb-count { color: $tb-secondary$; font-variant-numeric: tabular-nums; }
+    .tb-short { display: none; }
+    .simple-toc a[aria-current] {
+        color: $tb-accent$;
+        background: $tb-muted$;
+        font-weight: bold;
+    }
+    .tb-paged > :target:is(h1, h2, h3, .pair) { background: transparent; }
+}
+
+@media screen and (max-width: $tb-compact$) {
+    .tb-paged .tb-reader { flex-direction: column; text-align: center; }
+    .tb-paged .tb-running-title { flex: none; }
+    .tb-long { display: none; }
+    .tb-modes button { padding-inline: $tb-space-2$; }
+    .tb-turn a:not([hidden]) { gap: $tb-space-1$; }
+    .tb-turn a .tb-short { display: block; white-space: normal; }
+    .tb-paged > .tb-turn {
+        grid-template-columns: minmax($tb-touch$, 1fr) fit-content(35%) minmax($tb-touch$, 1fr);
+        gap: $tb-space-1$;
+    }
+    .tb-turn, .tb-modes { font-size: $tb-type-small$; }
+    .tb-contents { flex-direction: column; justify-content: center; gap: 0; min-width: $tb-touch$; padding: 0; }
+}
+
+@container (width < $tb-chapter-reflow$) {
+    .tb-turn > * { grid-column: 1 / -1; }
+    .tb-turn .tb-contents { flex-wrap: wrap; justify-content: center; }
+    .tb-turn .tb-long { display: none; }
+    .tb-turn a .tb-short { display: block; white-space: normal; }
+}

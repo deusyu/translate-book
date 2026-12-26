@@ -27,6 +27,48 @@ def stylesheets():
 
 
 class DesignTests(unittest.TestCase):
+    def test_chapter_boundaries_follow_the_outline_not_chunks_or_small_headings(self):
+        for expected, outline in (
+            (None, []),
+            (None, [(1, '第一章'), (2, '甲'), (2, '乙')]),
+            (None, [(2, 'A single chapter'), (3, 'x')]),
+            (1, [(1, 'Overview'), (2, 'Install'), (2, 'Use'), (1, 'Git basics')]),
+            (1, [(1, 'Data'), (2, 'XML'), (1, 'Interfaces'), (2, 'CLI')]),
+            (2, [(1, 'Book'), (2, 'I'), (2, 'II'), (2, 'III')]),
+            (2, [(1, '上卷'), (2, '第1章'), (1, '下卷'), (2, '第二章')]),
+            (2, [(1, 'Part A'), (2, 'Chapter I. One'), (1, 'Part B'), (2, 'Chapter 2')]),
+            (None, [(4, 'Deep'), (4, 'Deeper')]),
+        ):
+            with self.subTest(outline=outline):
+                data = [{'level': 1, 'text': 'Pandoc title', 'title': True}]
+                data.extend({'level': level, 'text': text} for level, text in outline)
+                self.assertEqual(build._chapter_level(data), expected)
+
+    def test_only_reader_templates_get_the_inline_chapter_controls(self):
+        for name in ('template.html', 'template_ebook.html'):
+            template = design_tokens.reader_template((SCRIPTS / name).read_text(encoding='utf-8'))
+            self.assertNotIn('$chapter_', template)
+            self.assertEqual('tb-paged' in template, name == 'template.html')
+            self.assertNotIn('<script src=', template)
+
+    def test_chapter_links_keep_existing_heading_ids_in_both_toc_builders(self):
+        methods = [build.insert_toc_with_regex]
+        if build.BS4_AVAILABLE:
+            methods.append(build.insert_toc_with_bs4)
+        body = ('<header id="title-block-header"><h1>Title</h1></header>'
+                '<h1 id="one">A &amp; B</h1><h2>Section</h2><h1 id="two">End</h1>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'book.html'
+            for insert in methods:
+                with self.subTest(method=insert.__name__):
+                    self.assertTrue(build.apply_template_to_html(
+                        body, SCRIPTS / 'template.html', path, 'Title', build.get_lang_config('en')))
+                    self.assertTrue(insert(path))
+                    html = path.read_text(encoding='utf-8')
+                    self.assertEqual(re.findall(r'<li data-tb-chapter[^>]*><a href="([^"]+)">', html),
+                                     ['#one', '#two'])
+                    self.assertIn('href="#one">A &amp; B</a>', html)
+
     def test_reader_styles_take_fixed_values_from_the_registry(self):
         # Relative geometry (fr, %, viewport height) and zero are intentional.
         literal = re.compile(r"(?:\d*\.)?\d+(?:r?em|px|pt|pc|cm|mm|in|ch|ex)\b"

@@ -56,6 +56,7 @@ TOKENS = {
     "panel-medium": "280px",
     "panel-small": "256px",
     "compact": "480px",
+    "chapter-reflow": "18rem",
     "stack": f"{STACK_LIMIT}px",
     "columns": f"{STACK_LIMIT + 1}px",
     "side": "1100px",
@@ -76,8 +77,9 @@ def expand_tokens(text):
 
 
 def reader_template(text):
-    """Inline shared rules. The finished pages need no external stylesheets."""
-    if "$reader_styles$" in text:
-        styles = Path(__file__).with_name("reader.css").read_text(encoding="utf-8")
-        text = text.replace("$reader_styles$", styles)
+    """Inline trusted assets before any book content enters the template."""
+    for key, asset in (("$reader_styles$", "reader.css"), ("$chapter_styles$", "chapters.css"),
+                       ("$chapter_script$", "chapters.js")):
+        if key in text:
+            text = text.replace(key, Path(__file__).with_name(asset).read_text(encoding="utf-8"))
     return expand_tokens(text)
