@@ -45,6 +45,38 @@ $reader_styles$
             cursor: pointer;
         }
 
+        .figure-toggle { display: none; }
+        figure:has(+ .figure-text) img { margin-bottom: $tb-space-3$; }
+        @media screen {
+            .figure-text.collapsed tbody tr.extra { display: none; }
+            .figure-toggle {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: $tb-space-2$;
+                margin: 0 auto;
+                padding: 0 $tb-space-4$;
+                min-height: $tb-touch$;
+                border: none;
+                border-radius: $tb-radius-inline$;
+                background: transparent;
+                font: inherit;
+                font-size: $tb-type-secondary$;
+                color: $tb-accent$;
+                cursor: pointer;
+            }
+            .figure-toggle:hover { background: $tb-muted$; }
+            .figure-toggle::after {
+                content: "";
+                width: $tb-space-2$;
+                height: $tb-space-2$;
+                border: solid currentColor;
+                border-width: 0 $tb-focus-ring$ $tb-focus-ring$ 0;
+                transform: rotate(225deg);
+            }
+            .figure-toggle[aria-expanded="false"]::after { transform: rotate(45deg); }
+        }
+
         @media (hover: hover) {
             .toc-toggle:hover { background: $tb-muted$; }
         }
@@ -212,6 +244,31 @@ $reader_styles$
         const overlay = document.getElementById('tocOverlay');
         const toggle = document.getElementById('tocToggle');
         const content = document.querySelector('main');
+
+        // All labels remain visible in print, offline exports and without JS.
+        for (const block of content.querySelectorAll('.figure-text[data-more][data-less]')) {
+            const extra = Array.from(block.querySelectorAll('tbody tr')).slice(5);
+            // A button takes up as much space as a single remaining label.
+            if (extra.length < 2) continue;
+            for (const row of extra) row.classList.add('extra');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'figure-toggle';
+            function expand(open) {
+                block.classList.toggle('collapsed', !open);
+                button.setAttribute('aria-expanded', String(open));
+                button.textContent = open ? block.dataset.less : block.dataset.more.replace('{n}', extra.length);
+            }
+            button.addEventListener('click', () => {
+                const open = button.getAttribute('aria-expanded') !== 'true';
+                expand(open);
+                if (button.getBoundingClientRect().top < 0) {
+                    block.scrollIntoView({block: 'start'});
+                }
+            });
+            block.appendChild(button);
+            expand(false);
+        }
 
         // The CSS decides whether the open panel floats above or beside the book.
         function syncPanel() {

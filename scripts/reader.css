@@ -65,7 +65,7 @@ figcaption {
     text-align: center;
 }
 
-blockquote, .figure-text {
+blockquote {
     margin: $tb-space-6$ 0;
     padding: $tb-space-4$ $tb-space-5$;
     border-left: $tb-space-1$ solid $tb-line$;
@@ -74,10 +74,7 @@ blockquote, .figure-text {
 }
 
 blockquote { font-style: italic; }
-blockquote p:last-child, .figure-text ul { margin: 0; }
-.figure-text { font-size: $tb-type-secondary$; }
-.figure-text ul { padding-left: $tb-space-5$; }
-.figure-text li { margin-bottom: $tb-space-1$; }
+blockquote p:last-child { margin: 0; }
 
 ul, ol {
     margin: $tb-space-5$ 0;
@@ -131,6 +128,39 @@ th {
     color: $tb-heading$;
 }
 
+/* Keep the source aligned with the corresponding translation even when
+   a long label wraps. The wide bilingual reader shares a single figure. */
+.figure-text {
+    margin: $tb-space-4$ auto $tb-space-8$;
+    max-width: $tb-page$;
+    text-align: start;
+}
+
+.figure-text table {
+    display: table;
+    table-layout: fixed;
+    margin: 0;
+    font-size: $tb-type-secondary$;
+    line-height: $tb-leading-export$;
+}
+
+.figure-text th, .figure-text td {
+    width: 50%;
+    padding: $tb-space-2$ $tb-space-4$;
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.figure-text th {
+    color: $tb-secondary$;
+    font-size: $tb-type-small$;
+    font-weight: 600;
+}
+
+.figure-text td:first-child { color: $tb-secondary$; }
+.figure-text td:last-child { color: $tb-ink$; }
+
 hr, .page-separator {
     border: none;
     border-top: $tb-hairline$ solid $tb-line$;
@@ -171,6 +201,7 @@ em, i { font-style: italic; }
 
 @media (max-width: $tb-compact$) {
     body { padding: $tb-space-6$ $tb-space-4$; }
+    .figure-text th, .figure-text td { padding: $tb-space-2$; }
     h2, h3, h4, h5, h6 { margin-top: $tb-space-6$; }
     ul, ol { padding-left: $tb-space-6$; }
 }
@@ -185,7 +216,7 @@ em, i { font-style: italic; }
     }
 
     h1, h2, h3, h4, h5, h6 { page-break-after: avoid; }
-    figure, img, blockquote, pre, .figure-text { page-break-inside: avoid; }
+    figure, img, blockquote, pre, .figure-text tr { page-break-inside: avoid; }
     pre { white-space: pre-wrap; }
     a { color: inherit; }
 }

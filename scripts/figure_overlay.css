@@ -1,0 +1,89 @@
+/* An optional, reversible label layer in the two offline readers only. */
+.tb-controls, .tb-controls > div {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: $tb-space-1$;
+}
+.tb-controls, .tb-warning {
+    max-width: $tb-document$;
+    color: $tb-secondary$;
+    font: $tb-type-secondary$ / $tb-leading-export$ system-ui, sans-serif;
+    text-align: start;
+    text-indent: 0;
+}
+.tb-controls {
+    margin: $tb-space-4$ auto;
+    justify-content: space-between;
+}
+.tb-controls button, .tb-controls a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: $tb-touch$;
+    cursor: pointer;
+    color: $tb-accent$;
+    background: transparent;
+    border: none;
+    font: inherit;
+    border-radius: $tb-radius-inline$;
+    padding: 0 $tb-space-3$;
+}
+.tb-controls a { text-underline-offset: $tb-space-1$; }
+.tb-controls button:hover, .tb-modes { background: $tb-muted$; }
+.tb-modes { padding: $tb-space-1$; border-radius: $tb-radius-block$; }
+.tb-controls [hidden] { display: none; }
+.tb-modes button { color: $tb-secondary$; }
+.tb-modes [aria-pressed="true"] {
+    color: $tb-accent$;
+    background: $tb-paper$;
+    box-shadow: $tb-shadow$;
+    font-weight: 600;
+}
+.tb-warning {
+    margin: $tb-space-3$ auto;
+    padding: $tb-space-3$ $tb-space-4$;
+    background: $tb-highlight$;
+    color: $tb-ink$;
+    border-radius: $tb-radius-inline$;
+}
+.tb-view { display: block; overflow: auto; margin: 0 auto $tb-space-3$; text-indent: 0; }
+.tb-stage {
+    container-type: inline-size;
+    position: relative;
+    display: block;
+    width: 100%;
+    max-width: min(var(--tb-width), $tb-document$);
+    margin: auto;
+}
+.tb-stage img, figure:has(+ .figure-text) .tb-stage img {
+    width: 100%; height: auto; margin: 0;
+}
+.tb-words { position: absolute; inset: 0; pointer-events: none; }
+.tb-words > span {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: system-ui, sans-serif;
+    font-weight: 500;
+    line-height: $tb-leading-diagram$;
+    text-align: center;
+    white-space: pre;
+    overflow-wrap: normal;
+}
+.tb-words b { font-weight: inherit; }
+@media screen {
+    .tb-view.tb-zoom .tb-stage { max-width: none; width: var(--tb-zoom); }
+    .tb-view.tb-zoom { max-height: 65vh; }
+}
+@media (max-width: $tb-compact$) {
+    .tb-controls button, .tb-controls a { padding: 0 $tb-space-2$; }
+    .tb-controls { font-size: $tb-type-small$; }
+}
+@media print {
+    .tb-controls, .tb-words, .tb-warning { display: none; }
+    .tb-view { overflow: visible; }
+    .tb-stage { container-type: normal; }
+    .tb-stage img { width: auto; margin: auto; }
+}

@@ -25,6 +25,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from bilingual import load_record, pair_book, strip_book
+from figure_text import figure_block_ranges, figure_blocks, figure_text_error, resolve_ref, without_figure_blocks
+from figure_overlay import FigureOverlay, MARKER as OVERLAY_MARKER
 from design_tokens import TOKENS, expand_tokens, reader_template
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, preserved_ids,
                       read_output_text, validate_for_merge)
@@ -92,8 +94,18 @@ def _scan_img_tags(text):
     return src_counts, bad_attrs
 
 
+def _outside_figure_labels(text):
+    # A diagram can quote an <img> tag or a footnote marker. Both become
+    # literal cells. Malformed lists are reported by the structural check.
+    try:
+        return without_figure_blocks(text) if '.figure-text' in text else text
+    except ValueError:
+        return text
+
+
 def _scan_image_refs(text):
     """Return (Counter html_srcs, Counter md_srcs, list bad_attrs)."""
+    text = _outside_figure_labels(text)
     html_srcs, bad_attrs = _scan_img_tags(text)
     md_srcs = Counter(_MD_IMG_RE.findall(text))
     return html_srcs, md_srcs, bad_attrs
@@ -165,6 +177,7 @@ _FOOTNOTE_LABEL_RE = re.compile(r'\[\^([^\]\s^\[]+)\]')
 
 def _scan_footnote_labels(text):
     """Return (Counter of reference labels, Counter of definition labels)."""
+    text = _outside_figure_labels(text)
     refs, defs = Counter(), Counter()
     for m in _FOOTNOTE_LABEL_RE.finditer(text):
         line_start = text.rfind('\n', 0, m.start()) + 1
@@ -213,28 +226,6 @@ def _validate_chunk_footnotes(temp_dir):
     return True
 
 
-# Figure text from figure_text.py is a pandoc fenced div. A dropped closing `:::`
-# pulls the rest of the book into the div; an altered opening line prints as text.
-_FIGURE_TEXT_OPEN_RE = re.compile(r'^:{3,}\s*\{\.figure-text\b')
-_FENCE_CLOSE_RE = re.compile(r'^:{3,}$')
-
-
-def _scan_figure_text(text):
-    """Return (Counter of figure-text opening lines, number of them left unclosed)."""
-    openers = Counter()
-    unclosed = 0
-    inside = False
-    for line in text.split('\n'):
-        stripped = line.strip()
-        if _FIGURE_TEXT_OPEN_RE.match(stripped):
-            openers[stripped] += 1
-            unclosed += inside
-            inside = True
-        elif inside and _FENCE_CLOSE_RE.match(stripped):
-            inside = False
-    return openers, unclosed + inside
-
-
 def _validate_chunk_figure_text(temp_dir):
     """Verify each output_chunk*.md keeps the figure-text blocks of its chunk*.md.
 
@@ -242,7 +233,10 @@ def _validate_chunk_figure_text(temp_dir):
     """
     temp_path = Path(temp_dir)
     errors = []
+    preserved = preserved_ids(temp_dir)
     for src_chunk in (temp_path / name for name in list_chunk_files(temp_dir)):
+        if chunk_id_from_file_name(src_chunk.name) in preserved:
+            continue
         out_chunk = temp_path / f'output_{src_chunk.name}'
         if not out_chunk.exists():
             continue
@@ -250,17 +244,13 @@ def _validate_chunk_figure_text(temp_dir):
         out_text = read_output_text(out_chunk)
         if src_text is None or out_text is None:
             continue  # unreadable files are the manifest validator's job
-        src_open, _ = _scan_figure_text(src_text)
-        out_open, out_unclosed = _scan_figure_text(out_text)
-        if src_open != out_open or out_unclosed:
+        problem = figure_text_error(src_text, out_text)
+        if problem:
             errors.append(
                 f"ERROR: {out_chunk.name} figure-text blocks diverge from {src_chunk.name}\n"
-                f"  missing opening lines (count): {sorted((src_open - out_open).items()) or 'none'}\n"
-                f"  extra   opening lines (count): {sorted((out_open - src_open).items()) or 'none'}\n"
-                f"  blocks without a closing ::: line: {out_unclosed}\n"
-                f"  fix: in {out_chunk.name}, copy each `::: {{.figure-text ...}}` line and the `:::` line "
-                f"closing it unchanged from {src_chunk.name}; translate only the list items between them. "
-                f"If the chunk was translated before figure text was injected, translate it again"
+                f"  {problem}\n"
+                f"  fix: in {out_chunk.name}, keep each figure block and translate every item "
+                f"once, in order. If it predates the injected labels, translate it again."
             )
 
     if errors:
@@ -759,7 +749,7 @@ def _publish_staged(stage, name, output_file):
     _move_into_place(stage, name, output_file)
 
 
-def convert_with_pandoc(md_file, html_file, title, lang_attr):
+def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=None):
     """Convert markdown to HTML using pandoc"""
     options = [
         '--standalone',
@@ -781,8 +771,9 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr):
         stage = OwnDir.make_temp(".pandoc-", dir=os.path.dirname(html_file) or ".")
         try:
             name = os.path.basename(html_file)
-            cmd = [md_file, '-o', os.path.join(stage.path, name), *options]
-            run_pandoc(cmd, on_stderr=warnings.feed)
+            source = md_file if markdown_input is None else '-'
+            cmd = [source, '-o', os.path.join(stage.path, name), *options]
+            run_pandoc(cmd, input_text=markdown_input, on_stderr=warnings.feed)
             _publish_staged(stage, name, html_file)
         finally:
             stage.remove()
@@ -925,7 +916,7 @@ def convert_with_basic_regex(md_file, html_file, title):
 
 
 def apply_template_to_html(html_content, template_file, output_file, title, lang_cfg, author=None,
-                           toc_html='', template_text=None):
+                           toc_html='', template_text=None, overlay=None):
     """Apply a template (template_file, or the template itself as template_text)
     to HTML content with language-aware substitutions"""
     if template_text is None and (not template_file or not os.path.exists(template_file)):
@@ -940,6 +931,8 @@ def apply_template_to_html(html_content, template_file, output_file, title, lang
                 template_content = f.read()
 
         template_content = reader_template(template_content)
+        if overlay is not None:
+            template_content = overlay.template(template_content)
         if '$body$' in template_content:
             parts, body = template_content.split('$body$'), html_content
         elif '{{content}}' in template_content:
@@ -1006,7 +999,119 @@ def process_html_separators(html_file):
         return False
 
 
-def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
+# Each table keeps literal image labels (including punctuation and code-like
+# strings) out of Pandoc's smart punctuation, link and HTML processing.
+_FIGURE_UI = {
+    'zh': ('图中原文', '译文', '展开其余 {n} 条', '收起'),
+    'zh-Hant': ('圖中原文', '譯文', '展開其餘 {n} 條', '收起'),
+    'en': ('In the figure', 'Translation', 'Show {n} more', 'Show less'),
+    'ja': ('図中の原文', '訳文', '残り {n} 件を表示', '折りたたむ'),
+    'ko': ('그림 원문', '번역', '{n}개 더 보기', '접기'),
+    'fr': ('Dans la figure', 'Traduction', 'Afficher la suite ({n})', 'Réduire'),
+    'de': ('In der Abbildung', 'Übersetzung', 'Weitere anzeigen ({n})', 'Weniger anzeigen'),
+    'es': ('En la figura', 'Traducción', 'Mostrar más ({n})', 'Mostrar menos'),
+}
+
+
+def _source_language(config):
+    # Markdown often has only the explicit --ilang. The metadata in a PDF
+    # can also name the language of the authoring tool instead of the text.
+    return _lang_tag(config.get('input_lang')) or _lang_tag(config.get('source_language'))
+
+
+def _figure_cell(text):
+    """Undo the single layer of escapes added by figure_text.escape_markdown."""
+    literal = re.sub(r'\\([\\`*_\[\]<>$~^#+\-:|@().])', r'\1', text)
+    return _html_lib.escape(literal, quote=False)
+
+
+class _FigureTables:
+    """Replace each translated list by a unique comment during Markdown conversion.
+
+    Expand after rendering so a shared bilingual figure still counts as one
+    illustration. Match occurrences in book order, even for repeated images.
+    Neither the saved chunks nor output.md need an extra copy of the source.
+    """
+
+    def __init__(self, source_lang, target_lang, overlay=None):
+        self.overlay = overlay
+        self.source = _lang_tag(source_lang)
+        self.target = _lang_tag(target_lang)
+        language = self.target.split('-')[0].lower()
+        if language == 'zh' and _is_traditional_chinese(self.target):
+            language = 'zh-Hant'
+        self.labels = _FIGURE_UI.get(language, _FIGURE_UI['en'])
+        self.prefix = '<!--tb-figure-' + os.urandom(12).hex() + '-'
+        self.tables = []
+
+    def _table(self, opening, originals, translations):
+        if self.overlay is not None:
+            self.overlay.register(opening.split('"')[1], originals)
+        image = _html_lib.escape(opening.split('"')[1])
+        source, target, more, less = self.labels
+        rows = ''.join(
+            f'<tr><td lang="{self.source}" dir="auto">{_figure_cell(left)}</td>'
+            f'<td lang="{self.target}" dir="auto">{_figure_cell(right)}</td></tr>\n'
+            for left, right in zip(originals, translations))
+        return (f'<div class="figure-text" data-image="{image}" data-more="{more}" data-less="{less}">\n'
+                f'<table><thead><tr><th scope="col">{source}</th><th scope="col">{target}</th></tr></thead>\n'
+                f'<tbody>{rows}</tbody></table>\n</div>')
+
+    def mask(self, originals, translated):
+        ranges = figure_block_ranges(translated)
+        if len(originals) != len(ranges):
+            raise ValueError("figure blocks differ from the source, check the merged Markdown")
+        if not ranges:
+            return translated
+        lines = translated.split('\n')
+        out, pos = [], 0
+        for (expected, source), (start, stop, opening, items) in zip(originals, ranges):
+            if expected != opening or len(source) != len(items):
+                raise ValueError(f"figure labels differ from the source at {opening}")
+            out.extend(lines[pos:start])
+            out.append(f'{self.prefix}{len(self.tables)}-->')
+            self.tables.append(self._table(opening, source, items))
+            pos = stop
+        return '\n'.join(out + lines[pos:])
+
+    def prepare(self, chunks, preserved):
+        """Keep original-language sections untouched, including literal examples."""
+        for name, src, tgt, marked in chunks:
+            if chunk_id_from_file_name(name) not in preserved and '.figure-text' in src:
+                tgt = self.mask(figure_blocks(src), tgt)
+                src = without_figure_blocks(src)
+            yield name, src, tgt, marked
+
+    def expand(self, body):
+        if not self.tables:
+            return body
+        marker = re.compile(re.escape(self.prefix) + r'(\d+)-->')
+        if marker.findall(body) != [str(i) for i in range(len(self.tables))]:
+            raise ValueError("Pandoc dropped or reordered figure labels")
+        return marker.sub(lambda m: self.tables[int(m[1])], body)
+
+
+def _figure_manuscript(temp_dir, merged, tables):
+    """Reassemble a rendering copy in the same order as merge_markdown_files."""
+    chunks = _read_chunks(temp_dir, list_chunk_files(temp_dir), load_record(temp_dir) or ())
+    manifest = load_manifest(temp_dir)
+    if manifest:
+        order = {entry['source_file']: entry['order'] for entry in manifest['chunks']}
+        chunks = sorted((chunk for chunk in chunks if chunk[0] in order), key=lambda chunk: order[chunk[0]])
+
+    def manuscript(rows):
+        texts = strip_book([row[2] for row in rows], [row[3] for row in rows])
+        return ''.join(_trim_markdown(text) + '\n\n' for text in texts)
+
+    prepared = list(tables.prepare(chunks, preserved_ids(temp_dir)))
+    if not tables.tables:
+        return None
+    if manuscript(chunks) != merged:
+        raise ValueError("output.md differs from the translated chunks, merge them again")
+    return manuscript(prepared)
+
+
+def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
     """Convert output.md to HTML with templates"""
     print("=== Converting markdown to HTML ===")
 
@@ -1021,6 +1126,14 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
     if os.path.exists(book_doc_file):
         if os.path.getmtime(book_doc_file) > os.path.getmtime(md_file):
             if _check_generated_html_sanity(book_doc_file):
+                cached = Path(temp_dir, 'book.html')
+                if cached.is_file():
+                    html = cached.read_text(encoding='utf-8')
+                    if ('class="figure-text"' in html and
+                            ((OVERLAY_MARKER in html) != (overlay is not None) or
+                             (overlay is not None and overlay.VISION_MARKER not in html))):
+                        print("Figure overlay setting changed. Run --delete-outputs before rebuilding.")
+                        return False
                 print("Skipping HTML generation - book_doc.html is up to date")
                 return True
             print("Stale book_doc.html failed image sanity — regenerating")
@@ -1030,10 +1143,26 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
 
     temp_html_file = os.path.join(temp_dir, 'output.html')
 
-    # Try pandoc -> python-markdown -> basic regex
+    # Translate labels once. Pair them with the original at build time only.
+    tables, markdown_input = None, None
+    try:
+        with open(md_file, 'rb') as source:
+            has_figures = any(b'.figure-text' in line for line in source)
+        if has_figures:
+            config = load_config(temp_dir) if Path(temp_dir, 'config.txt').exists() else {}
+            tables = _FigureTables(_source_language(config), lang_cfg['lang_attr'], overlay)
+            markdown_input = _figure_manuscript(temp_dir, Path(md_file).read_text(encoding="utf-8"), tables)
+    except (OSError, ValueError) as e:
+        print(f"Cannot prepare figure labels: {e}")
+        return False
+
+    # The fallback renderers cannot preserve Pandoc figure blocks.
     success = False
     if check_pandoc_available():
-        success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'])
+        success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
+    if markdown_input is not None and not success:
+        print("Error: a working Pandoc is required for figure labels.")
+        return False
 
     if not success:
         success = convert_with_python_markdown(md_file, temp_html_file, title)
@@ -1052,6 +1181,9 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
     try:
         with open(temp_html_file, 'r', encoding='utf-8') as f:
             html_content = f.read()
+        if tables and tables.tables:
+            html_content = tables.expand(html_content)
+            Path(temp_html_file).write_text(html_content, encoding='utf-8')
     except Exception as e:
         print(f"Error reading HTML file: {e}")
         return False
@@ -1068,7 +1200,7 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None):
     # Generate book.html with web template
     template_web = os.path.join(SCRIPT_DIR, 'template.html')
     book_file = os.path.join(temp_dir, 'book.html')
-    if not apply_template_to_html(body_content, template_web, book_file, title, lang_cfg, author):
+    if not apply_template_to_html(body_content, template_web, book_file, title, lang_cfg, author, overlay=overlay):
         return False
 
     if not _check_generated_html_sanity(book_doc_file):
@@ -1447,7 +1579,7 @@ _BILINGUAL_CSS = expand_tokens(_PAIR_STYLES)
 # Where build_bilingual_page puts the font and alignment rules of the page's columns.
 _COLUMN_FONTS = '        /* 各栏的字体与对齐 */\n'
 _TEMPLATE_EDITS = (
-    (f"max-width: {TOKENS['page']};", f"max-width: {TOKENS['spread']};"),
+    (f"body {{ max-width: {TOKENS['page']}; }}", f"body {{ max-width: {TOKENS['spread']}; }}"),
     ('</style>', _BILINGUAL_CSS + '    </style>'),
     ('<!-- 目录内容将插入到这里 -->', '$toc$'),
     ('$body$', '<header class="book-title"><h1>$title$</h1></header>\n    $body$'),
@@ -1719,7 +1851,7 @@ def _shared_original_rows(rendered, kept_units, source_notes, target_notes):
     return {i for i, ids in candidates.items() if ids.isdisjoint(targets)}
 
 
-def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=None):
+def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=None, overlay=None):
     """Write book_bilingual.html: source and translation side by side, paragraph by paragraph.
 
     Returns (status, why): FORMAT_OK, FORMAT_SKIPPED when pandoc is not
@@ -1754,8 +1886,13 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
         chunks = _read_chunks(temp_dir, names, marked)
         paired = pair_book(chunks)
         _check_complete(temp_dir, chunks, paired)
-        units, rendered, source_notes, target_notes, whole = _render_pairs(paired)
         preserved = preserved_ids(temp_dir)
+        tables = _FigureTables(source_lang, lang_cfg['lang_attr'], overlay)
+        if any('.figure-text' in src for _, src, _, _ in chunks):
+            # The completeness check above uses the original manuscripts. Only
+            # the rendering copies have their two lists combined into one table.
+            paired = pair_book(list(tables.prepare(chunks, preserved)))
+        units, rendered, source_notes, target_notes, whole = _render_pairs(paired)
         kept = {i for i, chunk in enumerate(paired) if chunk_id_from_file_name(chunk.name) in preserved}
         kept_units = {u for u, unit in enumerate(units) if kept.issuperset(unit)}
         shared = _shared_original_rows(rendered, kept_units, source_notes, target_notes)
@@ -1795,9 +1932,10 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
                         f'<div class="tgt"{tgt_lang}>\n{target_notes}\n</div>\n</div>')
 
         fonts = _COLUMN_FONTS + _column_fonts((('src', src_tag), ('tgt', tgt_tag)), lang_cfg['font_family'])
-        if not apply_template_to_html('\n'.join(rows), None, partial, title, lang_cfg, author,
+        if not apply_template_to_html(tables.expand('\n'.join(rows)), None, partial, title, lang_cfg, author,
                                       toc_html=generate_simple_toc_html(toc_data),
-                                      template_text=bilingual_template().replace(_COLUMN_FONTS, fonts)):
+                                      template_text=bilingual_template().replace(_COLUMN_FONTS, fonts),
+                                      overlay=overlay):
             raise ValueError("the template could not be applied")
         if not _check_generated_html_sanity(partial):
             raise ValueError("it failed the image check above")
@@ -2059,6 +2197,7 @@ def generate_formats(temp_dir, lang_attr, cover=None):
 # Files the pipeline keeps in temp_dir under the name the HTML alias of these
 # stems would take.
 _RESERVED_EXPORT_STEMS = {
+    "figure_preview": "figure_preview.html",
     "book_doc": "book_doc.html",
     "book_bilingual": "book_bilingual.html",
     "input": "input.html",
@@ -2068,7 +2207,7 @@ _RESERVED_EXPORT_STEMS = {
 # What a build writes besides the export copies; the next build regenerates
 # all of them.
 BUILD_OUTPUTS = ("book.html", "book_doc.html", "output.html", "book.docx", "book.epub", "book.pdf",
-                 "book_bilingual.html")
+                 "book_bilingual.html", "figure_preview.html")
 
 # Where builds record each output and export copy they write, so that
 # --delete-outputs can tell those files from others under the same names.
@@ -2500,6 +2639,52 @@ def delete_outputs(temp_dir):
 # Main
 # =============================================================================
 
+def preview_figures(temp_dir, title, lang_cfg, source_lang):
+    """Preview up to three distinct translated figures without merging or running Calibre."""
+    name = 'figure_preview.html'
+    destination = Path(temp_dir, name)
+    recorded = _read_outputs_record(temp_dir).get(name)
+    if os.path.lexists(destination) and (not recorded or _identity_at(destination) != recorded):
+        raise ValueError(f"Refusing to overwrite an unrecognized or modified {name}")
+    overlay = FigureOverlay(temp_dir)
+    tables = _FigureTables(source_lang, lang_cfg['lang_attr'], overlay)
+    parts = []
+    kept = preserved_ids(temp_dir)
+    for filename in list_chunk_files(temp_dir):
+        if chunk_id_from_file_name(filename) in kept:
+            continue
+        source = read_output_text(Path(temp_dir, filename))
+        if not source or '.figure-text' not in source:
+            continue
+        target = read_output_text(Path(temp_dir, 'output_' + filename))
+        if not target or figure_text_error(source, target):
+            raise ValueError(f"Missing or inconsistent translated labels for {filename}")
+        for (opening, labels), (_, translated) in zip(figure_blocks(source), figure_blocks(target)):
+            ref = opening.split('"')[1]
+            if ref in overlay.results or resolve_ref(temp_dir, ref) is None:
+                continue
+            before = len(overlay.cache)
+            table = tables._table(opening, labels, translated)
+            if before == len(overlay.cache) and 'kind' in overlay.results[ref]:
+                continue
+            image = _html_lib.escape(ref)
+            parts.append(f'<figure><img src="{image}" alt="{image}"></figure>\n' + table)
+            if len(parts) == 3:
+                break
+        if len(parts) == 3:
+            break
+    if not parts:
+        raise ValueError("No translated local figure labels available for preview")
+    with tempfile.TemporaryDirectory(dir=temp_dir) as folder:
+        path = Path(folder, name)
+        if not apply_template_to_html('\n'.join(parts), Path(SCRIPT_DIR, 'template.html'), path,
+                                      title, lang_cfg, overlay=overlay):
+            raise ValueError("Failed to build figure preview")
+        os.replace(path, destination)
+    _record_outputs(temp_dir, name)
+    print(f"Generated: {name} ({len(parts)} figures)")
+
+
 def main():
     parser = argparse.ArgumentParser(description='Merge translated pages and build final outputs')
     parser.add_argument('--temp-dir', required=True, help='Temp directory path')
@@ -2510,6 +2695,10 @@ def main():
     parser.add_argument('--export-name', default=None, help='Optional filename stem for exported alias copies')
     parser.add_argument('--cleanup', action='store_true', help='Remove intermediate artifacts after successful build')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--figure-overlay', action='store_true',
+                      help='Experimental: try translated labels over original images in the HTML readers')
+    mode.add_argument('--figure-preview', action='store_true',
+                      help='Preview the first three translated figures without building the book')
     mode.add_argument('--headings', action='store_true',
                       help='List the headings of output_chunk*.md, skipping fenced code, and exit without building')
     mode.add_argument('--delete-outputs', action='store_true',
@@ -2584,6 +2773,15 @@ def main():
     title = _metadata_title(title_override or config.get('original_title', 'Translated Book'))
     author = author_override or config.get('creator', 'Unknown Author')
 
+    if args.figure_preview:
+        try:
+            preview_figures(temp_dir, title, lang_cfg, _source_language(config))
+        except (ValueError, OSError) as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+        return
+    overlay = FigureOverlay(temp_dir) if args.figure_overlay else None
+
     print(f"=== Merge and Build ===")
     print(f"Temp directory: {temp_dir}")
     print(f"Title: {title}")
@@ -2595,7 +2793,7 @@ def main():
         sys.exit(1)
 
     # Step 5: Convert to HTML
-    if not convert_md_to_html(temp_dir, title, lang_cfg, author):
+    if not convert_md_to_html(temp_dir, title, lang_cfg, author, overlay=overlay):
         sys.exit(1)
 
     # Step 6: Add TOC
@@ -2604,7 +2802,7 @@ def main():
     bilingual_status = bilingual_why = None
     if bilingual:
         bilingual_status, bilingual_why = build_bilingual_page(temp_dir, title, lang_cfg, author,
-                                                               source_lang=config.get('source_language'))
+                                                               source_lang=_source_language(config), overlay=overlay)
 
     # Step 7: Generate formats
     format_results = generate_formats(temp_dir, lang_cfg['lang_attr'], cover=cover)

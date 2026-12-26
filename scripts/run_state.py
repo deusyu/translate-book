@@ -18,8 +18,9 @@ import unicodedata
 from datetime import datetime, timezone
 
 import glossary as glossary_mod
+from figure_text import figure_text_error
 from manifest import (check_chunk_id, chunk_file_name, chunk_id_from_file_name, file_hash,
-                      list_chunk_files, load_manifest, read_output_text, source_chunk_hash)
+                      list_chunk_files, load_manifest, read_output_text, read_source_text, source_chunk_hash)
 
 if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
@@ -324,6 +325,14 @@ def _now_utc():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _figure_problem(temp_dir, name, texts, output):
+    # Glossary lookup folds paragraph wraps and normalizes whitespace. It can
+    # rule out a figure block, but only the original lines can validate one.
+    if name in texts and '.figure-text' not in texts[name] and '.figure-text' not in output:
+        return None
+    return figure_text_error(read_source_text(temp_dir, name), output)
+
+
 def build_chunk_record(temp_dir, chunk_id, texts):
     """texts is glossary.search_texts(temp_dir)."""
     entries = {entry["id"]: entry for entry in _chunk_entries_from_manifest(temp_dir)}
@@ -351,6 +360,9 @@ def build_chunk_record(temp_dir, chunk_id, texts):
     glossary, glossary_hash, _, _ = _load_glossary(temp_dir)
     if entry["source_file"] not in texts:
         raise ValueError(f"Source chunk is not readable: {source_path}")
+    problem = _figure_problem(temp_dir, entry["source_file"], texts, output_text)
+    if problem:
+        raise ValueError(f"{entry['output_file']}: figure_text_mismatch: {problem}")
     text = texts[entry["source_file"]]
     selected_terms = glossary_mod.select_terms_for_chunk(glossary, text) if glossary else []
     entity_ids, entity_hashes = _term_ids_and_hashes(selected_terms)
@@ -427,6 +439,7 @@ def plan(temp_dir, retranslate_untracked=False):
             "missing_output_or_empty_output",
             "blank_or_unreadable_output",
             "manifest_source_hash_changed",
+            "figure_text_mismatch",
             "untracked_existing_output",
             "source_hash_changed_since_record",
             "glossary_term_changed_or_mismatch",
@@ -501,6 +514,14 @@ def plan(temp_dir, retranslate_untracked=False):
             if current_source_hash != manifest_source_hash:
                 item["action"] = "translate"
                 _reason(item, "manifest_source_hash_changed")
+
+        # An output that predates injection may have no run_state record.
+        # Check it before treating untracked translations as record-only.
+        if item["action"] == "unchanged" and current_source_hash:
+            problem = _figure_problem(temp_dir, entry["source_file"], texts, output_text)
+            if problem:
+                item["action"] = "translate"
+                _reason(item, "figure_text_mismatch", problem)
 
         record = records.get(chunk_id)
         if item["action"] == "unchanged" and record is None:

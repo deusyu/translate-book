@@ -217,6 +217,42 @@ class SkillDefinitionTest(unittest.TestCase):
     def _translation_prompt(self):
         return self.text.split("#### Translation Prompt for Sub-Agents", 1)[1].split("\n### ", 1)[0]
 
+    def test_figure_text_is_opt_in_and_precedes_glossary_sampling(self):
+        commands = [cmd for _, cmd in skill_commands(self.text)[0] if 'figure_text.py"' in cmd]
+        prefix = 'python3 "{baseDir}/scripts/figure_text.py" '
+        plan = prefix + 'plan "<temp_dir>"'
+        validate = prefix + 'validate "<temp_dir>"'
+        inject = prefix + 'inject "<temp_dir>"'
+        self.assertEqual(commands, [plan, plan + ' --overlay', validate, inject])
+        step = self._step("3.2")
+        self.assertIn("Unless the user explicitly asked for text inside images, skip this step.", step)
+        self.assertLess(step.index(plan + ' --overlay'), step.index("Try the first image alone"))
+        self.assertLess(step.index("Try the first image alone"), step.index(validate))
+        self.assertIn("Still process cached results and SVG text.", step)
+        self.assertIn("For `position_queue`, add only `boxes`", step)
+        self.assertIn(inject, step)
+        self.assertLess(self.text.index(inject), self.text.index("### 3.5."))
+        self.assertLess(self.text.index(inject), self.text.index('run_state.py" plan'))
+
+    def test_experimental_overlay_has_a_separate_preview_and_opt_in_build(self):
+        command = 'python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>"'
+        commands = [cmd for _, cmd in skill_commands(self.text)[0]]
+        preview = command + ' --figure-preview'
+        overlay = command + ' --figure-overlay'
+        self.assertEqual([cmd for cmd in commands if ' --figure-' in cmd],
+                         [preview, overlay])
+        self.assertIn(command, commands)
+        self.assertIn("Only an explicit request", self._step("3.2"))
+        self.assertIn("tables alone", self._step("7"))
+
+    def test_figure_translations_do_not_repeat_the_source(self):
+        # The reader pairs the translated list with its source when building.
+        prompt = self._translation_prompt()
+        rule = next(line for line in prompt.splitlines() if ".figure-text " in line)
+        self.assertIn("每条只写译文，不附原文", rule)
+        self.assertIn("不要增删、合并、拆分条目或留空", rule)
+        self.assertIn("沿用正文术语表", rule)
+
     def test_the_main_agent_records_what_the_sub_agents_wrote(self):
         # A main agent once changed sub-agent translations before recording
         # them, among them a title it misread as using a glossary alias.

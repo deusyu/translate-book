@@ -18,10 +18,11 @@ changing any frontend. Check the exact source of the affected output.
 
 ## Render and correct
 
-From the root, use a Python 3.9+ interpreter with Playwright, Chromium and
-Pandoc available. Keep optional development dependencies out of the translation
+From the root, use a Python 3.9+ interpreter with Playwright, Chromium, Pandoc
+and Pillow. The overlay checks use the sample's known label positions.
+Keep development dependencies out of the default translation
 runtime. If needed, install them in a local virtual environment with
-`python3 -m pip install playwright` and `python3 -m playwright install chromium`.
+`python3 -m pip install playwright pillow` and `python3 -m playwright install chromium`.
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_design*.py'
