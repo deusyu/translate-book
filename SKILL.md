@@ -231,10 +231,11 @@ name is renamed to the new name when `convert.py` can tell it was made from
 this book; `convert.py` says so. Otherwise it is left alone, and the book is
 converted afresh.
 
-The conversion needs Calibre (`ebook-convert`) and the `pandoc` binary;
-`pypandoc` is used when installed but is not required. If `convert.py` stops
-on a missing tool, tell the user which tool is missing and how you plan to
-install it. Do not install it without the user's consent, unless they have
+The conversion calls Calibre (`ebook-convert`) and the `pandoc` binary directly.
+If `PYPANDOC_PANDOC` is nonempty, the scripts use only that command. Report a
+failed version check or a broken path to the user so they can correct it.
+If `convert.py` stops on a missing tool, tell the user which tool is missing
+and how you plan to install it. Do not install it without the user's consent, unless they have
 already told you that you may install missing tools. Once it is installed,
 run Step 2 again: the temp dir is reused, and the book's title and author are
 kept in `config.txt`.
@@ -254,8 +255,8 @@ PDF with one fixed set of arguments per parser, which point its output at
 removes once it has converted the Markdown found there. Parsing a book can
 take many minutes, longer when the parser first downloads its models, so give
 the command the longest time limit your runtime allows. These CLIs change
-between versions; if the parser fails, `convert.py` prints the end of its
-output and its fixed command line. The request takes no other parser arguments:
+between versions; if the parser fails, `convert.py` prints the end of each
+diagnostic stream and its fixed command line. The request takes no other parser arguments:
 if the user's version needs some, the user runs the parser with them and
 gives you the Markdown file it writes, which you convert as Markdown input
 (below). Do not install a parser without the user's consent, because they
@@ -918,9 +919,11 @@ on a large book usually means the installed Calibre cannot lay out the whole
 book at once; the build from calibre-ebook.com handles larger books than some
 Linux distributions' packages.
 
-Each format of a large book can take many minutes: Calibre gets 240 seconds
-per MB of `book_doc.html`, at least 10 minutes, and the build prints that
-limit before each format. Give the build command the longest time limit your
+Calibre's conversion limit is 240 seconds per MB of `book_doc.html`, with a
+minimum of 10 minutes. The publisher has 60 seconds more for the whole
+attempt, including preparation and cleanup. Slow preparation can leave less
+time for conversion. The build prints both limits before each format.
+Give the build command the longest time limit your
 runtime allows, or run it in the background and wait for it to finish, so
 that your runtime does not stop it first.
 

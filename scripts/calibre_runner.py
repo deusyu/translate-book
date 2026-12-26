@@ -34,7 +34,11 @@ and stop it with taskkill /T /F), and catch CTRL_C_EVENT.
 
 import collections
 import contextlib
+import importlib.util
+import math
 import os
+import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -49,11 +53,51 @@ CALIBRE_LOCATIONS = (
     "/usr/local/bin/ebook-convert",
 )
 CALIBRE_PROBE_TIMEOUT = 10
+PANDOC_PROBE_TIMEOUT = 10
+PANDOC_TIMEOUT = 600
+LOG_BYTES = 64 * 1024
+# Unlike logs a book cannot be truncated. Fail before buffering an unlimited stream.
+DOCUMENT_BYTES = 512 * 1024 * 1024
 # How long, after the group was sent SIGKILL, to wait for its processes to be gone.
 GROUP_EXIT_WAIT = 10
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 Result = collections.namedtuple("Result", "returncode stdout stderr")
+
+
+# Select names, never a copy of the agent's environment. Do not propagate
+# arbitrary prefixes, startup hooks, proxy credentials or provider tokens.
+_COMMON_ENV = (
+    "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "ZDOTDIR", "LANG", "LC_ALL",
+    "LC_CTYPE", "LC_MESSAGES", "TZ", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+    "XDG_DATA_HOME", "XDG_STATE_HOME", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE",
+    "PYTHONUTF8", "PYTHONIOENCODING",
+)
+_CALIBRE_ENV = (
+    "CALIBRE_CONFIG_DIRECTORY", "CALIBRE_CACHE_DIRECTORY", "CALIBRE_TEMP_DIR",
+    "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+)
+
+
+def _environment(*extra):
+    return {key: os.environ[key] for key in (*_COMMON_ENV, *extra) if key in os.environ}
+
+
+def calibre_environment():
+    return _environment(*_CALIBRE_ENV)
+
+
+def publisher_environment():
+    # Only the Python publisher needs to know whether to use the macOS fallback.
+    return _environment(*_CALIBRE_ENV, "CODEX_SANDBOX")
+
+
+def parser_environment():
+    # Tools can also use a cached Hub login. Preserve explicit privacy settings
+    # without forwarding any access tokens or arbitrary HF_* variables.
+    return _environment("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "TORCH_HOME",
+                        "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK",
+                        "CUDA_VISIBLE_DEVICES", "DOCLING_ARTIFACTS_PATH", "MINERU_MODEL_SOURCE")
 
 
 class CalibreProblem(Exception):
@@ -106,7 +150,7 @@ class _Signals:
 
 
 @contextlib.contextmanager
-def _signals():
+def _signals(out, err):
     """Install a _Signals for the signals whose handling is Python's default.
 
     On exit, a signal that arrived without raising is raised, in place of
@@ -121,19 +165,23 @@ def _signals():
             default = signal.default_int_handler if signum == signal.SIGINT else signal.SIG_DFL
             if signal.getsignal(signum) is default:
                 saved[signum] = signal.signal(signum, signals)
-    passing_signal = False
+    interrupted = None
     try:
         yield signals
-    except (KeyboardInterrupt, Terminated):
-        passing_signal = True
-        raise
+    except (KeyboardInterrupt, Terminated) as e:
+        interrupted = e
     finally:
         # SIGINT last: once it is Python's again, a Ctrl+C raises at once,
         # which would otherwise leave SIGTERM's and SIGHUP's still installed.
         for signum, handler in reversed(list(saved.items())):
             signal.signal(signum, handler)
-        if signals.arrived and not passing_signal:
-            raise _signal_exception(signals.arrived[0])
+        if signals.arrived and interrupted is None:
+            interrupted = _signal_exception(signals.arrived[0])
+        # This also covers signals deferred until after group cleanup.
+        if interrupted is not None:
+            interrupted.stdout = out[-LOG_BYTES:].decode("utf-8", errors="replace")
+            interrupted.stderr = err.decode("utf-8", errors="replace")
+            raise interrupted
 
 
 def _killpg(pgid, signum):
@@ -153,7 +201,7 @@ def _group_exists(pgid):
     return True
 
 
-def _end_group(proc, abandoned, stop_signal, stop_wait):
+def _end_group(proc, pipes, abandoned, stop_signal, stop_wait):
     """Kill proc's process group and wait until it is gone.
 
     When proc is abandoned while running, the group gets stop_signal first and
@@ -161,9 +209,13 @@ def _end_group(proc, abandoned, stop_signal, stop_wait):
     """
     if abandoned and stop_wait:
         _killpg(proc.pid, stop_signal)
+        # A suspended publisher cannot handle a pending termination request
+        # or stop its own Calibre session until it is allowed to run again.
+        _killpg(proc.pid, signal.SIGCONT)
         try:
-            proc.wait(stop_wait)
-        except subprocess.TimeoutExpired:
+            # The publisher may be writing diagnostics while it cleans up.
+            _wait(proc, pipes, stop_wait)
+        except (subprocess.TimeoutExpired, OSError):
             pass
     _killpg(proc.pid, signal.SIGKILL)
     proc.wait()
@@ -176,42 +228,142 @@ def _end_group(proc, abandoned, stop_signal, stop_wait):
         time.sleep(0.02)
 
 
-def _read(output):
-    output.seek(0)
-    return output.read().decode("utf-8", errors="replace")
+def _drain(pipes, wait):
+    """Read one chunk per ready pipe. Only document data is kept in full."""
+    ready = pipes.select(wait)
+    for key, _ in ready:
+        data = os.read(key.fd, 65536)
+        if not data:
+            pipes.unregister(key.fd)
+            continue
+        buffer, document, observe = key.data
+        if observe is not None:
+            observe(data)
+        if document and len(buffer) + len(data) > DOCUMENT_BYTES:
+            raise ValueError(f"Pandoc output exceeds {DOCUMENT_BYTES} bytes")
+        buffer.extend(data)
+        if not document:
+            del buffer[:-LOG_BYTES]
+    return bool(ready)
 
 
-def run_tree(cmd, timeout=None, *, env=None, stop_signal=signal.SIGKILL, stop_wait=0):
-    """Run cmd in a session of its own and return Result(returncode, stdout, stderr), as text.
+def _wait(proc, pipes, timeout):
+    # Don't wait for EOF to notice the leader exited: a child can inherit
+    # either pipe and keep it open until we end the group.
+    deadline = time.monotonic() + timeout
+    while pipes.get_map() and proc.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        _drain(pipes, min(remaining, 0.1))
+    proc.wait(max(0, deadline - time.monotonic()))
 
-    Raises TimedOut after timeout seconds, and passes on whatever else ends
-    the wait, KeyboardInterrupt and Terminated included; either way the
-    process group is gone first (see the module docstring). Output bytes that
-    are not UTF-8 are replaced, never raised about.
+
+def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=False,
+             on_stdout=None, on_stderr=None, stop_signal=signal.SIGKILL, stop_wait=0):
+    """Run a tool in a separate process group with a finite deadline.
+
+    Use a filtered Calibre environment by default. Other callers pass their
+    tool's allowlist. Retain the tail of each diagnostic stream in memory;
+    Pandoc's JSON and bilingual HTML on stdout must be returned intact.
+    Observers receive chunks of bytes before trimming so that early warnings
+    survive even when a tool succeeds and later emits a long progress log.
     """
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, _signals() as signals:
-        # A signal raises only once proc is set and inside the try, so the
-        # finally always has the group to end.
+    if timeout is None or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be finite and positive")
+    out, err = bytearray(), bytearray()
+    with contextlib.ExitStack() as stack, selectors.DefaultSelector() as pipes, _signals(out, err) as signals:
+        stdin = subprocess.DEVNULL
+        if input_text is not None:
+            # Never block writing a pipe to a tool that stopped reading stdin.
+            stdin = stack.enter_context(tempfile.TemporaryFile())
+            stdin.write(input_text.encode("utf-8"))
+            stdin.seek(0)
         proc = None
+        interrupted = None
         abandoned = timed_out = True
         try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                    env=env, start_new_session=True)
+            proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    cwd=cwd, env=calibre_environment() if env is None else env,
+                                    start_new_session=True)
+            pipes.register(stack.enter_context(proc.stdout), selectors.EVENT_READ, (out, document, on_stdout))
+            pipes.register(stack.enter_context(proc.stderr), selectors.EVENT_READ, (err, False, on_stderr))
             try:
                 signals.start_raising()
-                proc.wait(timeout)
+                _wait(proc, pipes, timeout)
                 signals.stop_raising()
                 abandoned = timed_out = False
             except subprocess.TimeoutExpired:
                 signals.stop_raising()
+            except (KeyboardInterrupt, Terminated) as e:
+                # Stop the group, then drain any last diagnostics before
+                # passing the original signal on to the caller.
+                interrupted = e
         finally:
-            # Whatever ended the wait, a signal from here on waits for the group to be gone.
             signals.stop_raising()
             if proc is not None:
-                _end_group(proc, abandoned, stop_signal, stop_wait)
+                _end_group(proc, pipes, abandoned, stop_signal, stop_wait)
+        # The leader may have exited before the first poll. Read bytes still
+        # in the pipes, without waiting on descendants outside the group.
+        deadline = time.monotonic() + 1
+        while pipes.get_map() and _drain(pipes, 0):
+            if time.monotonic() > deadline:
+                if document and not timed_out:
+                    raise ValueError("Pandoc output stream did not close")
+                break
+        if interrupted is not None:
+            raise interrupted
+        stderr = err.decode("utf-8", errors="replace")
         if timed_out:
-            raise TimedOut(timeout, _read(out), _read(err))
-        return Result(proc.returncode, _read(out), _read(err))
+            raise TimedOut(timeout, out[-LOG_BYTES:].decode("utf-8", errors="replace"), stderr)
+        stdout = out.decode("utf-8", errors="strict" if document and not proc.returncode else "replace")
+        return Result(proc.returncode, stdout, stderr)
+
+
+def _pandoc_path():
+    # Calling the binary ourselves also covers installations that bundle it
+    # with pypandoc, without letting a wrapper launch unsupervised processes.
+    configured = os.environ.get("PYPANDOC_PANDOC")
+    if configured:
+        return configured
+    executable = shutil.which("pandoc")
+    if executable:
+        return executable
+    spec = importlib.util.find_spec("pypandoc")
+    if spec and spec.origin:
+        bundled = os.path.join(os.path.dirname(spec.origin), "files", "pandoc")
+        if os.path.lexists(bundled):
+            return bundled
+    # which skips broken symlinks. If there is no working alternative,
+    # let exec diagnose the broken installation with its actual path.
+    for directory in os.get_exec_path():
+        candidate = os.path.join(directory or os.curdir, "pandoc")
+        if os.path.lexists(candidate):
+            return candidate
+    return None
+
+
+def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
+    """Supervise both the availability probe and each conversion."""
+    probe = args == ["--version"]
+    timeout = PANDOC_PROBE_TIMEOUT if probe else PANDOC_TIMEOUT
+    path = _pandoc_path()
+    # Let exec report permission errors on PATH even when which found no executable.
+    cmd = [path or "pandoc", *args]
+    try:
+        result = run_tree(cmd, timeout, env=_environment(), input_text=input_text, document=document,
+                          on_stderr=on_stderr)
+    except OSError as e:
+        if path is None:
+            raise
+        # A selected file can raise ENOENT too (e.g. a missing interpreter).
+        # Reserve FileNotFoundError for a failed search without a candidate.
+        source = f"PYPANDOC_PANDOC={path!r}" if os.environ.get("PYPANDOC_PANDOC") else f"pandoc at {path!r}"
+        raise OSError(f"{source}: {e.strerror or e}") from e
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, cmd, output=result.stdout if probe else None,
+                                            stderr=result.stderr)
+    return result
 
 
 def _calibre_problem(path):

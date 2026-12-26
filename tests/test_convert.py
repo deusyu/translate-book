@@ -1567,31 +1567,29 @@ class ConvertHtmlToMarkdownPandocTests(unittest.TestCase):
             )
 
 
-class PandocWithoutPypandocTests(unittest.TestCase):
-    """The pandoc binary is enough: pypandoc is only a convenience wrapper."""
-
-    def test_falls_back_to_the_pandoc_binary(self):
+class PandocCommandTests(unittest.TestCase):
+    def test_pandoc_receives_the_book_on_stdin(self):
         calls = []
 
         def fake_run(cmd, **kwargs):
-            calls.append(cmd)
+            calls.append((cmd, kwargs))
             if "-t" in cmd and cmd[cmd.index("-t") + 1] == "json":
                 return mock.Mock(stdout='{"pandoc-api-version":[1,23],"meta":{},"blocks":[]}')
-            Path(cmd[cmd.index("-o") + 1]).write_text("Body text.\n", encoding="utf-8")
-            return mock.Mock(stdout="")
+            return mock.Mock(stdout="Body text.\n")
 
         with tempfile.TemporaryDirectory() as tmp:
             html = Path(tmp) / "input.html"
             md = Path(tmp) / "input.md"
             html.write_text("<p>Body text.</p>", encoding="utf-8")
-            with mock.patch.dict(sys.modules, {"pypandoc": None}), \
-                    mock.patch.object(convert.subprocess, "run", side_effect=fake_run), \
+            with mock.patch.object(convert, "run_pandoc", side_effect=fake_run), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(convert.convert_html_to_markdown(str(html), str(md)))
             self.assertEqual(md.read_text(encoding="utf-8").strip(), "Body text.")
 
-        self.assertEqual([c[0] for c in calls], ["pandoc", "pandoc"])
-        self.assertIn("--reference-location=block", calls[1])
+        self.assertEqual(calls[0], (["-f", "html", "-t", "json"],
+                                    {"input_text": "<p>Body text.</p>", "document": True}))
+        self.assertEqual(json.loads(calls[1][1]["input_text"])["blocks"], [])
+        self.assertIn("--reference-location=block", calls[1][0])
 
     def test_reports_an_html_file_it_cannot_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1611,8 +1609,7 @@ class PandocWithoutPypandocTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             html = Path(tmp) / "input.html"
             html.write_text("<p>x</p>", encoding="utf-8")
-            with mock.patch.dict(sys.modules, {"pypandoc": None}), \
-                    mock.patch.object(convert.subprocess, "run", side_effect=FileNotFoundError), \
+            with mock.patch.object(convert, "run_pandoc", side_effect=FileNotFoundError), \
                     contextlib.redirect_stdout(out):
                 self.assertFalse(convert.convert_html_to_markdown(str(html), str(Path(tmp) / "o.md")))
         self.assertIn("pandoc", out.getvalue())
@@ -1665,6 +1662,126 @@ class TempRootTests(unittest.TestCase):
             self.assertEqual(created, str(root / "Alice_temp"))
             self.assertTrue((root / "Alice_temp" / "input.html").exists())
             self.assertTrue((root / "Alice_temp" / "images" / "cover.jpg").exists())
+
+
+class MarkdownCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        self.book = self.root / "book.pdf"
+        self.book.write_bytes(b"source")
+        self.cache = self.root / "book_temp"
+        self.cache.mkdir()
+        self.md = self.cache / "input.md"
+        (self.cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(self.book, "zh")))
+        (self.cache / "input.html").write_text("<p>Body</p>")
+        enter_context(self, mock.patch.object(convert, "_pandoc_html_to_json", return_value='{"blocks":[]}'))
+        self.pandoc = enter_context(self, mock.patch.object(convert, "_pandoc_json_to_markdown", return_value="Body\n"))
+        self.log = enter_context(self, contextlib.redirect_stdout(io.StringIO()))
+
+    def convert_book(self, *flags):
+        with mock.patch.object(sys, "argv", ["convert.py", str(self.book), "--temp-root", str(self.root), *flags]):
+            convert.main()
+
+    def test_empty_cleaned_markdown_is_not_cached_and_retry_succeeds(self):
+        self.pandoc.side_effect = ["", " \t\n", "\ufeff[]{#page_1}\n42\n", "Body\n"]
+        for _ in range(3):
+            with self.assertRaises(SystemExit) as failure:
+                self.convert_book("--strip-page-numbers", "--bilingual")
+            self.assertEqual(failure.exception.code, 1)
+            self.assertIn("no content to translate", self.log.getvalue())
+            for name in ("input.md", "manifest.json", "bilingual.json", "chunk0001.md"):
+                self.assertFalse((self.cache / name).exists(), name)
+        self.convert_book("--strip-page-numbers", "--bilingual")
+        self.assertEqual(self.md.read_text(), "Body\n")
+        self.assertIn("Body", (self.cache / "chunk0001.md").read_text())
+
+    def test_retry_replaces_only_an_empty_cache_before_the_split(self):
+        self.md.write_text("\n\u2003")
+        self.convert_book("--detect-page-numbers")
+        self.assertEqual(self.md.read_text(), "Body\n")
+        self.md.write_bytes(b"")
+        (self.cache / "output_chunk0001.md").write_text("Translation")
+        before = {p: p.read_bytes() for p in self.cache.iterdir()}
+        with self.assertRaises(SystemExit):
+            self.convert_book()
+        self.assertIn("temp_root", self.log.getvalue())
+        self.assertEqual({p: p.read_bytes() for p in self.cache.iterdir()}, before)
+        self.pandoc.assert_called_once()
+
+    def test_empty_markdown_import_retries_without_overwriting_an_unrecorded_translation(self):
+        source = self.root / "original.md"
+        source.write_text("Body\n")
+        cache = self.root / "original_temp"
+        cache.mkdir()
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(source, "zh")))
+        md = cache / "input.md"
+        md.write_bytes(b"")
+        translated = cache / "output_chunk0001.md"
+        translated.write_text("Translation")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(translated.read_text(), "Translation")
+        self.assertEqual(md.read_bytes(), b"")
+        translated.rename(self.root / "saved.md")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(md.read_bytes(), source.read_bytes())
+
+    def test_blank_cache_retry_keeps_changed_images_and_reuses_matching_ones(self):
+        source = self.root / "illustrated.md"
+        source.write_text("![Image](a.png)\n")
+        (self.root / "a.png").write_bytes(b"source")
+        cache = self.root / "illustrated_temp"
+        image = cache / "images" / "a.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"user edit")
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(source, "zh")))
+        md = cache / "input.md"
+        md.write_bytes(b"")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("a.png", result.stdout)
+        self.assertEqual(image.read_bytes(), b"user edit")
+        self.assertEqual(md.read_bytes(), b"")
+        self.assertFalse((cache / "manifest.json").exists())
+        image.write_bytes(b"source")
+        os.utime(image, (100, 100))
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(image.stat().st_mtime, 100)
+        self.assertIn("images/a.png", md.read_text())
+
+    def test_markdown_import_does_not_write_through_image_links(self):
+        source = self.root / "illustrated.md"
+        source.write_text("![Image](a.png)\n")
+        (self.root / "a.png").write_bytes(b"source")
+        other = self.root / "other"
+        other.mkdir()
+        target = other / "a.png"
+        target.write_bytes(b"other")
+        images = self.cache / "images"
+        images.symlink_to(other)
+        with self.assertRaisesRegex(ValueError, "image directory"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        images.unlink()
+        images.mkdir()
+        (images / "a.png").symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Conflicting Markdown image"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        self.assertEqual(target.read_bytes(), b"other")
+        self.assertFalse(self.md.exists())
+
+    def test_interrupted_markdown_import_cannot_replace_a_previous_copy(self):
+        source = self.root / "original.md"
+        source.write_text("New text")
+        self.md.write_text("Previous text")
+        with mock.patch.object(convert.os, "replace", side_effect=OSError("write failed")), \
+                self.assertRaisesRegex(OSError, "write failed"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        self.assertEqual(self.md.read_text(), "Previous text")
+        self.assertFalse(list(self.cache.glob("*.part")))
+        self.assertTrue(convert.import_markdown_input(source, self.md, self.cache))
+        self.assertEqual(self.md.read_text(), "New text")
 
 
 class StripPageNumbersCacheConflictTests(unittest.TestCase):
@@ -2522,6 +2639,18 @@ class ImportMarkdownTests(unittest.TestCase):
         md.write_text(markdown, encoding="utf-8")
         return md
 
+    def test_local_image_name_can_fill_the_filesystem_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            name = "a" * (min(os.pathconf(tmp, "PC_NAME_MAX"), 255) - 4) + ".png"
+            md = self._source(tmp, f"![one]({name})\n![two](sub/{name})\n",
+                              [(name, PNG_BYTES), ("sub/" + name, b"second")])
+            cache = Path(tmp) / "book_temp"
+            text = convert.import_markdown(str(md), str(cache))
+            second = name[:-6] + "-2.png"
+            self.assertEqual(text, f"![one](images/{name})\n![two](images/{second})\n")
+            self.assertEqual((cache / "images" / name).read_bytes(), PNG_BYTES)
+            self.assertEqual((cache / "images" / second).read_bytes(), b"second")
+
     def test_decodes_data_uri_images_into_files(self):
         import base64
 
@@ -3209,18 +3338,43 @@ class WholeBookInputTests(unittest.TestCase):
 
     def test_calibre_wmf_failure_warns_even_on_successful_rtf_conversion(self):
         output = self.root / "result.htmlz"
-        output.write_bytes(b"result")
-        failure = "Failed to convert WMF image '0001.wmf'"
-        for ext, stdout, stderr in (("RTF", failure, ""), ("rtf", "", failure), ("mobi", failure, "")):
-            result = mock.Mock(returncode=0, stdout=stdout, stderr=stderr)
+        tool = self.root / "ebook-convert"
+        for ext, stream in (("RTF", "stdout"), ("rtf", "stderr"), ("mobi", "stdout")):
+            tool.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+print("Failed to convert WMF image '0001.wmf'", file=sys.{stream})
+print('x' * 81920, file=sys.{stream})
+Path(sys.argv[2]).write_bytes(b'result')
+""", encoding="utf-8")
+            tool.chmod(0o700)
             out = io.StringIO()
-            with mock.patch.object(convert, "run_tree", return_value=result), contextlib.redirect_stdout(out):
-                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+            with process_guard.library_processes("ebook-convert"), contextlib.redirect_stdout(out):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), str(tool)))
             if ext.lower() == "rtf":
                 self.assertIn("WMF", out.getvalue())
                 self.assertIn("DOCX", out.getvalue())
             else:
                 self.assertNotIn("Warning:", out.getvalue())
+
+    def test_htmlz_failure_and_timeout_keep_both_diagnostic_streams(self):
+        error, progress = "cannot open image", "x" * 65536
+        for result in (mock.Mock(returncode=1, stdout=error, stderr=progress),
+                       convert.TimedOut(600, progress, error)):
+            with mock.patch.object(convert, "run_tree", side_effect=[result]), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertFalse(convert.convert_to_htmlz("book.pdf", "book.htmlz", "ebook-convert"))
+            self.assertIn(error, log.getvalue())
+            self.assertIn(progress[-100:], log.getvalue())
+
+    def test_wmf_warning_can_span_reads_but_not_streams(self):
+        first, second = convert._WMFFailure(), convert._WMFFailure()
+        first.feed(b"progress\nFailed to convert ")
+        second.feed(b"WMF image")
+        self.assertFalse(first.seen or second.seen)
+        for byte in b"WMF image":
+            first.feed(bytes([byte]))
+        self.assertTrue(first.seen)
 
     def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
         book = self.root / "book.TXT"
@@ -3752,7 +3906,7 @@ class RequestRunTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.cwd = self.root / "cwd"
         self.cwd.mkdir()
-        self.path_dirs, self.fake_env = [], {}
+        self.path_dirs = []
         self.book = self.root / "books" / "《书》 O'Brien \"$(touch pwned)\" `x`.md"
         self.book.parent.mkdir()
         self.book.write_text("# 书\n\nBody text.\n", encoding="utf-8")
@@ -3762,9 +3916,11 @@ class RequestRunTests(unittest.TestCase):
         request = {"input": str(self.book), "target_lang": "zh", **fields}
         self.request_path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
 
-    def run_step_2(self, *extra, env=None):
+    def run_step_2(self, *extra, **parser_settings):
+        if parser_settings:
+            configure_fake_parser(self.root, **parser_settings)
         return process_guard.run_script("convert.py", "--request", convert.REQUEST_FILE_NAME, *extra,
-                                        cwd=self.cwd, path_dirs=self.path_dirs, env={**self.fake_env, **(env or {})})
+                                        cwd=self.cwd, path_dirs=self.path_dirs)
 
     def temp_dir(self, temp_root=None):
         path = Path(convert.build_temp_dir(str(self.book), temp_root))
@@ -3805,21 +3961,14 @@ class RequestRunTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.cwd.iterdir()), [convert.REQUEST_FILE_NAME])
 
     def fake_parsers(self):
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        for executable in convert.PARSERS.values():
-            path = bin_dir / executable
-            path.write_text(FAKE_PARSER.format(python=sys.executable), encoding="utf-8")
-            path.chmod(0o755)
-        self.path_dirs = [bin_dir]
-        self.fake_env = {"FAKE_PARSER_RECORD": str(self.root / "record.json")}
+        self.path_dirs = [install_fake_parsers(self.root)]
 
     def test_failed_parser_run_leaves_nothing_and_says_how_to_go_on(self):
         self.fake_parsers()
         self.book = self.book.with_suffix(".pdf")
         self.book.write_bytes(b"%PDF-1.4 paper")
         self.write_request(parser="docling")
-        failed = self.run_step_2(env={"FAKE_EXIT": "2", "FAKE_OUTPUTS": "[]"})
+        failed = self.run_step_2(exit_code=2)
         self.assertEqual(failed.returncode, 1, failed.stdout)
         self.assertIn("exited with status 2", failed.stdout)
         self.assertIn("parser output line", failed.stdout)
@@ -3828,7 +3977,7 @@ class RequestRunTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.temp_dir()))
 
         self.write_request(parser="docling", target_lang="ja")
-        fixed = self.run_step_2(env={"FAKE_EXIT": "0", "FAKE_OUTPUTS": json.dumps(["paper.md"])})
+        fixed = self.run_step_2(outputs=["paper.md"])
         self.assertEqual(fixed.returncode, 0, fixed.stdout)
         self.assertTrue((self.temp_dir() / "chunk0001.md").is_file())
         self.assertFalse(os.path.lexists(self.temp_dir() / convert.PARSED_DIR))
@@ -3889,7 +4038,7 @@ class RequestRunTests(unittest.TestCase):
         self.book = self.book.with_suffix(".pdf")
         self.book.write_bytes(b"%PDF-1.4 paper")
         self.write_request(parser="mineru")
-        result = self.run_step_2(env={"FAKE_EXIT": "1", "FAKE_SWAP": "1", "FAKE_OUTPUTS": json.dumps(["book.md"])})
+        result = self.run_step_2(exit_code=1, swap=True, outputs=["book.md"])
         self.assertEqual(result.returncode, 1, result.stdout)
         parsed = self.temp_dir() / convert.PARSED_DIR
         self.assertEqual((parsed / "secret.txt").read_text(encoding="utf-8"), "not the parser's")
@@ -3963,7 +4112,7 @@ class RequestRunTests(unittest.TestCase):
         (temp_dir / "parsed").mkdir()
         (temp_dir / "parsed" / "keep.md").write_text("mine", encoding="utf-8")
         self.write_request(parser="docling")
-        result = self.run_step_2(env={"FAKE_OUTPUTS": json.dumps(["paper.md"])})
+        result = self.run_step_2(outputs=["paper.md"])
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("already exists", result.stdout)
         self.assertEqual((temp_dir / "parsed" / "keep.md").read_text(encoding="utf-8"), "mine")
@@ -4056,7 +4205,7 @@ class RequestRunTests(unittest.TestCase):
         self.book = self.book.with_suffix(".pdf")
         self.book.write_bytes(b"%PDF-1.4 paper")
         self.write_request(parser="docling")
-        result = self.run_step_2(env={"FAKE_OUTPUTS": json.dumps(["paper.md"])})
+        result = self.run_step_2(outputs=["paper.md"])
         self.assertEqual(result.returncode, 0, result.stdout)
         argv = json.loads((self.root / "record.json").read_text(encoding="utf-8"))["argv"]
         copy = Path(argv[0])
@@ -4406,25 +4555,50 @@ class PrepareTempDirTests(unittest.TestCase):
 
 
 FAKE_PARSER = """#!{python}
-import json, os, sys
-with open(os.environ["FAKE_PARSER_RECORD"], "w", encoding="utf-8") as f:
-    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd()}}, f)
-print("parser output line")
-for name in json.loads(os.environ.get("FAKE_OUTPUTS", "[]")):
+import json, os, sys, time
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+config = json.loads((root / "parser.json").read_text(encoding="utf-8"))
+with (root / "record.json").open("w", encoding="utf-8") as f:
+    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "received_key": "FAKE_API_KEY" in os.environ}}, f)
+if config["exit_code"]:
+    for i in range(20):
+        print("parser progress", i)
+print("parser output line", flush=True)
+for name in config["outputs"]:
     os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
     with open(name, "w", encoding="utf-8") as f:
         f.write("# Parsed\\n\\nBody.\\n")
-for link, target in json.loads(os.environ.get("FAKE_LINKS", "[]")):
+for link, target in config["links"]:
     os.symlink(target, link)
-if os.environ.get("FAKE_SWAP"):
+if config["swap"]:
     # Another process renames the directory the parser writes into and puts its own in its place.
     here = os.getcwd()
     os.rename(here, here + "-held")
     os.mkdir(here)
     with open(os.path.join(here, "secret.txt"), "w", encoding="utf-8") as f:
         f.write("not the parser's")
-sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+if config["delay"]:
+    print("waiting after writing partial output", file=sys.stderr, flush=True)
+    time.sleep(config["delay"])
+sys.exit(config["exit_code"])
 """
+
+
+def configure_fake_parser(root, outputs=(), exit_code=0, links=(), swap=False, delay=0):
+    config = dict(outputs=outputs, exit_code=exit_code, links=links, swap=swap, delay=delay)
+    (root / "parser.json").write_text(json.dumps(config), encoding="utf-8")
+
+
+def install_fake_parsers(root):
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for executable in convert.PARSERS.values():
+        path = bin_dir / executable
+        path.write_text(FAKE_PARSER.format(python=sys.executable), encoding="utf-8")
+        path.chmod(0o755)
+    configure_fake_parser(root)
+    return bin_dir
 
 
 class RunParserTests(unittest.TestCase):
@@ -4432,21 +4606,15 @@ class RunParserTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        for executable in convert.PARSERS.values():
-            path = self.bin / executable
-            path.write_text(FAKE_PARSER.format(python=sys.executable), encoding="utf-8")
-            path.chmod(0o755)
+        self.bin = install_fake_parsers(self.root)
         self.pdf = self.root / "my book.pdf"
         self.pdf.write_bytes(b"%PDF-1.4")
         self.temp_dir = self.root / "work" / "my_book_temp"
         self.temp_dir.mkdir(parents=True)
         self.record = self.root / "record.json"
 
-    def run_parser(self, parser, outputs, exit_code=0, links=()):
-        env = {"FAKE_PARSER_RECORD": str(self.record), "FAKE_OUTPUTS": json.dumps(outputs),
-               "FAKE_EXIT": str(exit_code), "FAKE_LINKS": json.dumps(list(links))}
+    def run_parser(self, parser, outputs, env=None, **settings):
+        configure_fake_parser(self.root, outputs=outputs, **settings)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), \
                 process_guard.library_processes(convert.PARSERS[parser], path_dirs=[self.bin], env=env):
@@ -4522,15 +4690,68 @@ class RunParserTests(unittest.TestCase):
     def test_failure_shows_the_end_of_the_output_and_the_way_to_go_on(self):
         result, out = self.run_parser("marker", ["partial.md"], exit_code=3)
         self.assert_failed_and_left_nothing(result, out, "exited with status 3")
+        self.assertNotIn("parser progress 0", out)
+        self.assertIn("parser progress 1\n", out)
         self.assertIn("parser output line", out)
         self.assertIn("run marker_single yourself", out)
         self.assertIn("as input, with parser null", out)
+
+    def test_parser_does_not_inherit_api_key(self):
+        result, out = self.run_parser("docling", ["paper.md"], env={"FAKE_API_KEY": "test-only"})
+        markdown_file, held = result
+        self.assertIsNotNone(markdown_file, out)
+        held.remove()
+        self.assertFalse(json.loads(self.record.read_text(encoding="utf-8"))["received_key"])
+
+    def test_parser_preserves_privacy_controls_without_credentials(self):
+        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+                    "HF_HUB_DISABLE_TELEMETRY": "true", "DO_NOT_TRACK": "1"}
+        private = {"HF_TOKEN": "test-only", "HF_TOKEN_PATH": "test-only", "FAKE_API_KEY": "test-only"}
+        with mock.patch.dict(os.environ, {**controls, **private}, clear=True), \
+                mock.patch.object(convert, "run_tree", side_effect=OSError("stop")) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            convert._parse("docling", "docling", str(self.pdf), str(self.temp_dir))
+        self.assertEqual(run.call_args.kwargs["env"], controls)
+
+    def test_parser_progress_does_not_displace_error_in_other_stream(self):
+        for noisy, quiet in [("stdout", "stderr"), ("stderr", "stdout")]:
+            (self.bin / "docling").write_text(f"""#!{sys.executable}
+import sys
+print('important message', file=sys.{quiet}, flush=True)
+print('discard this prefix' + 'x' * 81920 + 'last line', file=sys.{noisy})
+sys.exit(3)
+""", encoding="utf-8")
+            result, out = self.run_parser("docling", [])
+            self.assert_failed_and_left_nothing(result, out, "important message")
+            self.assertNotIn("discard this prefix", out)
+            self.assertIn("last line", out)
+            self.assertLess(out.index("stderr:"), out.index("stdout:"))
+
+    def test_timeout_reports_both_streams_and_discards_only_its_own_output(self):
+        keep = self.temp_dir / "keep.md"
+        keep.write_text("mine", encoding="utf-8")
+        with mock.patch.object(convert, "PARSER_TIMEOUT", 2):
+            result, out = self.run_parser("marker", ["partial.md"], delay=10)
+        self.assertEqual(result, (None, None))
+        self.assertIn("marker_single timed out after 2 seconds", out)
+        self.assertIn("parser output line", out)
+        self.assertIn("waiting after writing partial output", out)
+        self.assertIn("run marker_single yourself", out)
+        self.assertEqual(list(self.temp_dir.iterdir()), [keep])
+        self.assertEqual(keep.read_text(encoding="utf-8"), "mine")
+        self.assertEqual(self.pdf.read_bytes(), b"%PDF-1.4")
 
     def test_missing_executable(self):
         (self.bin / "marker_single").unlink()
         with mock.patch.object(convert.shutil, "which", return_value=None):
             result, out = self.run_parser("marker", ["x.md"])
         self.assert_failed_and_left_nothing(result, out, "marker_single not found")
+
+    def test_parser_that_cannot_start_leaves_no_directory(self):
+        (self.bin / "docling").write_text("#!missing-interpreter\n", encoding="utf-8")
+        result, out = self.run_parser("docling", ["x.md"])
+        self.assert_failed_and_left_nothing(result, out, "could not run docling")
+        self.assertIn("run docling yourself", out)
 
 
 class ConfigValueTests(unittest.TestCase):

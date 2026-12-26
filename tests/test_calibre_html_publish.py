@@ -230,13 +230,21 @@ class MacSandboxTests(unittest.TestCase):
         self.debug = self.root / "calibre-debug"
         self.debug.touch(mode=0o700)
 
-    def publish(self, run, ext="pdf", sandbox=True):
+    def publish(self, run, ext="pdf", sandbox=True, platform="darwin"):
         args = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / ("book." + ext)),
                 "--calibre", str(self.converter)]
-        env = {"CODEX_SANDBOX": "seatbelt", "CALIBRE_CACHE_DIRECTORY": "custom"} if sandbox else {}
+        keep = {"PATH": "/usr/bin", "HOME": str(self.root), "TMPDIR": str(self.root / "tmp"),
+                "CALIBRE_CACHE_DIRECTORY": "custom"}
+        if not sandbox:
+            keep.update(CALIBRE_CONFIG_DIRECTORY="config", CALIBRE_TEMP_DIR="temporary")
+        private = {"FAKE_API_KEY": "private", "OPENAI_API_KEY": "private", "PYTHONPATH": "unrelated"}
+        if sandbox:
+            private["CODEX_SANDBOX"] = "seatbelt"
+        env = {**keep, **private}
         out = io.StringIO()
-        with mock.patch.object(sys, "platform", "darwin"), mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(out), \
+        with mock.patch.object(sys, "platform", platform), mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(sys, "argv", args), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(calibre_html_publish, "run_tree", side_effect=run) as renderer:
             try:
                 calibre_html_publish.main()
@@ -244,6 +252,10 @@ class MacSandboxTests(unittest.TestCase):
             except SystemExit as e:
                 code = e.code
             self.assertEqual(dict(os.environ), env)
+            child_env = renderer.call_args.kwargs["env"]
+            self.assertFalse(private.keys() & child_env.keys())
+            for key, value in keep.items():
+                self.assertEqual(child_env[key], value)
         return code, out.getvalue(), renderer
 
     def test_text_pdf_uses_the_bundled_offscreen_renderer_in_the_sandbox(self):
@@ -253,8 +265,8 @@ class MacSandboxTests(unittest.TestCase):
             self.assertEqual(cmd[3], "--")
             self.assertEqual(cmd[6:8], [TITLE, AUTHOR])
             self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
-            self.assertEqual(env["CALIBRE_CACHE_DIRECTORY"], "custom")
             self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[4]).parent)
+            self.assertEqual(Path(env["CALIBRE_TEMP_DIR"]), Path(cmd[4]).parent)
             Path(cmd[5]).write_bytes(b"%PDF-1.4\nexample\n%%EOF\n")
             return calibre_runner.Result(0, "", "")
 
@@ -266,20 +278,29 @@ class MacSandboxTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob("*_conversion_*")))
 
     def test_ordinary_exports_and_other_formats_keep_ebook_convert(self):
-        for ext, sandbox in [("pdf", False), ("docx", True), ("epub", True)]:
+        for ext, sandbox, platform in [("pdf", False, "darwin"), ("pdf", False, "linux"),
+                                       ("docx", True, "darwin"), ("epub", True, "darwin")]:
             def render(cmd, timeout, env=None):
                 self.assertEqual(cmd[0], str(self.converter))
                 if sandbox:
                     self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[1]).parent)
-                    self.assertNotIn("QT_QPA_PLATFORM", env)
-                else:
-                    self.assertIsNone(env)
+                self.assertNotIn("QT_QPA_PLATFORM", env)
                 Path(cmd[2]).write_bytes(b"made")
                 return calibre_runner.Result(0, "", "")
 
-            code, out, _ = self.publish(render, ext, sandbox)
-            self.assertEqual(code, 0, out)
-            self.assertNotIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+            with self.subTest(ext=ext, sandbox=sandbox, platform=platform):
+                code, out, _ = self.publish(render, ext, sandbox, platform)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+
+    def test_an_abort_outside_the_sandbox_is_an_ordinary_failure(self):
+        def abort(cmd, timeout, env):
+            return calibre_runner.Result(-signal.SIGABRT, "", "conversion aborted")
+
+        code, out, _ = self.publish(abort, sandbox=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("conversion aborted", out)
+        self.assertNotIn("graphics services", out)
 
     def test_rich_content_is_never_silently_dropped_when_webengine_aborts(self):
         for body in ('<math><mi>x</mi></math>', '<img src="images/figure.png">', '<svg></svg>'):
@@ -409,17 +430,17 @@ class WorkingDirectoryTests(unittest.TestCase):
             Path(cmd[2]).write_text("x", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        out = io.StringIO()
+        out, err = io.StringIO(), io.StringIO()
         argv = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / "book.docx")]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(
             calibre_html_publish, "find_calibre_convert", return_value="ebook-convert"
         ), mock.patch.object(calibre_html_publish, "run_tree", side_effect=run), \
-                contextlib.redirect_stdout(out):
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 calibre_html_publish.main()
             except SystemExit as e:
-                return e.code, out.getvalue()
-        return 0, out.getvalue()
+                return e.code, out.getvalue(), err.getvalue()
+        return 0, out.getvalue(), err.getvalue()
 
     def tree(self):
         return sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*"))
@@ -432,7 +453,7 @@ class WorkingDirectoryTests(unittest.TestCase):
         (old / "keep.txt").write_text("keep", encoding="utf-8")
         before = self.tree()
 
-        code, _ = self.convert()
+        code, _, _ = self.convert()
 
         self.assertEqual(code, 0)
         self.assertEqual(self.tree(), sorted(before + ["book.docx"]))
@@ -464,7 +485,7 @@ class WorkingDirectoryTests(unittest.TestCase):
         before = self.tree()
         for calibre in [fails, crashes, is_interrupted]:
             with self.subTest(calibre=calibre.__name__):
-                code, _ = self.convert(calibre)
+                code, _, _ = self.convert(calibre)
                 self.assertEqual(code, 1)
                 self.assertEqual(self.tree(), before)
 
@@ -477,7 +498,7 @@ class WorkingDirectoryTests(unittest.TestCase):
             Path(cmd[2]).write_text("x", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        code, out = self.convert(swap)
+        code, out, _ = self.convert(swap)
 
         # What Calibre wrote went into the directory put in its place, so
         # there is no finished file to rename over the output.
@@ -499,7 +520,7 @@ class WorkingDirectoryTests(unittest.TestCase):
             Path(cmd[2]).write_text("new", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        code, _ = self.convert(calibre)
+        code, _, _ = self.convert(calibre)
 
         self.assertEqual(code, 0)
         # Calibre picks the format by the extension, so the name is kept.
@@ -517,16 +538,29 @@ class WorkingDirectoryTests(unittest.TestCase):
             stderr = "".join(f"line {i}\n" for i in range(60)) + "Traceback: it broke\n"
             return mock.Mock(returncode=1, stdout="progress\n", stderr=stderr)
 
-        code, out = self.convert(half_written)
+        code, out, err = self.convert(half_written)
 
         self.assertEqual(code, 1)
         self.assertEqual((self.root / "book.docx").read_text(encoding="utf-8"), "earlier")
         self.assertEqual(self.tree(), before)
         self.assertIn("failed with exit status 1", out)
-        self.assertIn("Traceback: it broke", out)
-        self.assertNotIn("line 10\n", out)
-        # stderr comes last, so the tail merge_and_build.py shows keeps it.
-        self.assertLess(out.index("progress"), out.index("Traceback: it broke"))
+        self.assertIn("progress", out)
+        self.assertNotIn("Traceback: it broke", out)
+        self.assertIn("Traceback: it broke", err)
+        self.assertNotIn("line 10\n", err)
+        self.assertNotIn("progress", err)
+
+    def test_a_full_stderr_tail_cannot_crowd_out_a_failure_on_stdout(self):
+        def fails(cmd):
+            return calibre_runner.Result(7, "Could not load chapter\n", "end".rjust(calibre_runner.LOG_BYTES, "x"))
+
+        code, out, err = self.convert(fails)
+        self.assertEqual(code, 1)
+        # The parent retains only the last LOG_BYTES of each stream.
+        tail = out.encode()[-calibre_runner.LOG_BYTES:]
+        self.assertIn(b"Could not load chapter", tail)
+        self.assertIn(b"failed with exit status 7", tail)
+        self.assertTrue(err.endswith("xxxend\n"))
 
     def test_a_conversion_that_times_out_exits_with_its_own_status_and_shows_calibres_output(self):
         before = self.tree()
@@ -537,15 +571,17 @@ class WorkingDirectoryTests(unittest.TestCase):
             stderr = "".join(f"js: warning {i}\n" for i in range(60))
             raise calibre_runner.TimedOut(600, stdout, stderr + "V8 process OOM (Oilpan: Unprotecting memory.).\n")
 
-        code, out = self.convert(hangs)
+        code, out, err = self.convert(hangs)
 
         self.assertEqual(code, calibre_html_publish.EXIT_TIMED_OUT)
         self.assertEqual(self.tree(), before)
         # merge_and_build.py shows only the tail of this output; the reason must be in it.
         tail = "\n".join(out.splitlines()[-merge_and_build.PUBLISH_OUTPUT_LINES:])
         self.assertIn("still converting after 600 seconds", tail)
-        self.assertIn("V8 process OOM", tail)
-        self.assertIn("progress 59", out)
+        self.assertIn("V8 process OOM", err)
+        self.assertIn("progress 59", tail)
+        self.assertNotIn("progress 10\n", out)
+        self.assertNotIn("js: warning 10\n", err)
 
     def test_an_empty_file_is_not_a_finished_conversion(self):
         (self.root / "book.docx").write_text("earlier", encoding="utf-8")
@@ -555,7 +591,7 @@ class WorkingDirectoryTests(unittest.TestCase):
             Path(cmd[2]).write_bytes(b"")
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        code, out = self.convert(empty)
+        code, out, _ = self.convert(empty)
 
         self.assertEqual(code, 1)
         self.assertEqual((self.root / "book.docx").read_text(encoding="utf-8"), "earlier")

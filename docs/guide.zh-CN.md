@@ -77,10 +77,14 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **Agent 运行环境** — 需要支持 Agent Skills，并且能从 Skill 启动子代理。各宿主的测试结果见[兼容性](#compatibility)。
 - **Calibre** — `ebook-convert` 命令可用（[下载](https://calibre-ebook.com/)）
 - **Pandoc** — 用于 HTML↔Markdown 转换（[下载](https://pandoc.org/)）
-- **Python 3.9 及以上** — macOS 上安装 Xcode 命令行工具后自带的 `/usr/bin/python3`（3.9.6）也可以使用。以下两个包均为可选项。
-  - `pypandoc` — 可选（`pip install pypandoc`）；没有时直接调用 `pandoc` 命令
+- **Python 3.9 及以上** — macOS 上安装 Xcode 命令行工具后自带的 `/usr/bin/python3`（3.9.6）也可以使用。
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
 - **版面感知 PDF 解析器** — 可选，可用于从公式、表格密集的 PDF 或扫描件中提取 Markdown。支持的解析器见[第一步](#convert)中的表格。
+
+脚本直接调用 Pandoc。`PYPANDOC_PANDOC` 非空时只使用指定的命令，否则先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
+版本探测限时 10 秒，每次 Pandoc 转换限时 10 分钟。可选的 PDF 解析器限时 1 小时，包含模型下载。
+转换工具只继承指定的环境变量。PDF 解析器保留 `HF_HUB_OFFLINE`、`HF_HUB_DISABLE_IMPLICIT_TOKEN`、`HF_HUB_DISABLE_TELEMETRY` 和 `DO_NOT_TRACK` 的设置。如果解析需要凭据或更长时间，可以单独运行解析器，再导入生成的 Markdown。
+每路诊断日志保留末尾 64 KiB。Pandoc 单次返回到内存的 JSON、Markdown 或双语 HTML 超过 512 MiB 时，转换会报错，以免保存残缺的书稿。
 
 ## 快速开始
 
@@ -451,7 +455,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 **双语对照页。** 要求双语或对照版时，skill 在请求里写 `"bilingual": true`（命令行上是 `convert.py --bilingual`），`convert.py` 会在 chunk 的每个顶层块（段落、标题、列表、表格、代码块；绝不在代码块、`:::` 围栏 div、HTML 块或多行表格内部；分隔线和以横线行开头的表格不单独加标记，归入前一块）上方加一行 `<!-- tb:0001.002 -->` 这样的标记，并把打了标记的 chunk 记在 `<temp_dir>/bilingual.json` 里；去掉标记行后，chunk 和不加标记时切出来的完全相同。译者把每个标记留在它那一段译文的上方；有 `bilingual.json` 的 temp 目录每次构建都会按标记把原文和译文配对，生成 `book_bilingual.html`：宽屏左右两栏，窄屏原文在上、译文在下，并带有章节目录。没有 `bilingual.json` 的 temp 目录照旧构建，chunk 里一个字节都不去，书里本来就有的标记样文字也不动。两边都只有同一张图的块只显示一次，横跨两栏，alt 文字用译文那边的。译文丢失、多出或挪动了标记的 chunk 会整块对照；代码块、围栏 div、表格或 HTML 元素跨过了几对的 chunk 也整块对照（跨进下一个 chunk 时和它并成一块）；构建会列出它们和原因。标记行前面带行号的，比如 `30|<!-- tb:0001.002 -->`，照常配对，合并时连行号整行去掉；构建会列出这样的 chunk，因为照抄了行号的译者可能在别的行也留下了行号。合并时只去掉 `bilingual.json` 列出的 chunk 里的标记，所以 `output.md` 和其他所有产物都和不加标记时一样。只有原文侧包含全部原文 chunk、译文侧包含整份 `output.md`、而且标签都配平时，对照页才是 OK；否则为 FAILED 并写明原因，之前生成的对照页保持原样。对照页需要 Pandoc，没有 Pandoc 时为 SKIPPED；每次构建都会从 chunk 重新生成，所以和定点修正一样，`--cleanup` 之后就无法再生成。temp 目录保持它切分时的样子：不带标记切分的，之后再要双语也保留原有 chunk，对照页按整块配对；带标记切分的会一直保留标记。只要要求过一次双语，temp 目录里就有 `bilingual.json`，之后的请求怎么写，构建都会生成对照页。没有双语版的 DOCX、EPUB 或 PDF。
 
-构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装它所需的程序（DOCX、EPUB、PDF 需要 Calibre，对照页需要 Pandoc），或者对照页没有可用的 chunk；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示没能生成该格式：构建会打印原因（Calibre 生成的格式，最后是 Calibre 输出的末尾部分），保留已生成的格式，并以状态 3 退出。每次转换的时限按 `book_doc.html` 的大小算，每 MB 240 秒，至少 10 分钟（一本 1216 个 chunk 的测试书约 24 分钟，它的 PDF 实际用了约 5 分钟），构建在开始转换前会打印这个时限；机器慢得多时，转换仍可能超时。PDF 生成失败后会重试一次。超时、收到 SIGTERM 或 SIGHUP、WebEngine 在 macOS 沙箱里中止时均不重试。Calibre 先在工作目录里写出每个格式，写完整后才改名到正式位置，所以失败的转换既不会新建、截断，也不会替换 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），构建会先结束 Calibre 启动的所有进程，再删除工作目录、开始下一个格式；只有信号恰好落在一次意外错误之后的极短瞬间，这些进程才可能留在后台。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
+构建最后会列出各格式的结果。OK 表示本次构建生成了该格式，或者它的文件已经存在、且不比生成它所用的 HTML、图片和封面旧，这时文件原样保留。SKIPPED 表示该格式需要生成但没装它所需的程序（DOCX、EPUB、PDF 需要 Calibre，对照页需要 Pandoc），或者对照页没有可用的 chunk；各格式都是 OK 或 SKIPPED 时，构建以 0 退出。FAILED 表示没能生成该格式：构建会打印原因（Calibre 生成的格式，最后是 Calibre 输出的末尾部分），保留已生成的格式，并以状态 3 退出。Calibre 的转换时限按 `book_doc.html` 的大小算，每 MB 240 秒，至少 10 分钟（一本 1216 个 chunk 的测试书约 24 分钟，它的 PDF 实际用了约 5 分钟）。整次导出的时限比转换时限多 60 秒，包含准备和清理。准备时间过长会压缩实际可用的转换时间。构建会在每次导出前打印这两个时限。PDF 生成失败后会重试一次。超时、收到 SIGTERM 或 SIGHUP、WebEngine 在 macOS 沙箱里中止时均不重试。每种格式先写入独立的私有暂存目录。只有导出进程成功退出后，父进程才将完整文件移到正式位置。导出失败或超时都不会改动正式的 `book.*` 文件。放弃一次转换时（超时、失败，或用 Ctrl+C 中断构建），构建会先结束 Calibre 启动的所有进程，再删除工作目录、开始下一个格式；只有信号恰好落在一次意外错误之后的极短瞬间，这些进程才可能留在后台。先按 PATH 顺序尝试 PATH 上的每个 `ebook-convert`，再看 Calibre 的常见安装位置；每次构建只找一次。
 
 构建完成后中间文件会保留在 temp 目录里，因此少量译文有问题时不必整本重译：可以直接修改对应的 `output_chunkNNNN.md`，再运行 `python3 scripts/run_state.py record <temp_dir> chunkNNNN`；也可以删除该文件后重新运行 Skill 重译它。`record` 会把这个 chunk 标记为与当前术语表和源文一致，所以先运行 `python3 scripts/run_state.py plan <temp_dir>` 看一下：如果这个 chunk 因为术语表或源文有改动而被列入重译，就在修改时一并改掉，或者改为重译。如果改动的是源 chunk 本身，要先重跑 `convert.py`，让 `manifest.json` 记下新内容，否则合并会报“Source changed since splitting”。这次重跑不要带 `--strip-page-numbers` 这类页码参数：chunk 已存在时它们会让 `convert.py` 停下，而不是丢掉 chunk。重新运行 Skill 时，计划里还可能列出翻译之后术语有变动的其他 chunk，Skill 会先询问再重译。然后重跑 `merge_and_build.py`：只要有 chunk 比 `output.md` 新，它就会重新合并并重新生成各格式成品。不要直接改 `output.md` — 之后任何一次重新合并都会用 chunk 重建它。`--cleanup` 会永久删除 `chunk*.md`、`output_chunk*.md`、`input.*` 和 `output.html`，之后就无法再做这类局部修订；只在整本书定稿后使用。
 

@@ -43,9 +43,11 @@ if os.name == "nt":
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
 
-from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
+from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert,
+                            parser_environment, run_pandoc, run_tree)
 
 
+PARSER_TIMEOUT = 3600
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
 # These readers only support whole books. Section selection needs a reader
 # that can identify the original boundaries before conversion loses them.
@@ -116,6 +118,21 @@ def _check_rtf_pictures(source, html_file):
               f"found {found} in Calibre's HTML. {_RTF_PICTURE_ADVICE}")
 
 
+class _WMFFailure:
+    """Notice a WMF warning even across reads, without retaining the log."""
+    marker = b"Failed to convert WMF image"
+
+    def __init__(self):
+        self.seen = False
+        self.overlap = b""
+
+    def feed(self, data):
+        if not self.seen:
+            data = self.overlap + data
+            self.seen = self.marker in data
+            self.overlap = data[1 - len(self.marker):]
+
+
 def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=False):
     """Convert input file to HTMLZ using Calibre"""
     try:
@@ -132,23 +149,26 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
         if keep_docx_cover:
             # A selected cover must stay between its markers in the book.
             cmd.append("--docx-no-cover")
-        result = run_tree(cmd, 600)
+        if extension == ".rtf":
+            out, err = _WMFFailure(), _WMFFailure()
+            result = run_tree(cmd, 600, on_stdout=out.feed, on_stderr=err.feed)
+        else:
+            result = run_tree(cmd, 600)
 
         if result.returncode == 0:
             file_size = os.path.getsize(htmlz_file)
             print(f"HTMLZ conversion successful: {htmlz_file} ({file_size} bytes)")
-            if extension == ".rtf" and any("Failed to convert WMF image" in log
-                                           for log in (result.stdout, result.stderr)):
+            if extension == ".rtf" and (out.seen or err.seen):
                 print("Warning: Calibre failed to convert a WMF image in this RTF. "
                       f"A placeholder may have replaced the picture. {_RTF_PICTURE_ADVICE}")
             return True
         else:
-            print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
+            print(f"HTMLZ conversion failed: {_output_tail(result)}")
             if extension in FULL_ONLY_EXTENSIONS:
                 print("Check that this file is DRM-free and that your version of Calibre can read it.")
             return False
-    except TimedOut:
-        print("HTMLZ conversion timed out")
+    except TimedOut as e:
+        print(f"HTMLZ conversion timed out after {e.timeout} seconds: {_output_tail(e)}")
         return False
     except Exception as e:
         print(f"HTMLZ conversion error: {e}")
@@ -1781,40 +1801,15 @@ def prepare_calibre_html(html, *, protect_pre=False):
 
 
 def _pandoc_html_to_json(html):
-    """Read HTML text into a pandoc JSON AST string.
-
-    Uses pypandoc when it is installed and falls back to the pandoc binary, so
-    a machine with pandoc but without the Python wrapper still converts.
-    """
-    try:
-        import pypandoc
-    except ImportError:
-        pypandoc = None
-    if pypandoc is not None:
-        return pypandoc.convert_text(html, 'json', format='html')
-    result = subprocess.run(
-        ['pandoc', '-f', 'html', '-t', 'json'],
-        input=html, capture_output=True, text=True, check=True,
-    )
-    return result.stdout
+    """Read HTML text into a pandoc JSON AST string."""
+    return run_pandoc(["-f", "html", "-t", "json"], input_text=html, document=True).stdout
 
 
-def _pandoc_json_to_markdown(json_text, md_file, extra_args):
-    """Write a pandoc JSON AST string to md_file as pandoc Markdown."""
-    try:
-        import pypandoc
-    except ImportError:
-        pypandoc = None
-    if pypandoc is not None:
-        pypandoc.convert_text(
-            json_text, 'markdown-smart', format='json',
-            outputfile=md_file, extra_args=extra_args,
-        )
-        return
-    subprocess.run(
-        ['pandoc', '-f', 'json', '-t', 'markdown-smart', '-o', md_file, *extra_args],
-        input=json_text, capture_output=True, text=True, check=True,
-    )
+def _pandoc_json_to_markdown(json_text):
+    # Keep typographic dashes and quotes as Unicode. Put each note right
+    # after the paragraph citing it, usually in the same chunk.
+    return run_pandoc(["-f", "json", "-t", "markdown-smart", "--wrap=none",
+                       "--reference-location=block"], input_text=json_text, document=True).stdout
 
 
 def _fence_section_wrappers(blocks, nonce):
@@ -1984,7 +1979,7 @@ def _format_fb2_headings(blocks):
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
                              selection=None, input_extension=None, legacy_titles=False,
                              docx_markers=None, pdf_selection=None):
-    """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
+    """Convert HTML to Markdown using pandoc"""
     try:
         with open(html_file, encoding='utf-8') as f:
             html = f.read()
@@ -2021,44 +2016,32 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
             print(f"Converted {footnotes} footnote(s) to Markdown footnotes")
-        _pandoc_json_to_markdown(
-            json.dumps(doc),
-            md_file,
-            # Without smart, typographic dashes and quotes stay Unicode instead
-            # of becoming ---, -- and backslash-escaped ASCII quotes.
-            # block puts each note right after the paragraph citing it, so a
-            # note and its reference usually land in the same chunk.
-            ['--wrap=none', '--reference-location=block'],
+        # A rerun reuses input.md. Never expose a partial conversion as a cache hit.
+        content = _pandoc_json_to_markdown(json.dumps(doc))
+        content = content.replace('\ufeff', '')
+        if input_extension not in FULL_ONLY_EXTENSIONS:
+            content = content.replace('\u00a0', ' ')
+        content = clean_calibre_markers(
+            content,
+            strip_page_numbers=strip_page_numbers,
+            detect_page_numbers=detect_page_numbers,
         )
 
-        if os.path.exists(md_file):
-            with open(md_file, 'r', encoding='utf-8') as f:
-                content = f.read()
-
-            content = content.replace('\ufeff', '')
-            if input_extension not in FULL_ONLY_EXTENSIONS:
-                content = content.replace('\u00a0', ' ')
-            content = clean_calibre_markers(
-                content,
-                strip_page_numbers=strip_page_numbers,
-                detect_page_numbers=detect_page_numbers,
-            )
-
-            if spans is not None:
-                reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
-                content, found = sections.extract(content, state, reader)
-                spans.extend(found)
-            with open(md_file, 'w', encoding='utf-8') as f:
-                f.write(content)
-
-            print(f"Markdown conversion successful: {md_file}")
-            return True
-        else:
-            print("Markdown file was not created")
-            return False
+        if spans is not None:
+            reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
+            content, found = sections.extract(content, state, reader)
+            spans.extend(found)
+        if not content or content.isspace():
+            raise ValueError(f"{html_file} has no content to translate. Check the source and conversion.")
+        _write_atomically(md_file, content.encode("utf-8"))
+        print(f"Markdown conversion successful: {md_file}")
+        return True
     except FileNotFoundError:
-        print("Neither pypandoc nor the pandoc binary was found. "
+        print("The pandoc binary was not found. "
               "Install pandoc (https://pandoc.org/installing.html)")
+        return False
+    except TimedOut as e:
+        print(f"HTML to Markdown conversion failed: pandoc timed out after {e.timeout} seconds")
         return False
     except subprocess.CalledProcessError as e:
         print(f"HTML to Markdown conversion failed: {(e.stderr or '').strip()[-500:]}")
@@ -2446,11 +2429,24 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
         candidate, n = name, 1
         while candidate in stored and stored[candidate] != digest:
             n += 1
-            candidate = f"{base}-{n}{ext}"
+            # Make room for the disambiguating suffix without splitting a character.
+            limit = os.pathconf(images_dir, "PC_NAME_MAX")
+            suffix = f"-{n}{ext}"
+            while base and limit > 0 and len(os.fsencode(base + suffix)) > limit:
+                base = base[:-1]
+            candidate = base + suffix if base else f"image-{n}"
         if candidate not in stored:
             os.makedirs(images_dir, exist_ok=True)
-            with open(os.path.join(images_dir, candidate), 'wb' if assets is None else 'xb') as out:
-                out.write(data)
+            if not stat.S_ISDIR(os.lstat(images_dir).st_mode):
+                raise ValueError(f"Invalid Markdown image directory: {images_dir}")
+            target = os.path.join(images_dir, candidate)
+            # An interrupted import can leave images before input.md is ready.
+            # Resume only with the same bytes and never replace a user's edits.
+            if assets is None and os.path.lexists(target):
+                if not stat.S_ISREG(os.lstat(target).st_mode) or file_hash(target) != digest:
+                    raise ValueError(f"Conflicting Markdown image: {target}. Use another temp_root.")
+            else:
+                _write_chunk(target, data, part_label="image")
             stored[candidate] = digest
         return f"images/{candidate}"
 
@@ -2525,8 +2521,7 @@ def import_markdown_input(input_file, input_md, temp_dir, original=None):
     if not content.strip():
         print(f"Error: {original or input_file} has no content to translate")
         return False
-    with open(input_md, 'w', encoding='utf-8') as f:
-        f.write(content)
+    _write_atomically(input_md, content.encode("utf-8"))
     print(f"Markdown import successful: {input_md}")
     return True
 
@@ -2947,16 +2942,17 @@ def split_markdown_structured(md_file, target_size=6000, numbered=False):
     return _split_chunks(md_file, target_size, numbered)[0]
 
 
-def _write_chunk(path, data, replace=False):
+def _write_chunk(path, data, replace=False, *, part_label=None):
     """Write data to path so that path never holds only part of it.
 
     data goes to a new file first, which is then linked to path, so a file
     that appeared at path meanwhile is not replaced; with replace, it is
     renamed over the file at path. A run killed in between can leave that
-    file, named .<chunk file name>.<random>.part: it is not a chunk file,
-    and nothing reads it.
+    file, named .<label>.<random>.part: it is not a chunk file, and nothing
+    reads it. Use a short label for image names that may already fill NAME_MAX.
     """
-    part = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.{os.urandom(8).hex()}.part")
+    label = part_label or os.path.basename(path)
+    part = os.path.join(os.path.dirname(path), f".{label}.{os.urandom(8).hex()}.part")
     written = Own(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o666))
     try:
         with open(written.fileno(), 'wb', closefd=False) as f:
@@ -3197,7 +3193,7 @@ def _save_selection_images(temp_dir, images, format_name):
                 raise ValueError(f"Invalid {format_name} image: {target}")
             continue
         with open(source, "rb") as f:
-            _write_chunk(target, f.read())
+            _write_chunk(target, f.read(), part_label="image")
 
 
 def _html_selection(temp_dir, selection, source):
@@ -3273,11 +3269,12 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
         raise ValueError(f"Rebuilt {format_name} selection differs. Use another temp_root.")
     if images:
         missing_preserved_images(temp_dir, plan)  # check for conflicts before writing
-    if os.path.lexists(input_md):
-        if not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != digest:
-            raise ValueError(f"Cached input.md differs from this {format_name} conversion. Use another temp_root.")
-    else:
+    if not os.path.lexists(input_md):
         _write_chunk(input_md, data)
+    elif not _has_cached_markdown(input_md):
+        _write_chunk(input_md, data, replace=True)
+    elif file_hash(input_md) != digest:
+        raise ValueError(f"Cached input.md differs from this {format_name} conversion. Use another temp_root.")
     if images:
         _save_selection_images(temp_dir, images, format_name)
     return files, marked, plan
@@ -3528,12 +3525,29 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
     return len(chunk_files)
 
 
+def _has_cached_markdown(input_md):
+    """Retry a blank conversion only if it never reached the split."""
+    if not os.path.lexists(input_md):
+        return False
+    if not stat.S_ISREG(os.lstat(input_md).st_mode):
+        raise ValueError(f"{input_md} is not a regular file. Use another temp_root.")
+    with open(input_md, encoding="utf-8-sig") as f:
+        if any(not block.isspace() for block in iter(lambda: f.read(8192), "")):
+            return True
+    # A new conversion could change the source hash behind existing chunks.
+    temp_dir = os.path.dirname(input_md) or "."
+    if (any(os.path.lexists(os.path.join(temp_dir, name)) for name in ("manifest.json", "bilingual.json"))
+            or list_chunk_files(temp_dir) or list_chunk_files(temp_dir, "output")):
+        raise ValueError(f"{input_md} is empty but a split already exists. Use another temp_root.")
+    return False
+
+
 def _check_strip_page_numbers_cache_conflict(strip_flag, temp_dir, input_md):
     """Return cached files that would silently neutralize a page-number flag.
 
     --strip-page-numbers and --detect-page-numbers only take effect inside
     clean_calibre_markers, which runs during HTML→Markdown conversion. If
-    input.md or chunk*.md already exist from a prior run, both are reused
+    nonblank input.md or chunk*.md already exist from a prior run, both are reused
     as-is and the flag becomes a no-op. Surface that conflict so the user
     knows to clean up.
     """
@@ -3543,7 +3557,7 @@ def _check_strip_page_numbers_cache_conflict(strip_flag, temp_dir, input_md):
         return []
 
     blockers = []
-    if os.path.exists(input_md):
+    if _has_cached_markdown(input_md):
         blockers.append(input_md)
 
     existing_chunks = list_chunk_files(temp_dir)
@@ -3848,9 +3862,13 @@ def _manual_parser_route(parser):
             f"Markdown file it writes as input, with parser null.")
 
 
-def _output_tail(log, lines=20):
-    log.seek(0)
-    return ''.join(log.read().decode('utf-8', errors='replace').splitlines(True)[-lines:]).rstrip()
+def _output_tail(result, lines=20):
+    """Keep a noisy progress stream from hiding the tool's reason for failure."""
+    parts = []
+    for name, log in (("stderr", result.stderr), ("stdout", result.stdout)):
+        if log.strip():
+            parts.append(name + ":\n" + "\n".join(log.splitlines()[-lines:]).rstrip())
+    return "\n".join(parts)
 
 
 def run_parser(parser, input_pdf, temp_dir):
@@ -3889,13 +3907,19 @@ def run_parser(parser, input_pdf, temp_dir):
 def _parse(parser, executable, input_pdf, parsed):
     argv = _parser_argv(parser, executable, input_pdf, parsed)
     print(f"Running {PARSERS[parser]}; this can take many minutes.")
-    with tempfile.TemporaryFile() as log:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, cwd=parsed)
-        if result.returncode != 0:
-            print(f"Error: {PARSERS[parser]} exited with status {result.returncode}. End of its "
-                  f"output:\n{_output_tail(log)}\n{_manual_parser_route(parser)}")
-            return None
+    try:
+        result = run_tree(argv, PARSER_TIMEOUT, cwd=parsed, env=parser_environment())
+    except TimedOut as e:
+        print(f"Error: {PARSERS[parser]} timed out after {e.timeout} seconds. End of its "
+              f"output:\n{_output_tail(e)}\n{_manual_parser_route(parser)}")
+        return None
+    except OSError as e:
+        print(f"Error: could not run {PARSERS[parser]} ({e}). {_manual_parser_route(parser)}")
+        return None
+    if result.returncode != 0:
+        print(f"Error: {PARSERS[parser]} exited with status {result.returncode}. End of its "
+              f"output:\n{_output_tail(result)}\n{_manual_parser_route(parser)}")
+        return None
     root = os.path.realpath(parsed)
     found = [os.path.join(dirpath, name)
              for dirpath, _, names in os.walk(parsed)
@@ -4060,7 +4084,7 @@ def main():
                 def selection_source():
                     return _markdown_selection(markdown_copy, input_file, scratch, identity, front_title)
 
-            elif os.path.exists(input_md):
+            elif _has_cached_markdown(input_md):
                 print("Skipping Markdown import - input.md already exists")
             elif not import_markdown_input(markdown_copy, input_md, temp_dir, original=input_file):
                 sys.exit(1)
@@ -4074,7 +4098,7 @@ def main():
 
         elif parser_name:
             conversion_method = MARKDOWN_CONVERSION_METHOD
-            if os.path.exists(input_md):
+            if _has_cached_markdown(input_md):
                 print("Skipping PDF parsing - input.md already exists")
                 metadata = _config_metadata(temp_dir)
             else:
@@ -4135,20 +4159,20 @@ def main():
             # book's title and author in config.txt.
             create_config_file(temp_dir, input_file, args.ilang, target_lang, metadata)
 
-        if use_cached_html:
+        if use_cached_html and not selected:
             _abort_on_strip_cache_conflict(
                 _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
                 temp_dir,
             )
-            full_epub = file_ext == ".epub" and not selected
+            full_epub = file_ext == ".epub"
             has_manifest = os.path.lexists(os.path.join(temp_dir, "manifest.json"))
             options = dict(strip_page_numbers=args.strip_page_numbers, detect_page_numbers=detect_page_numbers)
-            if os.path.exists(input_md):
+            if _has_cached_markdown(input_md):
                 print("Skipping HTML to Markdown conversion - input.md already exists")
             elif full_epub and has_manifest:
                 _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
                                    **options)
-            elif not selected and not convert_html_to_markdown(
+            elif not convert_html_to_markdown(
                     os.path.join(temp_dir, "input.html"), input_md, input_extension=file_ext, **options):
                 sys.exit(1)
 

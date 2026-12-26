@@ -114,6 +114,21 @@ class MarkdownPreservationTests(unittest.TestCase):
     def snapshot(self):
         return {p: p.read_bytes() for p in self.temp.rglob("*") if p.is_file()}
 
+    def test_blank_cache_retries_only_before_a_selective_split(self):
+        self.temp.mkdir()
+        identity = convert.run_identity(self.source, "zh", preserve_sections=["preface"])
+        self.fingerprint.write_text(json.dumps(identity))
+        md = self.temp / "input.md"
+        md.write_text(" \t\n")
+        self.convert("preface")
+        self.assertIn("## Preface", md.read_text())
+        manifest = json.loads((self.temp / "manifest.json").read_text())
+        self.assertTrue(manifest["preservation"]["chunks"])
+        md.write_text("")
+        before = self.snapshot()
+        self.convert("preface", success=False)
+        self.assertEqual(self.snapshot(), before)
+
     def test_request_preserves_seven_sections_and_merges_translations_in_order(self):
         self.source = self.source.rename(self.root / "book.MARKDOWN")
         original = self.source.read_bytes()
