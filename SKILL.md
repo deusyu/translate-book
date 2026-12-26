@@ -232,6 +232,8 @@ this book; `convert.py` says so. Otherwise it is left alone, and the book is
 converted afresh.
 
 The conversion calls Calibre (`ebook-convert`) and the `pandoc` binary directly.
+If `PYPANDOC_PANDOC` is nonempty, the scripts use only that command. Report a
+failed version check or a broken path to the user so they can correct it.
 If `convert.py` stops on a missing tool, tell the user which tool is missing
 and how you plan to install it. Do not install it without the user's consent, unless they have
 already told you that you may install missing tools. Once it is installed,
@@ -253,8 +255,8 @@ PDF with one fixed set of arguments per parser, which point its output at
 removes once it has converted the Markdown found there. Parsing a book can
 take many minutes, longer when the parser first downloads its models, so give
 the command the longest time limit your runtime allows. These CLIs change
-between versions; if the parser fails, `convert.py` prints the end of its
-output and its fixed command line. The request takes no other parser arguments:
+between versions; if the parser fails, `convert.py` prints the end of each
+diagnostic stream and its fixed command line. The request takes no other parser arguments:
 if the user's version needs some, the user runs the parser with them and
 gives you the Markdown file it writes, which you convert as Markdown input
 (below). Do not install a parser without the user's consent, because they

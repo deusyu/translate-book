@@ -1664,6 +1664,82 @@ class TempRootTests(unittest.TestCase):
             self.assertTrue((root / "Alice_temp" / "images" / "cover.jpg").exists())
 
 
+class MarkdownCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        self.book = self.root / "book.pdf"
+        self.book.write_bytes(b"source")
+        self.cache = self.root / "book_temp"
+        self.cache.mkdir()
+        self.md = self.cache / "input.md"
+        (self.cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(self.book, "zh")))
+        (self.cache / "input.html").write_text("<p>Body</p>")
+        enter_context(self, mock.patch.object(convert, "_pandoc_html_to_json", return_value='{"blocks":[]}'))
+        self.pandoc = enter_context(self, mock.patch.object(convert, "_pandoc_json_to_markdown", return_value="Body\n"))
+        self.log = enter_context(self, contextlib.redirect_stdout(io.StringIO()))
+
+    def convert_book(self, *flags):
+        with mock.patch.object(sys, "argv", ["convert.py", str(self.book), "--temp-root", str(self.root), *flags]):
+            convert.main()
+
+    def test_empty_cleaned_markdown_is_not_cached_and_retry_succeeds(self):
+        self.pandoc.side_effect = ["", " \t\n", "\ufeff[]{#page_1}\n42\n", "Body\n"]
+        for _ in range(3):
+            with self.assertRaises(SystemExit) as failure:
+                self.convert_book("--strip-page-numbers", "--bilingual")
+            self.assertEqual(failure.exception.code, 1)
+            self.assertIn("no content to translate", self.log.getvalue())
+            for name in ("input.md", "manifest.json", "bilingual.json", "chunk0001.md"):
+                self.assertFalse((self.cache / name).exists(), name)
+        self.convert_book("--strip-page-numbers", "--bilingual")
+        self.assertEqual(self.md.read_text(), "Body\n")
+        self.assertIn("Body", (self.cache / "chunk0001.md").read_text())
+
+    def test_retry_replaces_only_an_empty_cache_before_the_split(self):
+        self.md.write_text("\n\u2003")
+        self.convert_book("--detect-page-numbers")
+        self.assertEqual(self.md.read_text(), "Body\n")
+        self.md.write_bytes(b"")
+        (self.cache / "output_chunk0001.md").write_text("Translation")
+        before = {p: p.read_bytes() for p in self.cache.iterdir()}
+        with self.assertRaises(SystemExit):
+            self.convert_book()
+        self.assertIn("temp_root", self.log.getvalue())
+        self.assertEqual({p: p.read_bytes() for p in self.cache.iterdir()}, before)
+        self.pandoc.assert_called_once()
+
+    def test_empty_markdown_import_retries_without_overwriting_an_unrecorded_translation(self):
+        source = self.root / "original.md"
+        source.write_text("Body\n")
+        cache = self.root / "original_temp"
+        cache.mkdir()
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(source, "zh")))
+        md = cache / "input.md"
+        md.write_bytes(b"")
+        translated = cache / "output_chunk0001.md"
+        translated.write_text("Translation")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(translated.read_text(), "Translation")
+        self.assertEqual(md.read_bytes(), b"")
+        translated.rename(self.root / "saved.md")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(md.read_bytes(), source.read_bytes())
+
+    def test_interrupted_markdown_import_cannot_replace_a_previous_copy(self):
+        source = self.root / "original.md"
+        source.write_text("New text")
+        self.md.write_text("Previous text")
+        with mock.patch.object(convert.os, "replace", side_effect=OSError("write failed")), \
+                self.assertRaisesRegex(OSError, "write failed"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        self.assertEqual(self.md.read_text(), "Previous text")
+        self.assertFalse(list(self.cache.glob("*.part")))
+        self.assertTrue(convert.import_markdown_input(source, self.md, self.cache))
+        self.assertEqual(self.md.read_text(), "New text")
+
+
 class StripPageNumbersCacheConflictTests(unittest.TestCase):
     def test_no_blockers_when_flag_off(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3206,18 +3282,33 @@ class WholeBookInputTests(unittest.TestCase):
 
     def test_calibre_wmf_failure_warns_even_on_successful_rtf_conversion(self):
         output = self.root / "result.htmlz"
-        output.write_bytes(b"result")
-        failure = "Failed to convert WMF image '0001.wmf'"
-        for ext, stdout, stderr in (("RTF", failure, ""), ("rtf", "", failure), ("mobi", failure, "")):
-            result = mock.Mock(returncode=0, stdout=stdout, stderr=stderr)
+        tool = self.root / "ebook-convert"
+        for ext, stream in (("RTF", "stdout"), ("rtf", "stderr"), ("mobi", "stdout")):
+            tool.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+print("Failed to convert WMF image '0001.wmf'", file=sys.{stream})
+print('x' * 81920, file=sys.{stream})
+Path(sys.argv[2]).write_bytes(b'result')
+""", encoding="utf-8")
+            tool.chmod(0o700)
             out = io.StringIO()
-            with mock.patch.object(convert, "run_tree", return_value=result), contextlib.redirect_stdout(out):
-                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), "ebook-convert"))
+            with process_guard.library_processes("ebook-convert"), contextlib.redirect_stdout(out):
+                self.assertTrue(convert.convert_to_htmlz("book." + ext, str(output), str(tool)))
             if ext.lower() == "rtf":
                 self.assertIn("WMF", out.getvalue())
                 self.assertIn("DOCX", out.getvalue())
             else:
                 self.assertNotIn("Warning:", out.getvalue())
+
+    def test_wmf_warning_can_span_reads_but_not_streams(self):
+        first, second = convert._WMFFailure(), convert._WMFFailure()
+        first.feed(b"progress\nFailed to convert ")
+        second.feed(b"WMF image")
+        self.assertFalse(first.seen or second.seen)
+        for byte in b"WMF image":
+            first.feed(bytes([byte]))
+        self.assertTrue(first.seen)
 
     def test_txt_forces_plain_utf8_and_rejects_invalid_text_before_conversion(self):
         book = self.root / "book.TXT"
@@ -4545,6 +4636,30 @@ class RunParserTests(unittest.TestCase):
         self.assertIsNotNone(markdown_file, out)
         held.remove()
         self.assertFalse(json.loads(self.record.read_text(encoding="utf-8"))["received_key"])
+
+    def test_parser_preserves_privacy_controls_without_credentials(self):
+        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+                    "HF_HUB_DISABLE_TELEMETRY": "true", "DO_NOT_TRACK": "1"}
+        private = {"HF_TOKEN": "test-only", "HF_TOKEN_PATH": "test-only", "FAKE_API_KEY": "test-only"}
+        with mock.patch.dict(os.environ, {**controls, **private}, clear=True), \
+                mock.patch.object(convert, "run_tree", side_effect=OSError("stop")) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            convert._parse("docling", "docling", str(self.pdf), str(self.temp_dir))
+        self.assertEqual(run.call_args.kwargs["env"], controls)
+
+    def test_parser_progress_does_not_displace_error_in_other_stream(self):
+        for noisy, quiet in [("stdout", "stderr"), ("stderr", "stdout")]:
+            (self.bin / "docling").write_text(f"""#!{sys.executable}
+import sys
+print('important message', file=sys.{quiet}, flush=True)
+print('discard this prefix' + 'x' * 81920 + 'last line', file=sys.{noisy})
+sys.exit(3)
+""", encoding="utf-8")
+            result, out = self.run_parser("docling", [])
+            self.assert_failed_and_left_nothing(result, out, "important message")
+            self.assertNotIn("discard this prefix", out)
+            self.assertIn("last line", out)
+            self.assertLess(out.index("stderr:"), out.index("stdout:"))
 
     def test_timeout_reports_both_streams_and_discards_only_its_own_output(self):
         keep = self.temp_dir / "keep.md"

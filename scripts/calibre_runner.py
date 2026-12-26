@@ -93,7 +93,10 @@ def publisher_environment():
 
 
 def parser_environment():
+    # Tools can also use a cached Hub login. Preserve explicit privacy settings
+    # without forwarding any access tokens or arbitrary HF_* variables.
     return _environment("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "TORCH_HOME",
+                        "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK",
                         "CUDA_VISIBLE_DEVICES", "DOCLING_ARTIFACTS_PATH", "MINERU_MODEL_SOURCE")
 
 
@@ -226,7 +229,9 @@ def _drain(pipes, wait):
         if not data:
             pipes.unregister(key.fd)
             continue
-        buffer, document = key.data
+        buffer, document, observe = key.data
+        if observe is not None:
+            observe(data)
         if document and len(buffer) + len(data) > DOCUMENT_BYTES:
             raise ValueError(f"Pandoc output exceeds {DOCUMENT_BYTES} bytes")
         buffer.extend(data)
@@ -248,12 +253,14 @@ def _wait(proc, pipes, timeout):
 
 
 def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=False,
-             merge_stderr=False, stop_signal=signal.SIGKILL, stop_wait=0):
+             on_stdout=None, on_stderr=None, stop_signal=signal.SIGKILL, stop_wait=0):
     """Run a tool in a separate process group with a finite deadline.
 
     Use a filtered Calibre environment by default. Other callers pass their
     tool's allowlist. Retain the tail of each diagnostic stream in memory;
     Pandoc's JSON and bilingual HTML on stdout must be returned intact.
+    Observers receive chunks of bytes before trimming so that early warnings
+    survive even when a tool succeeds and later emits a long progress log.
     """
     if timeout is None or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
@@ -268,13 +275,11 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
         proc = None
         abandoned = timed_out = True
         try:
-            proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+            proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     cwd=cwd, env=calibre_environment() if env is None else env,
                                     start_new_session=True)
-            pipes.register(stack.enter_context(proc.stdout), selectors.EVENT_READ, (out, document))
-            if proc.stderr is not None:
-                pipes.register(stack.enter_context(proc.stderr), selectors.EVENT_READ, (err, False))
+            pipes.register(stack.enter_context(proc.stdout), selectors.EVENT_READ, (out, document, on_stdout))
+            pipes.register(stack.enter_context(proc.stderr), selectors.EVENT_READ, (err, False, on_stderr))
             try:
                 signals.start_raising()
                 _wait(proc, pipes, timeout)
@@ -313,18 +318,31 @@ def _pandoc_path():
     spec = importlib.util.find_spec("pypandoc")
     if spec and spec.origin:
         bundled = os.path.join(os.path.dirname(spec.origin), "files", "pandoc")
-        if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+        if os.path.lexists(bundled):
             return bundled
-    return "pandoc"
+    return None
 
 
-def run_pandoc(args, *, input_text=None, document=False):
+def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
     """Supervise both the availability probe and each conversion."""
-    timeout = PANDOC_PROBE_TIMEOUT if args == ["--version"] else PANDOC_TIMEOUT
-    cmd = [_pandoc_path(), *args]
-    result = run_tree(cmd, timeout, env=_environment(), input_text=input_text, document=document)
+    probe = args == ["--version"]
+    timeout = PANDOC_PROBE_TIMEOUT if probe else PANDOC_TIMEOUT
+    path = _pandoc_path()
+    # Let exec report permission errors on PATH even when which found no executable.
+    cmd = [path or "pandoc", *args]
+    try:
+        result = run_tree(cmd, timeout, env=_environment(), input_text=input_text, document=document,
+                          on_stderr=on_stderr)
+    except OSError as e:
+        if path is None:
+            raise
+        # A selected file can raise ENOENT too (e.g. a missing interpreter).
+        # Reserve FileNotFoundError for a failed search without a candidate.
+        source = f"PYPANDOC_PANDOC={path!r}" if os.environ.get("PYPANDOC_PANDOC") else f"pandoc at {path!r}"
+        raise OSError(f"{source}: {e.strerror or e}") from e
     if result.returncode:
-        raise subprocess.CalledProcessError(result.returncode, cmd, stderr=result.stderr)
+        raise subprocess.CalledProcessError(result.returncode, cmd, output=result.stdout if probe else None,
+                                            stderr=result.stderr)
     return result
 
 

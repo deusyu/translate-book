@@ -1,8 +1,10 @@
 import process_guard  # noqa: F401  first, so it guards every process the tests below start
 import contextlib
 import difflib
+import errno
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -1193,7 +1195,9 @@ class PageStatusTests(PageCase):
         self.ready(TRICKY)
         for path in self.temp.glob("*chunk*.md"):
             path.unlink()
-        status, why, out, _ = self.build()
+        with mock.patch.object(merge_and_build, "run_pandoc", side_effect=OSError("broken install")) as probe:
+            status, why, out, _ = self.build()
+        probe.assert_not_called()
         self.assertEqual((status, why), (merge_and_build.FORMAT_SKIPPED, "no chunk files"), out)
         self.assertFalse((self.temp / "book_bilingual.html").exists())
 
@@ -1208,19 +1212,19 @@ class BuildTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.temp = Path(tmp.name) / "book_temp"
 
-    def main(self, *args, pandoc=True):
+    def main(self, *args, pandoc_env=None):
         def calibre(cmd, timeout, **kwargs):
             Path(cmd[4]).write_bytes(b"made from " + cmd[2].encode())
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         out = io.StringIO()
         argv = ["merge_and_build.py", "--temp-dir", str(self.temp), *args]
-        guard = process_guard.library_processes("pandoc") if pandoc else contextlib.nullcontext()
         patches = [mock.patch.object(merge_and_build, "run_tree", side_effect=calibre),
                    mock.patch.object(sys, "argv", argv)]
-        if not pandoc:
-            patches.append(mock.patch.object(merge_and_build, "check_pandoc_available", return_value=False))
-        with guard, contextlib.ExitStack() as stack, contextlib.redirect_stdout(out):
+        if pandoc_env:
+            patches.append(mock.patch.dict(os.environ, pandoc_env))
+        with process_guard.library_processes("pandoc"), contextlib.ExitStack() as stack, \
+                contextlib.redirect_stdout(out):
             for patch in patches:
                 stack.enter_context(patch)
             try:
@@ -1269,15 +1273,63 @@ class BuildTests(unittest.TestCase):
     def test_a_malformed_record_stops_the_build(self):
         write_temp(self.temp, TRICKY)
         (self.temp / "bilingual.json").write_text("[]", encoding="utf-8")
-        code, out = self.main(pandoc=False)
+        code, out = self.main()
         self.assertEqual(code, 1)
         self.assertIn("is not a record convert.py writes", out)
 
     def test_without_pandoc_the_page_is_skipped(self):
         write_temp(self.temp, TRICKY)
-        code, out = self.main(pandoc=False)
+        with mock.patch.dict(sys.modules, {"pypandoc": None}):
+            code, out = self.main(pandoc_env={"PATH": str(self.temp.parent)})
         self.assertEqual(code, 0, out)
         self.assertIn("book_bilingual.html: SKIPPED (pandoc is not installed)", out)
+        self.assertTrue((self.temp / "book.html").is_file())
+
+    def assertProbeFailed(self, env, *messages):
+        earlier = self.temp / "book_bilingual.html"
+        earlier.write_bytes(b"earlier")
+        code, out = self.main(pandoc_env=env)
+        self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
+        self.assertIn("book_bilingual.html: FAILED (pandoc version check failed:", out)
+        self.assertNotIn("pandoc is not installed", out)
+        for message in messages:
+            self.assertIn(message, out)
+        self.assertTrue((self.temp / "book.html").is_file())
+        self.assertEqual(earlier.read_bytes(), b"earlier")
+
+    def test_bad_explicit_pandoc_fails_even_with_a_working_program_on_path(self):
+        write_temp(self.temp, TRICKY)
+        other = self.temp.parent / "pandoc"
+        other.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath(__file__).with_suffix('.ran').touch()\n",
+                         encoding="utf-8")
+        other.chmod(0o755)
+        configured = self.temp / "pandoc"
+        env = {"PATH": str(other.parent), "PYPANDOC_PANDOC": str(configured)}
+        self.assertProbeFailed(env, "PYPANDOC_PANDOC", str(configured), os.strerror(errno.ENOENT))
+        configured.write_bytes(b"not executable")
+        configured.chmod(0o644)
+        self.assertProbeFailed(env, "PYPANDOC_PANDOC", str(configured), os.strerror(errno.EACCES))
+        self.assertFalse(other.with_suffix(".ran").exists())
+
+    def test_pandoc_on_path_with_missing_interpreter_is_not_absent(self):
+        write_temp(self.temp, TRICKY)
+        program = self.temp.parent / "pandoc"
+        program.write_text("#!/no/such/interpreter\n", encoding="utf-8")
+        program.chmod(0o755)
+        self.assertProbeFailed({"PATH": str(program.parent)}, str(program), os.strerror(errno.ENOENT))
+
+    def test_nonzero_probe_reports_status_and_tool_diagnostic(self):
+        write_temp(self.temp, TRICKY)
+        program = self.temp.parent / "pandoc"
+        program.write_text(f"#!{sys.executable}\nimport sys\nprint('broken install', file=sys.stderr)\nsys.exit(17)\n",
+                           encoding="utf-8")
+        program.chmod(0o755)
+        self.assertProbeFailed({"PATH": str(program.parent)}, "status 17", "broken install")
+
+    def test_probe_io_error_is_not_a_missing_pandoc(self):
+        write_temp(self.temp, TRICKY)
+        with mock.patch.object(merge_and_build, "run_pandoc", side_effect=OSError("probe I/O failed")):
+            self.assertProbeFailed(None, "probe I/O failed")
 
     def test_a_timed_out_probe_is_not_a_missing_pandoc(self):
         write_temp(self.temp, TRICKY)
@@ -1287,6 +1339,7 @@ class BuildTests(unittest.TestCase):
                                side_effect=merge_and_build.TimedOut(10, "", "")):
             code, out = self.main()
         self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
+        self.assertIn("book_bilingual.html: FAILED (timed out)", out)
         self.assertIn("pandoc version check timed out after 10 seconds", out)
         self.assertNotIn("SKIPPED (pandoc is not installed)", out)
         self.assertEqual(earlier.read_bytes(), b"earlier")

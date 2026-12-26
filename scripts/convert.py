@@ -118,6 +118,21 @@ def _check_rtf_pictures(source, html_file):
               f"found {found} in Calibre's HTML. {_RTF_PICTURE_ADVICE}")
 
 
+class _WMFFailure:
+    """Notice a WMF warning even across reads, without retaining the log."""
+    marker = b"Failed to convert WMF image"
+
+    def __init__(self):
+        self.seen = False
+        self.overlap = b""
+
+    def feed(self, data):
+        if not self.seen:
+            data = self.overlap + data
+            self.seen = self.marker in data
+            self.overlap = data[1 - len(self.marker):]
+
+
 def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=False):
     """Convert input file to HTMLZ using Calibre"""
     try:
@@ -134,13 +149,16 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
         if keep_docx_cover:
             # A selected cover must stay between its markers in the book.
             cmd.append("--docx-no-cover")
-        result = run_tree(cmd, 600)
+        if extension == ".rtf":
+            out, err = _WMFFailure(), _WMFFailure()
+            result = run_tree(cmd, 600, on_stdout=out.feed, on_stderr=err.feed)
+        else:
+            result = run_tree(cmd, 600)
 
         if result.returncode == 0:
             file_size = os.path.getsize(htmlz_file)
             print(f"HTMLZ conversion successful: {htmlz_file} ({file_size} bytes)")
-            if extension == ".rtf" and any("Failed to convert WMF image" in log
-                                           for log in (result.stdout, result.stderr)):
+            if extension == ".rtf" and (out.seen or err.seen):
                 print("Warning: Calibre failed to convert a WMF image in this RTF. "
                       f"A placeholder may have replaced the picture. {_RTF_PICTURE_ADVICE}")
             return True
@@ -2013,6 +2031,8 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
             content, found = sections.extract(content, state, reader)
             spans.extend(found)
+        if not content or content.isspace():
+            raise ValueError(f"{html_file} has no content to translate. Check the source and conversion.")
         _write_atomically(md_file, content.encode("utf-8"))
         print(f"Markdown conversion successful: {md_file}")
         return True
@@ -2488,8 +2508,7 @@ def import_markdown_input(input_file, input_md, temp_dir, original=None):
     if not content.strip():
         print(f"Error: {original or input_file} has no content to translate")
         return False
-    with open(input_md, 'w', encoding='utf-8') as f:
-        f.write(content)
+    _write_atomically(input_md, content.encode("utf-8"))
     print(f"Markdown import successful: {input_md}")
     return True
 
@@ -3491,12 +3510,29 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
     return len(chunk_files)
 
 
+def _has_cached_markdown(input_md):
+    """Retry a blank whole-book conversion only if it never reached the split."""
+    if not os.path.lexists(input_md):
+        return False
+    if not stat.S_ISREG(os.lstat(input_md).st_mode):
+        raise ValueError(f"{input_md} is not a regular file. Use another temp_root.")
+    with open(input_md, encoding="utf-8-sig") as f:
+        if any(not block.isspace() for block in iter(lambda: f.read(8192), "")):
+            return True
+    # A new conversion could change the source hash behind existing chunks.
+    temp_dir = os.path.dirname(input_md) or "."
+    if (any(os.path.lexists(os.path.join(temp_dir, name)) for name in ("manifest.json", "bilingual.json"))
+            or list_chunk_files(temp_dir) or list_chunk_files(temp_dir, "output")):
+        raise ValueError(f"{input_md} is empty but a split already exists. Use another temp_root.")
+    return False
+
+
 def _check_strip_page_numbers_cache_conflict(strip_flag, temp_dir, input_md):
     """Return cached files that would silently neutralize a page-number flag.
 
     --strip-page-numbers and --detect-page-numbers only take effect inside
     clean_calibre_markers, which runs during HTML→Markdown conversion. If
-    input.md or chunk*.md already exist from a prior run, both are reused
+    nonblank input.md or chunk*.md already exist from a prior run, both are reused
     as-is and the flag becomes a no-op. Surface that conflict so the user
     knows to clean up.
     """
@@ -3506,7 +3542,7 @@ def _check_strip_page_numbers_cache_conflict(strip_flag, temp_dir, input_md):
         return []
 
     blockers = []
-    if os.path.exists(input_md):
+    if _has_cached_markdown(input_md):
         blockers.append(input_md)
 
     existing_chunks = list_chunk_files(temp_dir)
@@ -3811,8 +3847,13 @@ def _manual_parser_route(parser):
             f"Markdown file it writes as input, with parser null.")
 
 
-def _output_tail(log, lines=20):
-    return ''.join(log.splitlines(True)[-lines:]).rstrip()
+def _output_tail(result, lines=20):
+    """Keep a noisy progress stream from hiding the parser's reason for failure."""
+    parts = []
+    for name, log in (("stderr", result.stderr), ("stdout", result.stdout)):
+        if log.strip():
+            parts.append(name + ":\n" + "\n".join(log.splitlines()[-lines:]).rstrip())
+    return "\n".join(parts)
 
 
 def run_parser(parser, input_pdf, temp_dir):
@@ -3852,17 +3893,17 @@ def _parse(parser, executable, input_pdf, parsed):
     argv = _parser_argv(parser, executable, input_pdf, parsed)
     print(f"Running {PARSERS[parser]}; this can take many minutes.")
     try:
-        result = run_tree(argv, PARSER_TIMEOUT, cwd=parsed, merge_stderr=True, env=parser_environment())
+        result = run_tree(argv, PARSER_TIMEOUT, cwd=parsed, env=parser_environment())
     except TimedOut as e:
         print(f"Error: {PARSERS[parser]} timed out after {e.timeout} seconds. End of its "
-              f"output:\n{_output_tail(e.stdout)}\n{_manual_parser_route(parser)}")
+              f"output:\n{_output_tail(e)}\n{_manual_parser_route(parser)}")
         return None
     except OSError as e:
         print(f"Error: could not run {PARSERS[parser]} ({e}). {_manual_parser_route(parser)}")
         return None
     if result.returncode != 0:
         print(f"Error: {PARSERS[parser]} exited with status {result.returncode}. End of its "
-              f"output:\n{_output_tail(result.stdout)}\n{_manual_parser_route(parser)}")
+              f"output:\n{_output_tail(result)}\n{_manual_parser_route(parser)}")
         return None
     root = os.path.realpath(parsed)
     found = [os.path.join(dirpath, name)
@@ -4028,7 +4069,7 @@ def main():
                 def selection_source():
                     return _markdown_selection(markdown_copy, input_file, scratch, identity, front_title)
 
-            elif os.path.exists(input_md):
+            elif _has_cached_markdown(input_md):
                 print("Skipping Markdown import - input.md already exists")
             elif not import_markdown_input(markdown_copy, input_md, temp_dir, original=input_file):
                 sys.exit(1)
@@ -4042,7 +4083,7 @@ def main():
 
         elif parser_name:
             conversion_method = MARKDOWN_CONVERSION_METHOD
-            if os.path.exists(input_md):
+            if _has_cached_markdown(input_md):
                 print("Skipping PDF parsing - input.md already exists")
                 metadata = _config_metadata(temp_dir)
             else:
@@ -4103,20 +4144,20 @@ def main():
             # book's title and author in config.txt.
             create_config_file(temp_dir, input_file, args.ilang, target_lang, metadata)
 
-        if use_cached_html:
+        if use_cached_html and not selected:
             _abort_on_strip_cache_conflict(
                 _check_strip_page_numbers_cache_conflict(page_number_flag, temp_dir, input_md),
                 temp_dir,
             )
-            full_epub = file_ext == ".epub" and not selected
+            full_epub = file_ext == ".epub"
             has_manifest = os.path.lexists(os.path.join(temp_dir, "manifest.json"))
             options = dict(strip_page_numbers=args.strip_page_numbers, detect_page_numbers=detect_page_numbers)
-            if os.path.exists(input_md):
+            if _has_cached_markdown(input_md):
                 print("Skipping HTML to Markdown conversion - input.md already exists")
             elif full_epub and has_manifest:
                 _restore_full_epub(temp_dir, input_md, legacy=identity["version"] == _FINGERPRINT_VERSION,
                                    **options)
-            elif not selected and not convert_html_to_markdown(
+            elif not convert_html_to_markdown(
                     os.path.join(temp_dir, "input.html"), input_md, input_extension=file_ext, **options):
                 sys.exit(1)
 
