@@ -51,6 +51,19 @@ def check_chapter_position(browser, folder):
         assert page.locator('#c4').is_visible() and not page.locator('#c3').is_visible()
         page.close()
 
+    # With normal motion preferences a long native scroll can still be in
+    # progress when the reader immediately selects the second menu button.
+    for target in ('c3', 'c2'):
+        page = open_book(path, 1100)
+        page.emulate_media(reduced_motion='no-preference')
+        if target == 'c2':
+            page.evaluate("scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
+        choose(page, f'a[href="#{target}"]')
+        choose(page, '.tb-one')
+        heading = page.locator(f'#{target}:target')
+        assert heading.is_visible() and 0 <= heading.bounding_box()['y'] < page.viewport_size['height']
+        page.close()
+
     page = open_book(path, 1100)
     page.evaluate('scrollTo(0, document.documentElement.scrollHeight)')
     row = page.evaluate("""() => [...document.querySelectorAll('.pair')].find(

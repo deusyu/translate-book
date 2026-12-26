@@ -300,6 +300,13 @@
         const link = e.target.closest('a[href^="#"]');
         if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey ||
                 e.shiftKey || e.altKey || link.hasAttribute('download') || link.target) return;
+        // A long smooth scroll can outlast the next click in the contents.
+        // Let the browser handle this jump instantly, including its history.
+        if (!paged && sidebar.contains(link)) {
+            const root = document.documentElement;
+            root.style.scrollBehavior = 'auto';
+            requestAnimationFrame(() => root.style.removeProperty('scroll-behavior'));
+        }
         const turning = !!link.closest('.tb-turn');
         if (paged && link.hash === location.hash) {
             // Selecting the same fragment produces no hashchange.
