@@ -76,6 +76,15 @@ dimensions in reader styles. Zero, intrinsic sizing and proportional layout
 Add a token for any new fixed measurement and explain the need here. Keep
 language fonts in the existing language configuration.
 
+When a book has at least two usable chapter starts, the HTML readers offer
+continuous and chapter reading at the top and in the contents panel. The
+chapter controls use the existing touch targets, type and paper palette.
+Keep the active entry visible in the contents, and use the same previous,
+contents and next controls above and below the chapter. On narrow screens
+use shorter direction labels and retain each destination in the accessible
+name. Hide other chapters only on screen. Preserve paired rows, links and
+the full manuscript for printing or reading without JavaScript.
+
 The optional HTML figure overlay uses `leading-diagram` for one or two lines
 of tightly set labels inside a measured image region. Positions, font size and
 background follow the original pixels. Keep ordinary reading controls and the

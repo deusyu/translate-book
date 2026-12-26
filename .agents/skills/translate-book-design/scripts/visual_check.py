@@ -238,6 +238,8 @@ def inspect(browser, folder, name, failures):
         else:
             errors.append("expected exactly one label toggle")
         if name != "book_doc":
+            if page.locator(".tb-one").count():
+                errors.append("a single chapter must retain the continuous reader")
             try:
                 check_toc(page, mobile, dual and width >= 1100, capture, errors)
             except BrowserTimeout as exc:
@@ -377,6 +379,117 @@ def check_overlay(browser, folder):
     page.close()
 
 
+def check_chapters(browser, folder):
+    """Exercise real Pandoc fragments, paired rows, endnotes and both TOC layouts."""
+    dest = folder / "chapters"
+    dest.mkdir()
+    source = """# Part I
+
+## Chapter 1
+
+A note.[^a] [Part two](#two).
+
+[^a]: Read the reference.
+
+# Part II
+
+An introduction to the second part.
+
+## Chapter 2 {#two}
+
+### Details {#details}
+
+""" + "A paragraph with enough text to scroll on a small screen.\n\n" * 24 + """## Chapter 3
+
+The end.
+"""
+    def translate(text):
+        return (text.replace('Part II', '第二卷').replace('Part I', '第一卷')
+              .replace('Chapter 1', '第一章').replace('Chapter 2', '第二章')
+              .replace('Chapter 3', '第三章 书中一个非常长的标题，检查换章时的边界和小屏幕')
+              .replace('Details', '细节').replace('A note.', '一条注释。')
+              .replace('Read the reference.', '参见参考文献。').replace('Part two', '下卷')
+              .replace('An introduction to the second part.', '第二卷的导言。')
+              .replace('A paragraph with enough text to scroll on a small screen.', '这里是一段可以滚动阅读的正文。')
+              .replace('The end.', '全书完。'))
+    md = dest / 'input.md'
+    md.write_text(source, encoding='utf-8')
+    assert convert._do_split_and_manifest(str(dest), str(md), 100000, bilingual=True) > 1
+    for chunk in dest.glob('chunk*.md'):
+        (dest / ('output_' + chunk.name)).write_text(translate(chunk.read_text(encoding='utf-8')), encoding='utf-8')
+    (dest / 'config.txt').write_text('input_lang=en\noutput_lang=zh\n', encoding='utf-8')
+    lang = build.get_lang_config('zh')
+    assert build.merge_markdown_files(dest)
+    assert build.convert_md_to_html(dest, '按章阅读', lang) and build.add_toc(dest)
+    assert build.build_bilingual_page(dest, '按章阅读', lang, source_lang='en')[0] == build.FORMAT_OK
+    for book in ('book', 'book_bilingual'):
+        url = (dest / (book + '.html')).as_uri()
+        dual = book == 'book_bilingual'
+        for width in (320, 390, 480, 481, 768, 769, 1099, 1100, 1440):
+            page = browser.new_page(offline=True, reduced_motion='reduce', viewport={'width': width, 'height': 844})
+            page.set_default_timeout(3500)
+            if width == 320:
+                page.add_init_script("Object.defineProperty(window,'localStorage',{get(){throw Error('off')}})")
+            page.goto(url)
+            find = page.locator
+            assert find('main h2:visible').count() == (6 if dual else 3)
+            find('main .tb-one').press('Enter')
+            assert not find('.tb-prev:visible').count()
+            assert find('main h2:visible').count() == (2 if dual else 1)
+            assert not find('main').get_by_text('第二卷', exact=True).is_visible()
+            find('.tb-next').last.press('Enter')
+            page.wait_for_selector('main h3:visible')
+            assert find('main').get_by_text('第二卷', exact=True).is_visible()
+            assert find('main .tb-count').first.text_content() == '2 / 3'
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth && scrollY === 0')
+            if width in (390, 768, 1440):
+                capture_page(page, folder / f'{book}-{width}-chapter.png')
+            find('.tb-contents').first.click()
+            assert find('a[aria-current]').text_content() == '第二章'
+            if width in (390, 1440):
+                capture_page(page, folder / f'{book}-{width}-chapter-toc.png')
+            find('#tocSidebar .tb-all').click()
+            assert page.evaluate('scrollY > 0')
+            find('#tocToggle').click()
+            find('#tocSidebar .tb-one').click()
+            assert find('main h3').last.is_visible(), (book, width, 'lost chapter when switching modes')
+            find('.tb-next').last.press('Enter')
+            page.wait_for_selector('.tb-next:visible', state='detached')
+            find('#tocToggle').click()
+            find('#tocSidebar').get_by_text('细节', exact=True).click()
+            page.wait_for_selector('main h3:visible')
+            if dual and width >= 1100:
+                page.keyboard.press('Escape')
+            assert page.evaluate('document.querySelector(":target").getBoundingClientRect().top < innerHeight')
+            if width == 390:
+                page.evaluate('scrollBy(0, 240)')
+                y = page.evaluate('scrollY')
+                page.reload()
+                assert abs(page.evaluate('scrollY') - y) < 2
+                assert find('main h3').last.is_visible()
+                page.add_style_tag(content='html {font-size:200%}')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.evaluate('scrollTo(0,0)')
+                capture_page(page, folder / f'{book}-390-chapter-large.png')
+            if width == 1440:
+                page.go_back()
+                page.wait_for_selector('.tb-next:visible', state='detached')
+                page.go_forward()
+                page.wait_for_selector('main h3:visible')
+                find('.tb-prev').first.click()
+                find('main a[role="doc-noteref"]').last.click()
+                find('main a[role="doc-backlink"]:visible').last.click()
+                page.wait_for_selector('main a[role="doc-noteref"]:visible')
+            page.emulate_media(media='print')
+            assert not find('.tb-reader:visible,.tb-turn:visible').count()
+            assert find('main h2:visible').count() == (6 if dual else 3)
+            page.close()
+        page = browser.new_page(offline=True, java_script_enabled=False)
+        page.goto(url)
+        assert page.locator('main h2:visible').count() == (6 if dual else 3)
+        page.close()
+
+
 def main():
     if not build.check_pandoc_available():
         sys.exit("Pandoc must be on PATH to build the bilingual sample.")
@@ -391,6 +504,7 @@ def main():
         for name in ("book", "book_bilingual", "book_doc"):
             inspect(browser, folder, name, failures)
         check_overlay(browser, folder)
+        check_chapters(browser, folder)
         browser.close()
     if failures:
         sys.exit("\n".join(failures))

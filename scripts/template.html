@@ -8,6 +8,7 @@
         body { max-width: $tb-page$; }
 
 $reader_styles$
+$chapter_styles$
 
         body { font-family: $body_font$; }
         h1, h2, h3, h4, h5, h6, p, blockquote {
@@ -287,7 +288,7 @@ $reader_styles$
             toggle.setAttribute('aria-expanded', 'true');
             document.body.classList.add('toc-open');
             syncPanel();
-            sidebar.querySelector('a').focus();
+            (sidebar.querySelector('a[aria-current]') || sidebar.querySelector('li:not([hidden]) > a')).focus();
         }
 
         function closeToc() {
@@ -311,10 +312,13 @@ $reader_styles$
             if (e.target.closest('a') && content.inert) closeToc();
         });
         document.addEventListener('click', function(e) {
-            if (sidebar.classList.contains('active') && !sidebar.contains(e.target) && !toggle.contains(e.target)) {
+            if (sidebar.classList.contains('active') && !sidebar.contains(e.target) &&
+                !toggle.contains(e.target) && !e.target.closest('.tb-contents')) {
                 closeToc();
             }
         });
+
+$chapter_script$
     </script>
 </body>
 </html>

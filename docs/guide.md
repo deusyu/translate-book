@@ -286,6 +286,10 @@ The folder contains the HTML reader and the local files its pages use, including
 
 `build_outputs.json` records the reading copies. Its `assets` field lists the relative path, size and SHA-256 hash of each local media file. Use `--delete-outputs` only on the working directory. The script rejects a reading folder and leaves its contents intact.
 
+**Reading by chapter.** Both HTML readers open in continuous mode. When the outline has multiple chapter headings at the same level, choose **Chapters** at the top of the page or in the contents panel. Turn pages at either end of a chapter, or select a subsection in the contents to open its chapter. Both languages move together in the bilingual reader. Each reader still uses one HTML file.
+
+If the browser allows local storage, it remembers your mode and place for each file. Missing or inconsistent headings can affect chapter detection. Switch to **Continuous** to search the entire book. Printing and reading without JavaScript always show the full text.
+
 The table lists the working files in `{book_name}_temp/`. The converter removes the extension and replaces spaces and most punctuation with underscores. For example, `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/` and `三体_刘慈欣_translated/`.
 
 | File | Description |
