@@ -82,6 +82,14 @@ elif mode.startswith("signal:"):
     print("diagnostic before signal", file=sys.stderr, flush=True)
     os.kill(ancestor(int(level)), getattr(signal, "SIG" + name))
     time.sleep(300)
+elif mode == "hang-stopped":
+    def clean_up(signum, frame):
+        (root / "cleaned").touch()
+        sys.exit(1)
+    signal.signal(signal.SIGTERM, clean_up)
+    (root / "ready").touch()
+    os.kill(os.getpid(), signal.SIGSTOP)
+    time.sleep(300)
 elif mode == "cleanup-on-int":
     def clean_up(signum, frame):
         # Even during the grace period, the parent must drain both pipes.
@@ -262,6 +270,29 @@ class RunTreeTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_tree("cleanup-on-int", wrapper=False, timeout=60, stop_signal=signal.SIGINT, stop_wait=30)
         self.assertTrue((self.root / "cleaned").is_file())
+
+    def test_a_stopped_publisher_is_resumed_to_handle_the_cleanup_request(self):
+        def attempt(calibre, timeout):
+            with self.assertRaises(calibre_runner.TimedOut):
+                self.run_tree("hang-stopped", calibre=calibre, timeout=timeout,
+                              stop_signal=signal.SIGTERM, stop_wait=5)
+            return calibre
+
+        _, calibre = until_ready(self.root, attempt, wrapper=False)
+        self.assertTrue(calibre.cleaned.is_file())
+
+    def test_a_signal_during_cleanup_keeps_both_diagnostic_tails(self):
+        end_group = calibre_runner._end_group
+
+        def interrupt(*args):
+            signal.raise_signal(signal.SIGINT)
+            end_group(*args)
+
+        with mock.patch.object(calibre_runner, "_end_group", side_effect=interrupt), \
+                self.assertRaises(KeyboardInterrupt) as raised:
+            self.run_tree("fail", timeout=60)
+        self.assertIn("Rendering 1 HTML files", raised.exception.stdout)
+        self.assertIn("Traceback: it broke", raised.exception.stderr)
 
     def test_a_signal_before_the_wait_begins_ends_the_tree_before_it_is_passed_on(self):
         # The signal arrives once the program runs, before run_tree() waits

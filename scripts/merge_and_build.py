@@ -1956,10 +1956,10 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
         publisher_timeout = timeout + PUBLISHER_OVERHEAD
         print(f"Making {output_ext} with Calibre (time limit: {timeout} seconds), "
               f"publisher time limit including setup: {publisher_timeout} seconds", flush=True)
-        # Interrupted, the publisher stops Calibre and removes its working
-        # directory itself; SIGKILL would leave both behind.
+        # Give the publisher time to stop its separate Calibre session.
+        # Background shells may ignore SIGINT even before Python starts.
         result = run_tree(cmd, publisher_timeout, env=publisher_environment(),
-                          stop_signal=signal.SIGINT, stop_wait=PUBLISHER_STOP_WAIT)
+                          stop_signal=signal.SIGTERM, stop_wait=PUBLISHER_STOP_WAIT)
     except TimedOut as e:
         print(f"Failed to generate {output_ext} (calibre_html_publish.py timed out after {e.timeout} seconds):")
         _print_publisher_output(e)

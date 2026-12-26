@@ -577,8 +577,10 @@ def main():
         sys.exit(1)
 
 if __name__ == '__main__':
-    # The build sends SIGINT to this session to request cleanup, including
-    # when a shell launched the build in the background with SIGINT ignored.
+    # Accept the build's cleanup request even if a shell started it with
+    # a signal ignored. run_tree installs its handlers for default signals.
+    if signal.getsignal(signal.SIGTERM) == signal.SIG_IGN:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
     if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
         signal.signal(signal.SIGINT, signal.default_int_handler)
     main()

@@ -2393,8 +2393,8 @@ class FormatResultTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--calibre") + 1], "/x/ebook-convert")
             self.assertEqual(timeout, 600 + merge_and_build.PUBLISHER_OVERHEAD)
             self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
-            # Interrupted, the publisher gets SIGINT and time to stop Calibre itself.
-            self.assertEqual(kwargs["stop_signal"], signal.SIGINT)
+            # A background shell can ignore SIGINT even before Python starts.
+            self.assertEqual(kwargs["stop_signal"], signal.SIGTERM)
             self.assertEqual(kwargs["stop_wait"], merge_and_build.PUBLISHER_STOP_WAIT)
 
     def test_without_calibre_each_format_that_has_to_be_made_is_skipped(self):

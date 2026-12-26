@@ -150,7 +150,7 @@ class _Signals:
 
 
 @contextlib.contextmanager
-def _signals():
+def _signals(out, err):
     """Install a _Signals for the signals whose handling is Python's default.
 
     On exit, a signal that arrived without raising is raised, in place of
@@ -165,19 +165,23 @@ def _signals():
             default = signal.default_int_handler if signum == signal.SIGINT else signal.SIG_DFL
             if signal.getsignal(signum) is default:
                 saved[signum] = signal.signal(signum, signals)
-    passing_signal = False
+    interrupted = None
     try:
         yield signals
-    except (KeyboardInterrupt, Terminated):
-        passing_signal = True
-        raise
+    except (KeyboardInterrupt, Terminated) as e:
+        interrupted = e
     finally:
         # SIGINT last: once it is Python's again, a Ctrl+C raises at once,
         # which would otherwise leave SIGTERM's and SIGHUP's still installed.
         for signum, handler in reversed(list(saved.items())):
             signal.signal(signum, handler)
-        if signals.arrived and not passing_signal:
-            raise _signal_exception(signals.arrived[0])
+        if signals.arrived and interrupted is None:
+            interrupted = _signal_exception(signals.arrived[0])
+        # This also covers signals deferred until after group cleanup.
+        if interrupted is not None:
+            interrupted.stdout = out[-LOG_BYTES:].decode("utf-8", errors="replace")
+            interrupted.stderr = err.decode("utf-8", errors="replace")
+            raise interrupted
 
 
 def _killpg(pgid, signum):
@@ -205,6 +209,9 @@ def _end_group(proc, pipes, abandoned, stop_signal, stop_wait):
     """
     if abandoned and stop_wait:
         _killpg(proc.pid, stop_signal)
+        # A suspended publisher cannot handle a pending termination request
+        # or stop its own Calibre session until it is allowed to run again.
+        _killpg(proc.pid, signal.SIGCONT)
         try:
             # The publisher may be writing diagnostics while it cleans up.
             _wait(proc, pipes, stop_wait)
@@ -265,7 +272,7 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
     if timeout is None or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
     out, err = bytearray(), bytearray()
-    with contextlib.ExitStack() as stack, selectors.DefaultSelector() as pipes, _signals() as signals:
+    with contextlib.ExitStack() as stack, selectors.DefaultSelector() as pipes, _signals(out, err) as signals:
         stdin = subprocess.DEVNULL
         if input_text is not None:
             # Never block writing a pipe to a tool that stopped reading stdin.
@@ -304,11 +311,9 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
                 if document and not timed_out:
                     raise ValueError("Pandoc output stream did not close")
                 break
-        stderr = err.decode("utf-8", errors="replace")
         if interrupted is not None:
-            interrupted.stdout = out[-LOG_BYTES:].decode("utf-8", errors="replace")
-            interrupted.stderr = stderr
             raise interrupted
+        stderr = err.decode("utf-8", errors="replace")
         if timed_out:
             raise TimedOut(timeout, out[-LOG_BYTES:].decode("utf-8", errors="replace"), stderr)
         stdout = out.decode("utf-8", errors="strict" if document and not proc.returncode else "replace")
