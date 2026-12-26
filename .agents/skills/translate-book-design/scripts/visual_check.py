@@ -23,6 +23,10 @@ import figure_text
 import merge_and_build as build
 from design_tokens import expand_tokens
 from figure_overlay import FigureOverlay
+from check_chapter_figures import check_chapter_figures
+from check_chapter_layout import check_chapter_layout
+from check_chapter_links import check_chapter_links
+from check_chapter_position import check_chapter_position
 
 
 def render_books(folder):
@@ -505,6 +509,10 @@ def main():
             inspect(browser, folder, name, failures)
         check_overlay(browser, folder)
         check_chapters(browser, folder)
+        check_chapter_figures(browser, folder)
+        check_chapter_layout(browser, folder)
+        check_chapter_links(browser, folder)
+        check_chapter_position(browser, folder)
         browser.close()
     if failures:
         sys.exit("\n".join(failures))

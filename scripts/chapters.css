@@ -19,6 +19,7 @@
         margin-bottom: $tb-space-6$;
     }
     .tb-paged .tb-reader { justify-content: space-between; margin-bottom: $tb-space-2$; }
+    .tb-reader > .tb-modes { flex-wrap: wrap; }
     .tb-running-title { display: none; }
     .tb-paged .tb-running-title { display: block; flex: 1 1 $tb-rail$; font-weight: 600; }
     .tb-modes {
@@ -46,7 +47,8 @@
     .tb-modes button[aria-pressed="false"]:hover { color: $tb-accent$; }
     .tb-paged > .tb-turn {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        container-type: inline-size;
+        grid-template-columns: minmax($tb-touch$, 1fr) auto minmax($tb-touch$, 1fr);
         gap: $tb-space-2$;
         align-items: center;
         padding: $tb-space-2$ 0;
@@ -89,7 +91,17 @@
     .tb-modes button { padding-inline: $tb-space-2$; }
     .tb-turn a:not([hidden]) { gap: $tb-space-1$; }
     .tb-turn a .tb-short { display: block; white-space: normal; }
-    .tb-paged > .tb-turn { gap: $tb-space-1$; }
+    .tb-paged > .tb-turn {
+        grid-template-columns: minmax($tb-touch$, 1fr) fit-content(35%) minmax($tb-touch$, 1fr);
+        gap: $tb-space-1$;
+    }
     .tb-turn, .tb-modes { font-size: $tb-type-small$; }
     .tb-contents { flex-direction: column; justify-content: center; gap: 0; min-width: $tb-touch$; padding: 0; }
+}
+
+@container (width < $tb-chapter-reflow$) {
+    .tb-turn > * { grid-column: 1 / -1; }
+    .tb-turn .tb-contents { flex-wrap: wrap; justify-content: center; }
+    .tb-turn .tb-long { display: none; }
+    .tb-turn a .tb-short { display: block; white-space: normal; }
 }

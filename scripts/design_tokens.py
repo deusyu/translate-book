@@ -56,6 +56,7 @@ TOKENS = {
     "panel-medium": "280px",
     "panel-small": "256px",
     "compact": "480px",
+    "chapter-reflow": "18rem",
     "stack": f"{STACK_LIMIT}px",
     "columns": f"{STACK_LIMIT + 1}px",
     "side": "1100px",

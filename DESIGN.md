@@ -82,8 +82,11 @@ chapter controls use the existing touch targets, type and paper palette.
 Keep the active entry visible in the contents, and use the same previous,
 contents and next controls above and below the chapter. On narrow screens
 use shorter direction labels and retain each destination in the accessible
-name. Hide other chapters only on screen. Preserve paired rows, links and
-the full manuscript for printing or reading without JavaScript.
+name. The `chapter-reflow` threshold reserves 18 rem for a row of three
+controls. Measure the available width in rem so larger text can trigger
+stacking even on wide screens. Hide other chapters only on screen. Preserve
+paired rows, links and the full manuscript for printing or reading without
+JavaScript.
 
 The optional HTML figure overlay uses `leading-diagram` for one or two lines
 of tightly set labels inside a measured image region. Positions, font size and

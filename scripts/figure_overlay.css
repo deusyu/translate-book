@@ -30,11 +30,11 @@
     padding: 0 $tb-space-3$;
 }
 .tb-controls a { text-underline-offset: $tb-space-1$; }
-.tb-controls button:hover, .tb-modes { background: $tb-muted$; }
-.tb-modes { padding: $tb-space-1$; border-radius: $tb-radius-block$; }
+.tb-controls button:hover, .tb-figure-modes { background: $tb-muted$; }
+.tb-figure-modes { padding: $tb-space-1$; border-radius: $tb-radius-block$; }
 .tb-controls [hidden] { display: none; }
-.tb-modes button { color: $tb-secondary$; }
-.tb-modes [aria-pressed="true"] {
+.tb-figure-modes button { color: $tb-secondary$; }
+.tb-figure-modes [aria-pressed="true"] {
     color: $tb-accent$;
     background: $tb-paper$;
     box-shadow: $tb-shadow$;

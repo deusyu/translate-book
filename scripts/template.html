@@ -277,27 +277,39 @@ $chapter_styles$
                             getComputedStyle(overlay).display !== 'none';
         }
 
-        function toggleToc() {
+        let tocOpener = toggle;
+        let preservePosition = change => change();
+        function setExpanded(open) {
+            for (const button of [toggle, ...content.querySelectorAll('.tb-contents')]) {
+                button.setAttribute('aria-expanded', String(open));
+            }
+            syncPanel();
+        }
+
+        function toggleToc(opener = toggle) {
             if (sidebar.classList.contains('active')) {
                 closeToc();
                 return;
             }
-            sidebar.classList.add('active');
-            overlay.classList.add('active');
-            toggle.classList.add('active');
-            toggle.setAttribute('aria-expanded', 'true');
-            document.body.classList.add('toc-open');
-            syncPanel();
+            tocOpener = opener;
+            preservePosition(() => {
+                sidebar.classList.add('active');
+                overlay.classList.add('active');
+                toggle.classList.add('active');
+                document.body.classList.add('toc-open');
+                setExpanded(true);
+            });
             (sidebar.querySelector('a[aria-current]') || sidebar.querySelector('li:not([hidden]) > a')).focus();
         }
 
         function closeToc() {
-            sidebar.classList.remove('active');
-            overlay.classList.remove('active');
-            toggle.classList.remove('active');
-            toggle.setAttribute('aria-expanded', 'false');
-            document.body.classList.remove('toc-open');
-            syncPanel();
+            preservePosition(() => {
+                sidebar.classList.remove('active');
+                overlay.classList.remove('active');
+                toggle.classList.remove('active');
+                document.body.classList.remove('toc-open');
+                setExpanded(false);
+            });
         }
 
         toggle.hidden = !sidebar.querySelector('a');
@@ -305,7 +317,7 @@ $chapter_styles$
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && sidebar.classList.contains('active')) {
                 closeToc();
-                toggle.focus({preventScroll: true});
+                tocOpener.focus({preventScroll: true});
             }
         });
         sidebar.addEventListener('click', function(e) {

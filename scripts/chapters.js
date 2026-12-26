@@ -68,9 +68,20 @@
         }
     }
     for (const {link, label} of chapters) link.textContent = label;
-    // A part heading and its introduction belong to the first chapter of
-    // that part, never to the end of the previous one.
     const level = headingOf(blocks[chapters[0].start]).tagName;
+    if (chapters[0].start > first) {
+        for (const link of sidebar.querySelectorAll('a')) {
+            const start = blockOf(document.getElementById(link.getAttribute('href').slice(1)));
+            const label = clean(link);
+            if (start >= first && start < chapters[0].start && label !== title &&
+                    /^(preface|foreword|introduction|序|前言|序言|导言|導言|はじめに)$/i.test(label)) {
+                chapters.unshift({start, link, label});
+                break;
+            }
+        }
+    }
+    // Assign each part introduction after finding the preface, so the first
+    // part stays with its first chapter too.
     if (level !== 'H1') {
         for (let n = chapters.length - 1; n > 0; n--) {
             for (let i = chapters[n - 1].start + 1; i < chapters[n].start; i++) {
@@ -81,14 +92,6 @@
                 }
             }
         }
-    }
-    if (chapters[0].start > first) {
-        const link = Array.from(sidebar.querySelectorAll('a')).find(a => {
-            const i = blockOf(document.getElementById(a.getAttribute('href').slice(1)));
-            return i >= first && i < chapters[0].start && clean(a) !== title &&
-                /^(preface|foreword|introduction|序|前言|序言|导言|導言|はじめに)$/i.test(clean(a));
-        });
-        if (link) chapters.unshift({start: first, link, label: clean(link)});
     }
     chapters[0].start = first;
     const owner = [];
@@ -126,7 +129,9 @@
     function navigation() {
         const nav = element('nav', 'tb-turn');
         nav.setAttribute('aria-label', chapter);
-        const center = button('tb-contents', toc.textContent, toggleToc);
+        const center = button('tb-contents', toc.textContent, e => toggleToc(e.currentTarget));
+        center.setAttribute('aria-controls', sidebar.id);
+        center.setAttribute('aria-expanded', 'false');
         center.append(element('span', 'tb-count'));
         nav.append(element('a', 'tb-prev'), center, element('a', 'tb-next'));
         return nav;
@@ -156,7 +161,13 @@
             blocks[i].classList.toggle('tb-away', single && owner[i] !== page);
         }
         for (const {link} of chapters) link.removeAttribute('aria-current');
-        if (single) chapters[page].link.setAttribute('aria-current', 'location');
+        if (single) {
+            const current = chapters[page].link;
+            current.setAttribute('aria-current', 'location');
+            if (sidebar.classList.contains('active')) {
+                current.scrollIntoView({block: 'nearest', behavior: 'instant'});
+            }
+        }
         for (const nav of [top, bottom]) {
             direction(nav.firstChild, chapters[page - 1], prev);
             direction(nav.lastChild, chapters[page + 1], next);
@@ -166,12 +177,25 @@
 
     // Store a paragraph and its offset, since an absolute scroll position
     // changes when the chapters above it disappear or text reflows.
+    let restored;
     function position() {
+        // A short final section may never reach the top in continuous mode.
+        // Keep its logical position until the reader actually scrolls.
+        if (restored && restored.y === scrollY) return restored.pos;
         let lo = paged ? chapters[active].start : first;
         let hi = paged && chapters[active + 1] ? chapters[active + 1].start : blocks.length;
         if (!scrollY) return {i: lo, offset: null};
-        // Scroll positions are rounded to pixels. A chapter may begin a
-        // fraction below the viewport edge, after its predecessor has ended.
+        // Native navigation leaves scroll-margin above a bilingual row, so
+        // the previous row can still have a few pixels in the viewport.
+        const target = document.querySelector(':target');
+        const i = blockOf(target);
+        if (i >= lo && i < hi) {
+            const top = target.getBoundingClientRect().top;
+            if (top >= -1 && (top <= parseFloat(getComputedStyle(target).scrollMarginTop) + 1 ||
+                    scrollY + innerHeight >= document.documentElement.scrollHeight - 1)) {
+                return {i, offset: blocks[i].getBoundingClientRect().top};
+            }
+        }
         hi--;
         while (lo < hi) {
             const mid = Math.floor((lo + hi) / 2);
@@ -183,6 +207,22 @@
     function restore(pos) {
         const y = pos.offset === null ? 0 : scrollY + blocks[pos.i].getBoundingClientRect().top - pos.offset;
         window.scrollTo({top: y, behavior: 'instant'});
+        restored = {pos, y: scrollY};
+    }
+    window.addEventListener('scroll', () => {
+        if (restored && restored.y !== scrollY) restored = null;
+    }, {passive: true});
+    // A docked contents panel changes line wrapping *before* its mode
+    // buttons can be used. Capture the paragraph at the old width.
+    preservePosition = change => {
+        const width = content.clientWidth;
+        const pos = position();
+        change();
+        if (content.clientWidth !== width) restore(pos);
+    };
+    function valid(pos) {
+        return pos && Number.isInteger(pos.i) && blocks[pos.i] &&
+                (pos.offset === null || Number.isFinite(pos.offset));
     }
     const key = 'tb-reading:' + location.pathname + ':' + title;
     function save() {
@@ -190,53 +230,87 @@
         catch (_) { /* Local files and private windows may deny storage. */ }
     }
     function switchMode(single) {
-        const pos = position();
+        const pos = {...position()};
         if (paged && active && !single && pos.offset === null) pos.offset = 0;
         const fromPanel = sidebar.classList.contains('active');
         if (fromPanel) closeToc();
         show(owner[pos.i], single);
         restore(pos);
+        remember();
         if (fromPanel) toggle.focus({preventScroll: true});
         save();
     }
 
-    // Resolve the actual target, including a subheading, a footnote or a
-    // backlink in either language. Native fragments retain back/forward.
-    function follow() {
-        let target;
-        try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); }
-        catch (_) { return; }
+    // Keep native fragment navigation (including :target). A history entry
+    // can have an empty or stale hash when the reader scrolled before turning.
+    function remember() {
+        try { history.replaceState({...history.state, tbPosition: position()}, ''); }
+        catch (_) { /* Navigation still works without history state. */ }
+    }
+    function follow(turning, pos) {
+        restored = null;
+        if (!paged) return;
+        if (valid(pos)) {
+            show(owner[pos.i], true);
+            restore(pos);
+            return;
+        }
+        const id = location.hash.slice(1);
+        let target = document.querySelector(':target') || document.getElementById(id);
+        if (!target && id) {
+            try { target = document.getElementById(decodeURIComponent(id)); }
+            catch (_) { return; }
+        }
         const i = blockOf(target);
-        if (!paged || (location.hash && i === undefined)) return;
+        if (id && i === undefined) return;
         const page = owner[i] || 0;
-        const turning = document.activeElement.closest('.tb-turn');
         if (page !== active) show(page, true);
-        if (!target || (header && header.contains(target)) ||
-                blocks[i].id === chapters[page].link.getAttribute('href').slice(1)) {
+        // Turning includes a part's introduction. A direct link always
+        // points to its named heading, even far below that introduction.
+        if (turning || !target || (header && header.contains(target))) {
             window.scrollTo({top: 0, behavior: 'instant'});
-            if (turning) top.querySelector('.tb-contents').focus({preventScroll: true});
+            if (turning) {
+                top.querySelector('.tb-contents').focus({preventScroll: true});
+                remember();
+            }
         } else {
             target.scrollIntoView({behavior: 'instant'});
         }
     }
     let saved;
     try { saved = JSON.parse(localStorage.getItem(key)); } catch (_) {}
-    if (!saved || !Number.isInteger(saved.i) || !blocks[saved.i] ||
-            !(saved.offset === null || Number.isFinite(saved.offset))) saved = null;
+    if (!valid(saved)) saved = null;
     show(saved ? owner[saved.i] : 0, !!saved && saved.paged === true);
     const reloading = performance.getEntriesByType('navigation')[0]?.type === 'reload';
     if (saved && (!location.hash || (reloading && saved.hash === location.hash))) {
-        try { history.scrollRestoration = 'manual'; } catch (_) {}
-        window.addEventListener('load', () => restore(saved), {once: true});
+        const previous = history.scrollRestoration;
+        history.scrollRestoration = 'manual';
+        window.addEventListener('load', () => {
+            restore(saved);
+            history.scrollRestoration = previous;
+        }, {once: true});
     } else if (location.hash) follow();
-    window.addEventListener('hashchange', follow);
-    // Selecting the current fragment a second time produces no hashchange.
+    // Capture the activation before the browser moves keyboard focus.
+    let turnHash;
+    window.addEventListener('hashchange', () => {
+        follow(turnHash === location.hash, history.state?.tbPosition);
+        turnHash = null;
+    });
     document.addEventListener('click', e => {
         const link = e.target.closest('a[href^="#"]');
-        if (paged && link && link.hash === location.hash && !e.defaultPrevented &&
-                !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey ||
+                e.shiftKey || e.altKey || link.hasAttribute('download') || link.target) return;
+        const turning = !!link.closest('.tb-turn');
+        if (paged && link.hash === location.hash) {
+            // Selecting the same fragment produces no hashchange.
             e.preventDefault();
-            follow();
+            follow(turning);
+        } else if (link.hash !== location.hash) {
+            // Reaching the top turn control can itself scroll the page.
+            // Retain the paragraph saved when we entered this chapter.
+            const entry = history.state?.tbPosition;
+            if (!turning || scrollY || !valid(entry) || owner[entry.i] !== active) remember();
+            turnHash = turning ? link.hash : null;
         }
     });
     window.addEventListener('pagehide', save);
