@@ -2,6 +2,19 @@
   "schema": 1,
   "releases": [
     {
+      "tag": "v2.6.0",
+      "date": "2026-12-26",
+      "zh": [
+        "手机阅读时，目录不再挡字",
+        "新生成的单语和双语阅读页将小屏目录按钮移到底栏，PDF 表格里的长文本也能自动换行。导入 Markdown 时能更准确地区分代码和章节标题，段内换行拆开的词组也能匹配术语表。"
+      ],
+      "en": [
+        "The contents button stays out of the way",
+        "New single-language and bilingual readers put the contents button in a bottom bar on small screens, and long text wraps in PDF tables. Markdown imports better distinguish code from chapter headings, and the glossary recognizes phrases split across lines within a paragraph."
+      ],
+      "milestone": false
+    },
+    {
       "tag": "v2.5.0",
       "date": "2026-12-24",
       "zh": [
