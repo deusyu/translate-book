@@ -2432,8 +2432,16 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
             candidate = f"{base}-{n}{ext}"
         if candidate not in stored:
             os.makedirs(images_dir, exist_ok=True)
-            with open(os.path.join(images_dir, candidate), 'wb' if assets is None else 'xb') as out:
-                out.write(data)
+            if not stat.S_ISDIR(os.lstat(images_dir).st_mode):
+                raise ValueError(f"Invalid Markdown image directory: {images_dir}")
+            target = os.path.join(images_dir, candidate)
+            # An interrupted import can leave images before input.md is ready.
+            # Resume only with the same bytes and never replace a user's edits.
+            if assets is None and os.path.lexists(target):
+                if not stat.S_ISREG(os.lstat(target).st_mode) or file_hash(target) != digest:
+                    raise ValueError(f"Conflicting Markdown image: {target}. Use another temp_root.")
+            else:
+                _write_chunk(target, data)
             stored[candidate] = digest
         return f"images/{candidate}"
 
@@ -3255,11 +3263,12 @@ def _split_selected(temp_dir, input_md, selection, numbered, previous=None, sour
         raise ValueError(f"Rebuilt {format_name} selection differs. Use another temp_root.")
     if images:
         missing_preserved_images(temp_dir, plan)  # check for conflicts before writing
-    if os.path.lexists(input_md):
-        if not stat.S_ISREG(os.lstat(input_md).st_mode) or file_hash(input_md) != digest:
-            raise ValueError(f"Cached input.md differs from this {format_name} conversion. Use another temp_root.")
-    else:
+    if not os.path.lexists(input_md):
         _write_chunk(input_md, data)
+    elif not _has_cached_markdown(input_md):
+        _write_chunk(input_md, data, replace=True)
+    elif file_hash(input_md) != digest:
+        raise ValueError(f"Cached input.md differs from this {format_name} conversion. Use another temp_root.")
     if images:
         _save_selection_images(temp_dir, images, format_name)
     return files, marked, plan
@@ -3511,7 +3520,7 @@ def _do_split_and_manifest(temp_dir, input_md, chunk_size, bilingual=False, sele
 
 
 def _has_cached_markdown(input_md):
-    """Retry a blank whole-book conversion only if it never reached the split."""
+    """Retry a blank conversion only if it never reached the split."""
     if not os.path.lexists(input_md):
         return False
     if not stat.S_ISREG(os.lstat(input_md).st_mode):

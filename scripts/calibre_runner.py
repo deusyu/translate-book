@@ -320,6 +320,12 @@ def _pandoc_path():
         bundled = os.path.join(os.path.dirname(spec.origin), "files", "pandoc")
         if os.path.lexists(bundled):
             return bundled
+    # which skips broken symlinks. If there is no working alternative,
+    # let exec diagnose the broken installation with its actual path.
+    for directory in os.get_exec_path():
+        candidate = os.path.join(directory or os.curdir, "pandoc")
+        if os.path.lexists(candidate):
+            return candidate
     return None
 
 

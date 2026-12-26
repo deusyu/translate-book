@@ -1727,6 +1727,50 @@ class MarkdownCacheTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(md.read_bytes(), source.read_bytes())
 
+    def test_blank_cache_retry_keeps_changed_images_and_reuses_matching_ones(self):
+        source = self.root / "illustrated.md"
+        source.write_text("![Image](a.png)\n")
+        (self.root / "a.png").write_bytes(b"source")
+        cache = self.root / "illustrated_temp"
+        image = cache / "images" / "a.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"user edit")
+        (cache / convert.SOURCE_FINGERPRINT_FILE).write_text(json.dumps(convert.run_identity(source, "zh")))
+        md = cache / "input.md"
+        md.write_bytes(b"")
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("a.png", result.stdout)
+        self.assertEqual(image.read_bytes(), b"user edit")
+        self.assertEqual(md.read_bytes(), b"")
+        self.assertFalse((cache / "manifest.json").exists())
+        image.write_bytes(b"source")
+        os.utime(image, (100, 100))
+        result = process_guard.run_script("convert.py", source, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(image.stat().st_mtime, 100)
+        self.assertIn("images/a.png", md.read_text())
+
+    def test_markdown_import_does_not_write_through_image_links(self):
+        source = self.root / "illustrated.md"
+        source.write_text("![Image](a.png)\n")
+        (self.root / "a.png").write_bytes(b"source")
+        other = self.root / "other"
+        other.mkdir()
+        target = other / "a.png"
+        target.write_bytes(b"other")
+        images = self.cache / "images"
+        images.symlink_to(other)
+        with self.assertRaisesRegex(ValueError, "image directory"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        images.unlink()
+        images.mkdir()
+        (images / "a.png").symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Conflicting Markdown image"):
+            convert.import_markdown_input(source, self.md, self.cache)
+        self.assertEqual(target.read_bytes(), b"other")
+        self.assertFalse(self.md.exists())
+
     def test_interrupted_markdown_import_cannot_replace_a_previous_copy(self):
         source = self.root / "original.md"
         source.write_text("New text")

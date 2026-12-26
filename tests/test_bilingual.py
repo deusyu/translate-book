@@ -1318,6 +1318,13 @@ class BuildTests(unittest.TestCase):
         program.chmod(0o755)
         self.assertProbeFailed({"PATH": str(program.parent)}, str(program), os.strerror(errno.ENOENT))
 
+    def test_broken_pandoc_link_on_path_is_not_a_missing_installation(self):
+        write_temp(self.temp, TRICKY)
+        program = self.temp.parent / "pandoc"
+        program.symlink_to("removed-pandoc")
+        with mock.patch.dict(sys.modules, {"pypandoc": None}):
+            self.assertProbeFailed({"PATH": str(program.parent)}, str(program), os.strerror(errno.ENOENT))
+
     def test_nonzero_probe_reports_status_and_tool_diagnostic(self):
         write_temp(self.temp, TRICKY)
         program = self.temp.parent / "pandoc"
