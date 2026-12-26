@@ -10,7 +10,7 @@ from pathlib import Path
 import hashlib
 
 try:
-    from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
+    from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 except ImportError:
     sys.exit("Install Playwright in a development environment and run python -m playwright install chromium.")
 
@@ -186,6 +186,19 @@ def check_toc(page, mobile, side, capture, errors):
             errors.append("click outside did not dismiss the side panel")
 
 
+def capture_page(page, path):
+    """Retry one failed Chromium frame capture without reloading the page."""
+    try:
+        page.screenshot(path=path, animations="disabled")
+    except BrowserError as exc:
+        if "Protocol error (Page.captureScreenshot): Unable to capture screenshot" not in str(exc):
+            raise
+        print(f"Chromium could not capture {path.name}. Retrying after the next paint.", flush=True)
+        page.wait_for_function("""() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))""")
+        page.screenshot(path=path, animations="disabled")
+
+
 def inspect(browser, folder, name, failures):
     dual = name == "book_bilingual"
     for width, height in [(320, 640), (390, 844), (480, 840), (481, 840), (768, 1024), (769, 1024),
@@ -200,7 +213,7 @@ def inspect(browser, folder, name, failures):
 
         def capture(state):
             if width in (390, 768, 1440):
-                page.screenshot(path=folder / f"{name}-{width}-{state}.png", animations="disabled")
+                capture_page(page, folder / f"{name}-{width}-{state}.png")
 
         capture("reading")
         errors = page.evaluate(CHECK_PAGE, dual)
@@ -258,11 +271,11 @@ def inspect(browser, folder, name, failures):
         if width == 1440:
             page.set_viewport_size({"width": 816, "height": 1056})
             page.emulate_media(media="print")
-            page.screenshot(path=folder / f"{name}-print.png", animations="disabled")
+            capture_page(page, folder / f"{name}-print.png")
             if labels.count() != 7 or more.is_visible():
                 errors.append("print must show all labels without a button")
             page.locator(".figure-text").evaluate("el => el.scrollIntoView({block: 'center'})")
-            page.screenshot(path=folder / f"{name}-labels-print.png", animations="disabled")
+            capture_page(page, folder / f"{name}-labels-print.png")
             if name == "book_doc":
                 # Calibre can lose the body's inherited wrapping during PDF conversion.
                 page.evaluate("document.body.style.overflowWrap = 'normal'")
@@ -328,7 +341,7 @@ def check_overlay(browser, folder):
             assert page.locator('.tb-words span:visible').count() == 2, (name, width, 'expected two labels')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if width in (390, 768, 1440):
-                page.screenshot(path=folder / f'overlay-{name}-{width}.png')
+                capture_page(page, folder / f'overlay-{name}-{width}.png')
             page.locator('.tb-original').press('Enter')
             assert not page.locator('.tb-words').is_visible()
             page.locator('.tb-translated').press('Space')
@@ -347,7 +360,7 @@ def check_overlay(browser, folder):
                 page.emulate_media(media='print')
                 assert not page.locator('.tb-controls:visible, .tb-words:visible').count()
                 assert page.locator('tbody tr:visible').count() == 2
-                page.screenshot(path=folder / f'overlay-{name}-print.png')
+                capture_page(page, folder / f'overlay-{name}-print.png')
             page.close()
 
     # A repeated label can be missing even if every table row has a placement.
@@ -360,7 +373,7 @@ def check_overlay(browser, folder):
     assert not page.locator('.tb-words').is_visible()
     page.locator('.tb-translated').click()
     assert page.locator('.tb-words span:visible').count() == 2
-    page.screenshot(path=folder / 'overlay-repeated-390.png')
+    capture_page(page, folder / 'overlay-repeated-390.png')
     page.close()
 
 
