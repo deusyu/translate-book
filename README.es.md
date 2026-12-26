@@ -40,7 +40,7 @@ Usa translate-book para traducir alice-ch01.epub al español.
 Incluye una página HTML bilingüe con cada párrafo junto a su traducción.
 ```
 
-Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre `alice-ch01_temp/book_bilingual.html`.
+Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre en `alice-ch01_translated/` el archivo cuyo nombre termina en `_bilingual.html`.
 
 ### Compatibilidad
 

@@ -40,7 +40,7 @@ Use translate-book to translate alice-ch01.epub into Chinese.
 Include a bilingual HTML page with each paragraph next to its translation.
 ```
 
-Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open `alice-ch01_temp/book_bilingual.html`.
+Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open the file ending in `_bilingual.html` in `alice-ch01_translated/`.
 
 ### Compatibility
 

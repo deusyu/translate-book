@@ -39,7 +39,7 @@ npx skills add deusyu/translate-book
 用 translate-book 把 alice-ch01.epub 翻成中文，生成逐段双语对照网页。
 ```
 
-想要双语版，第一次就要告诉 Agent，这样拆书时才能标记每一段的位置。翻译完成后，打开 `alice-ch01_temp/book_bilingual.html` 就能对照阅读。
+想要双语版，第一次就要告诉 Agent，这样拆书时才能标记每一段的位置。翻译完成后，打开 `alice-ch01_translated/` 里以 `_bilingual.html` 结尾的文件 就能对照阅读。
 
 ### 兼容性
 

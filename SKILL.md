@@ -48,7 +48,7 @@ Determine the following from the user's message:
 - **temp_root**: Optional directory in which to create the temp directory
 - **epub_cover**: Optional cover image for EPUB output (JPEG, PNG, WebP or GIF)
 - **preserve_sections**: Sections to leave in the source language for PDF, EPUB, DOCX or Markdown input. Default to translating everything. Keep skipped sections in place with their extracted images. Never delete them.
-- **export_name**: Optional filename stem for user-facing output aliases
+- **export_name**: Optional filename stem for reading copies
 - **bilingual**: Whether to also make a page with the source and the translation side by side (default: `false`). Set it only when the user asks for a bilingual or parallel-text edition (for example 双语 or 对照); do not ask about it otherwise
 - **figure_text** — Translate text inside images only on explicit request. This controls Step 3.2. Leave it out of the conversion request.
 - **custom_instructions**: Any additional translation instructions from the user (optional). Only what the user asked for; leave it empty otherwise
@@ -918,12 +918,12 @@ python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --delete-
 It deletes the outputs (`book.html`, `book_doc.html`, `output.html`,
 `book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`, `figure_preview.html`) and export copies that earlier builds
 recorded in `<temp_dir>/build_outputs.json`, if they are unchanged since. It
-builds nothing, and keeps the chunks, translations and other intermediate
-files. Any other file under those names, such as an output of a version that
-kept no record or one edited since, it leaves and lists with the reason, and
-it exits with an error. Then tell the user which files were left and why, and
-go on only once they have deleted or moved those files and the command runs
-without an error. For any other error, fix what it names and run it again.
+builds nothing and keeps the chunks, translations, other intermediate files
+and separate reading folders. It leaves any edited or unrecorded files
+under those names in place, lists the reasons and exits with an error.
+Tell the user which files were left and why. Go on only once they have
+deleted or moved those files and the command runs without an error. For
+any other error, fix what it names and run it again.
 
 After that, or straight away on a first build, write these files with your
 file-writing tool. The build script reads them itself, so no book text
@@ -932,9 +932,8 @@ passes through the command (see "External Text and the Shell"):
 - `<temp_dir>/title.txt` — the translated title from Step 6
 - `<temp_dir>/export_name.txt` — the user's `export_name` if given, otherwise
   the translated title with characters that are invalid in file names
-  removed. The build adds copies of every output under this name (such as
-  `三体.epub`) next to the canonical `book.*` files, which the pipeline keeps
-  using internally. If the user wants no such copies, leave the file empty.
+  removed. This names the reading copies (such as `三体.epub`). Leave it empty
+  for the canonical names. The build keeps `book.*` in the temp directory.
 - `<temp_dir>/author.txt` — only to override the author in `config.txt`
 
 For the experimental overlay only, preview the first three distinct local
@@ -949,16 +948,35 @@ the overlay and tables alone. Wait for that choice unless they already asked
 to run automatically or to apply it to the whole book. If no figures qualify
 or Pillow is unavailable, explain why and use the ordinary build.
 
-To apply the overlay to the whole book, run this command.
+Run one of the following builds. By default, make a separate reading
+folder next to the temp directory.
+
+**Ordinary build**
 
 ```bash
-python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --figure-overlay
+python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --export-folder
 ```
 
-In all other cases run the ordinary build command:
+**Whole-book overlay** (only if selected above)
+
+```bash
+python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --figure-overlay --export-folder
+```
+
+If the user wants all copies to stay in the temp directory, use the
+corresponding command below instead. These commands add named copies
+only when every format is OK and `export_name.txt` has a name.
+
+**Ordinary build in the temp directory only**
 
 ```bash
 python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>"
+```
+
+**Whole-book overlay in the temp directory only**
+
+```bash
+python3 "{baseDir}/scripts/merge_and_build.py" --temp-dir "<temp_dir>" --figure-overlay
 ```
 
 Only the two HTML readers can switch between the original and translated
@@ -1022,17 +1040,32 @@ This produces in the temp directory:
 - `book.docx`, `book.epub`, `book.pdf` — format conversions (requires Calibre)
 - `book_bilingual.html` — only when `<temp_dir>/bilingual.json` exists: source and translation side by side (requires Pandoc)
 
+With `--export-folder`, each build creates a fresh folder. For example,
+`Alice_temp/` gives `Alice_translated/`, then `Alice_translated-2/` and so on.
+The folder contains the web page and, when marked OK, the bilingual page,
+DOCX, EPUB and PDF. Keep the pages with their local files, including images,
+`srcset` variants and embedded PDFs. These keep their original relative paths.
+`build_outputs.json` records the reading copies. Its `assets` field lists
+relative paths, sizes and SHA-256 hashes for the local media. Use
+`--delete-outputs` only on the working directory. The script refuses to
+delete files from a reading folder.
+The build exits with status 3 if a required local file is missing or
+unsafe, if a copy fails or if it cannot write this record. Report the
+error. The working files and earlier folders stay intact. No partial
+folder appears.
+
 The build ends with a list of format results. OK means this build made the
 format, or its file was already there and is not older than what it is made
 from. SKIPPED means the format had to be made and the program it needs is not
 installed (Calibre for DOCX, EPUB and PDF, Pandoc for the bilingual page), or
 the bilingual page has no chunks to be made from; the reason is printed next
-to it, and when every format is OK or SKIPPED the build exits 0. FAILED means
-the format could not be made: the reason is printed for it under "Cannot
-make" or "Failed to generate" (for a Calibre format, ending with the end of
-Calibre's output), and the build exits with status 3; the outputs that were
-made are complete. Report the failure with the lines the build printed
-(Step 8). Do not repeat a failed build in the same environment.
+to it. If every format is OK or SKIPPED and any requested export succeeds,
+the build exits 0. FAILED means the format could not be made. The script
+prints the reason under "Cannot make" or "Failed to generate" and includes
+the last lines of Calibre's output for Calibre formats. The build exits with
+status 3 even if it exported the successful formats. Report the failure with
+the lines the build printed (Step 8). Do not repeat a failed build in the
+same environment.
 
 In the macOS Codex sandbox, the build can print text books with Calibre's
 offscreen Qt renderer. If it prints that notice, tell the user pagination
@@ -1059,7 +1092,9 @@ that your runtime does not stop it first.
 
 Tell the user:
 
-- Where the output files are located
+- Where the output files are located. Lead with the path printed after
+  **Reading folder** by the final build. If it printed no such path,
+  point to the temp directory.
 - How many chunks were translated and how many stayed in the original language
 - For books with images, whether figure recognition ran. If requested, report
   new and reused transcriptions, SVG text, how many blocks were inserted,
@@ -1087,9 +1122,12 @@ Tell the user:
 
 Do not run `--cleanup` as part of this report. Offer it only after the user
 says they expect no more edits, and before running it, say what it deletes
-(see Step 7). Running the Step 7 build command with `--cleanup` added keeps
-the existing outputs and then deletes the intermediates; if any format fails,
-the script skips cleanup and keeps them.
+(see Step 7). For cleanup alone, add `--cleanup` to the matching Step 7
+command for the temp directory only. Without `--export-folder` or
+`--export-name`, cleanup ignores `export_name.txt`, so it creates no new
+reading folder or named copies and leaves existing copies untouched. If any
+format is SKIPPED or FAILED, the script skips cleanup and keeps the
+intermediates.
 
 ### 9. Spot Fixes After the Build
 

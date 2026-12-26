@@ -40,7 +40,7 @@ Speichere [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) in deinem Arb
 Erstelle auch eine zweisprachige HTML-Seite, auf der neben jedem Absatz des Originals die Übersetzung steht.
 ```
 
-Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung `alice-ch01_temp/book_bilingual.html`.
+Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung im Ordner `alice-ch01_translated/` die Datei, deren Name auf `_bilingual.html` endet.
 
 ### Kompatibilität
 

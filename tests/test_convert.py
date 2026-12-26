@@ -2689,6 +2689,45 @@ class ImportMarkdownTests(unittest.TestCase):
                 ["_page_0_Picture_1.jpeg", "c.png", "page_1_table_2.jpg"],
             )
 
+    def test_localizes_srcset_candidates_and_embedded_pdf(self):
+        import base64
+
+        payload = base64.b64encode(PNG_BYTES).decode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            md = self._source(
+                tmp,
+                '<picture><source srcset="figs/wide%20map.png 800w, https://example.org/map.png 1600w">\n'
+                f'<img src="figs/map.png" srcset="data:image/png;base64,{payload} 1x, figs/large.png 2x">\n'
+                '</picture>\n<embed src="figs/chart.pdf">\n',
+                files=[("figs/wide map.png", b"wide"), ("figs/map.png", b"fallback"),
+                       ("figs/large.png", b"large"), ("figs/chart.pdf", b"pdf")],
+            )
+            cache = Path(tmp) / "book_temp"
+            text = convert.import_markdown(str(md), str(cache))
+            self.assertEqual(
+                text,
+                '<picture><source srcset="images/wide%20map.png 800w, https://example.org/map.png 1600w">\n'
+                '<img src="images/map.png" srcset="images/embedded-0001.png 1x, images/large.png 2x">\n'
+                '</picture>\n<embed src="images/chart.pdf">\n',
+            )
+            self.assertEqual({p.name: p.read_bytes() for p in (cache / "images").iterdir()},
+                             {"wide map.png": b"wide", "map.png": b"fallback", "large.png": b"large",
+                              "embedded-0001.png": PNG_BYTES, "chart.pdf": b"pdf"})
+
+    def test_missing_or_outside_srcset_and_embed_references_are_never_copied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "private.pdf").write_bytes(b"outside")
+            (Path(tmp) / "private.png").write_bytes(b"outside")
+            text = ('<img srcset="missing.png 1x, %2E%2E/private.png 2x">\n'
+                    '<embed src="../private.pdf">\n')
+            md = self._source(tmp, text)
+            cache = Path(tmp) / "book_temp"
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(convert.import_markdown(str(md), str(cache)), text)
+            self.assertFalse((cache / "images").exists())
+            for ref in ("missing.png", "%2E%2E/private.png", "../private.pdf"):
+                self.assertIn(f"reference kept as-is: {ref}", log.getvalue())
+
     def test_same_basename_with_different_bytes_does_not_collide(self):
         with tempfile.TemporaryDirectory() as tmp:
             md = self._source(

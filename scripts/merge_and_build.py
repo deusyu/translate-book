@@ -22,7 +22,7 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from bilingual import load_record, pair_book, strip_book
 from figure_text import figure_block_ranges, figure_blocks, figure_text_error, resolve_ref, without_figure_blocks
@@ -34,7 +34,8 @@ from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NO
                                   _move_into_place, calibre_timeout)
 from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, Terminated, TimedOut, find_calibre_convert,
                             publisher_environment, run_pandoc, run_tree)
-from convert import Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request
+from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request,
+                     srcset_url_spans)
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -2389,7 +2390,11 @@ def _read_json_file(path):
         os.close(fd)
 
 
-def _read_outputs_record(temp_dir):
+class _ReadingFolderError(ValueError):
+    """A published edition cannot be used as a build cache."""
+
+
+def _read_outputs_record(temp_dir, *, expected_assets=None):
     """Return {name: identity} from OUTPUTS_RECORD, or {} if temp_dir has none.
 
     Raises ValueError if it is there but unusable: not a regular file, not the
@@ -2400,6 +2405,15 @@ def _read_outputs_record(temp_dir):
         data = _read_json_file(os.path.join(temp_dir, OUTPUTS_RECORD))
     except FileNotFoundError:
         return {}
+    # Only the exporter can supply the exact set of media it just copied.
+    # Never accept asset paths from a record as targets for --delete-outputs.
+    if isinstance(data, dict) and "assets" in data and expected_assets is None:
+        raise _ReadingFolderError("This is a reading folder. Use the working directory instead.")
+    if expected_assets is not None:
+        assets = data.pop("assets", None) if isinstance(data, dict) else None
+        if (not isinstance(assets, dict) or set(assets) != set(expected_assets)
+                or not all(_is_identity(entry) for entry in assets.values())):
+            raise ValueError(f"missing or invalid media entries in {OUTPUTS_RECORD}")
     if not (isinstance(data, dict) and set(data) == {"version", "files"} and type(data["version"]) is int
             and data["version"] == 1 and isinstance(data["files"], dict)):
         raise ValueError('it is not {"version": 1, "files": {...}} as a build writes it')
@@ -2413,14 +2427,19 @@ def _read_outputs_record(temp_dir):
 
 def _unusable_record(reason):
     """Explain an OUTPUTS_RECORD that _read_outputs_record() rejected."""
+    if isinstance(reason, _ReadingFolderError):
+        return str(reason)
     return (f"{OUTPUTS_RECORD} cannot be used ({reason}). It records the files earlier builds "
             f"wrote, so that --delete-outputs deletes those and nothing else. Repair it, or "
             f"delete it; --delete-outputs then leaves the outputs of earlier builds for you to "
             f"delete.")
 
 
-def _write_outputs_record(temp_dir, files):
-    data = json.dumps({"version": 1, "files": files}, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+def _write_outputs_record(temp_dir, files, *, assets=None):
+    record = {"version": 1, "files": files}
+    if assets is not None:
+        record["assets"] = assets
+    data = json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
     _write_atomically(os.path.join(temp_dir, OUTPUTS_RECORD), data.encode('utf-8', 'surrogateescape'))
 
 
@@ -2438,16 +2457,26 @@ def _identity_at(path):
         os.close(fd)
 
 
-def _record_outputs(temp_dir, *names):
+def _record_outputs(temp_dir, *names, assets=None):
     """Record in OUTPUTS_RECORD the files in temp_dir named names, which the caller has just written.
 
     Call it only once a write has succeeded, and never for a file a step
     skipped: --delete-outputs deletes what is recorded while it is unchanged.
     A step that fails records nothing, so --delete-outputs leaves what it
-    half-wrote. The entries of other files stay as they were.
+    half-wrote. The entries of other files stay as they were. For a new
+    reading folder, record its media separately and require every copy.
     """
     written = {name: _identity_at(os.path.join(temp_dir, name)) for name in names}
     found = {name: identity for name, identity in written.items() if identity is not None}
+    if assets is not None:
+        media = {name: _identity_at(os.path.join(temp_dir, name)) for name in assets}
+        if len(found) != len(written) or None in media.values():
+            raise OSError(f"could not identify every reading copy for {OUTPUTS_RECORD}")
+        try:
+            _write_outputs_record(temp_dir, found, assets=media)
+        except OSError as e:
+            raise OSError(f"could not write {OUTPUTS_RECORD}: {e}") from e
+        return
     why = "it is not a regular file, or it changed while it was read"
     if found:
         try:
@@ -2505,6 +2534,84 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     finally:
         _record_outputs(temp_dir, *copied)
     return copied
+
+
+class _ReaderMedia(HTMLParser):
+    """Collect reader dependencies without changing the bilingual image pairing rules."""
+
+    def __init__(self):
+        super().__init__()
+        self.refs = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ("img", "source", "embed"):
+            return
+        attrs = dict(attrs)
+        if tag in ("img", "embed") and attrs.get("src"):
+            self.refs.append(attrs["src"])
+        if tag in ("img", "source") and attrs.get("srcset"):
+            value = attrs["srcset"]
+            self.refs.extend(value[a:b] for a, b in srcset_url_spans(value))
+
+
+def _page_images(root, page):
+    """Find the local media used by this reader, including the bilingual source."""
+    parser = _ReaderMedia()
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    for src in parser.refs:
+        url = urlsplit(src.strip())
+        if url.scheme in ("data", "http", "https") or (not url.scheme and url.netloc):
+            continue
+        relative = resolve_ref(root, src)
+        if not relative or not (root / relative).is_file():
+            raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
+        yield Path(relative)
+
+
+def export_folder(temp_dir, export_name, results):
+    """Publish one complete reading folder beside the cache, preserving earlier editions."""
+    root = Path(temp_dir).resolve()
+    bilingual = results.get(BILINGUAL_PAGE) == FORMAT_OK
+    stem = _validate_export_name(export_name, bilingual=bilingual) if export_name else "book"
+    names = _export_copy_names(stem)
+    pages = ["book.html", BILINGUAL_PAGE] if bilingual else ["book.html"]
+    files = pages + ["book" + ext for ext in FORMAT_EXTS if results.get(ext) == FORMAT_OK]
+    for name in files:
+        source = root / name
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"missing or unsafe export source: {source}")
+    images = {path for page in pages for path in _page_images(root, root / page)}
+
+    # Stage on the same filesystem. A failed copy or interrupt only leaves the
+    # temporary directory to clean up, and never consumes an edition number.
+    with tempfile.TemporaryDirectory(prefix=".translate-book-export-", dir=root.parent) as staging:
+        edition = Path(staging) / "edition"
+        edition.mkdir()
+        for path in sorted(images):
+            (edition / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / path, edition / path)
+        for name in files:
+            shutil.copy2(root / name, edition / names[name])
+        copies = [names[name] for name in files]
+        assets = {path.as_posix() for path in images}
+        _record_outputs(edition, *copies, assets=assets)
+        if set(_read_outputs_record(edition, expected_assets=assets)) != set(copies):
+            raise OSError(f"could not record the reading copies in {OUTPUTS_RECORD}")
+
+        base = root.name.removesuffix("_temp") + "_translated"
+        number = 1
+        while True:
+            folder = root.parent / (base if number == 1 else f"{base}-{number}")
+            number += 1
+            if os.path.lexists(folder):
+                continue
+            try:
+                return edition.rename(folder)
+            except OSError:
+                # Another export may have finished while we chose this name.
+                if not os.path.lexists(folder):
+                    raise
 
 
 def _delete_recorded(path, entry):
@@ -2692,7 +2799,9 @@ def main():
     parser.add_argument('--author', default=None, help='Author name (override config)')
     parser.add_argument('--lang', default=None, help='Output language code (override config)')
     parser.add_argument('--cover', default=None, help='Cover image path for EPUB output')
-    parser.add_argument('--export-name', default=None, help='Optional filename stem for exported alias copies')
+    parser.add_argument('--export-folder', action='store_true',
+                        help='Copy the readers, their local images and successful formats to a new sibling folder')
+    parser.add_argument('--export-name', default=None, help='Optional filename stem for exported copies')
     parser.add_argument('--cleanup', action='store_true', help='Remove intermediate artifacts after successful build')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--figure-overlay', action='store_true',
@@ -2707,6 +2816,8 @@ def main():
                            'and exit without building')
 
     args = parser.parse_args()
+    if args.export_folder and (args.figure_preview or args.headings or args.delete_outputs):
+        parser.error('--export-folder requires a full build')
     temp_dir = args.temp_dir
 
     if not os.path.isdir(temp_dir):
@@ -2737,7 +2848,11 @@ def main():
     try:
         title_override = args.title or read_name_file(temp_dir, TITLE_FILE)
         author_override = args.author or read_name_file(temp_dir, AUTHOR_FILE)
-        export_name_given = args.export_name or read_name_file(temp_dir, EXPORT_NAME_FILE)
+        # A later cleanup must not recreate aliases from the last export or
+        # overwrite files the user placed beside the canonical outputs.
+        export_name_given = args.export_name
+        if not export_name_given and (not args.cleanup or args.export_folder):
+            export_name_given = read_name_file(temp_dir, EXPORT_NAME_FILE)
         cover = args.cover or stored_request_cover(temp_dir)
         bilingual = load_record(temp_dir) is not None
     except (OSError, ValueError) as e:
@@ -2813,7 +2928,13 @@ def main():
     all_formats_ok = all(status == FORMAT_OK for status in format_results.values())
     failed = [ext for ext, status in format_results.items() if status not in (FORMAT_OK, FORMAT_SKIPPED)]
 
-    if export_name:
+    if args.export_folder:
+        try:
+            folder = export_folder(temp_dir, export_name, format_results)
+        except (OSError, ValueError) as e:
+            print(f"Could not export the reading folder: {e}", file=sys.stderr)
+            sys.exit(EXIT_FORMATS_FAILED)
+    elif export_name:
         if all_formats_ok:
             aliases = export_named_aliases(temp_dir, export_name, bilingual=bilingual_status == FORMAT_OK)
             if aliases:
@@ -2825,9 +2946,14 @@ def main():
 
     if failed:
         print(f"\n=== Build finished, but {', '.join(failed)} failed ===")
-        print(f"The other outputs are saved to: {temp_dir}")
     else:
         print("\n=== Build Complete ===")
+    if args.export_folder:
+        print(f"Reading folder: {folder}")
+        print(f"Build files in: {temp_dir}")
+    elif failed:
+        print(f"The other outputs are saved to: {temp_dir}")
+    else:
         print(f"All outputs saved to: {temp_dir}")
 
     # List generated files

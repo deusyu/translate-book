@@ -2219,6 +2219,9 @@ MARKDOWN_CONVERSION_METHOD = "markdown"
 
 _MD_IMG_RE = re.compile(r'(!\[[^\]]*\]\(\s*)(<[^>]+>|[^)\s]+)')
 _HTML_IMG_RE = re.compile(r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(.*?)\2', re.IGNORECASE | re.DOTALL)
+_HTML_MEDIA_RE = re.compile(r'(<(?:img|embed)\b[^>]*?\ssrc\s*=\s*)(["\'])(.*?)\2', re.IGNORECASE | re.DOTALL)
+_HTML_SRCSET_RE = re.compile(r'(<(?:img|source)\b[^>]*?\ssrcset\s*=\s*)(["\'])(.*?)\2', re.IGNORECASE | re.DOTALL)
+_SRCSET_URL = re.compile(r'[^, \t\n\f\r][^ \t\n\f\r]*')
 _DATA_URI_RE = re.compile(r'^data:image/([A-Za-z0-9.+-]+);base64,(.*)$', re.DOTALL)
 _URI_SCHEME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 _DATA_URI_EXTENSIONS = {
@@ -2389,6 +2392,27 @@ def _is_within(path, root):
         return False
 
 
+def srcset_url_spans(value):
+    """Yield URL offsets, leaving separators and width/density descriptors in place.
+
+    Commas inside URLs (especially data URIs) are part of the URL. A trailing
+    comma ends a descriptorless candidate, as in "small.png, large.png 2x".
+    """
+    pos = 0
+    while True:
+        match = _SRCSET_URL.search(value, pos)
+        if not match:
+            return
+        end = match.start() + len(match.group().rstrip(","))
+        yield match.start(), end
+        pos = match.end()
+        if end == pos:
+            comma = value.find(",", pos)
+            if comma == -1:
+                return
+            pos = comma + 1
+
+
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
     r"""Return Markdown content ready for chunking, with images moved under temp_dir/images/.
 
@@ -2485,10 +2509,23 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
         refs[raw] = new_ref
         return new_ref
 
+    def localize_srcset(match):
+        prefix, quote, value = match.groups()
+        parts = [prefix, quote]
+        pos = 0
+        for start, end in srcset_url_spans(value):
+            raw = value[start:end]
+            ref = localize(raw)
+            # Spaces in a srcset URL would start a descriptor.
+            parts.extend((value[pos:start], urllib.parse.quote(ref) if ref != raw else raw))
+            pos = end
+        return "".join(parts) + value[pos:] + quote
+
     content = _MD_IMG_RE.sub(lambda m: m.group(1) + localize(m.group(2)), content)
-    content = _HTML_IMG_RE.sub(
+    content = _HTML_MEDIA_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3))}{m.group(2)}", content
     )
+    content = _HTML_SRCSET_RE.sub(localize_srcset, content)
 
     if assets is not None and any("images/" + name in unresolved for name in stored):
         raise ValueError("Unresolved Markdown image conflicts with a localized image")
@@ -3113,7 +3150,10 @@ def _image_plan(text, spans, assets, *, pdf):
     for start, end, category, _ in spans:
         piece = text[start:end]
         refs = [m[2] for m in _MD_IMG_RE.finditer(piece)]
-        refs.extend(m[3] for m in _HTML_IMG_RE.finditer(piece))
+        refs.extend(m[3] for m in _HTML_MEDIA_RE.finditer(piece))
+        for match in _HTML_SRCSET_RE.finditer(piece):
+            value = match[3]
+            refs.extend(urllib.parse.unquote(value[a:b]) for a, b in srcset_url_spans(value))
         for ref in refs:
             name = ref.removeprefix("images/")
             if not ref.startswith("images/") or name not in assets:
