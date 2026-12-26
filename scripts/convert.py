@@ -163,12 +163,12 @@ def convert_to_htmlz(input_file, htmlz_file, calibre_path, *, keep_docx_cover=Fa
                       f"A placeholder may have replaced the picture. {_RTF_PICTURE_ADVICE}")
             return True
         else:
-            print(f"HTMLZ conversion failed: {result.stderr or result.stdout}")
+            print(f"HTMLZ conversion failed: {_output_tail(result)}")
             if extension in FULL_ONLY_EXTENSIONS:
                 print("Check that this file is DRM-free and that your version of Calibre can read it.")
             return False
-    except TimedOut:
-        print("HTMLZ conversion timed out")
+    except TimedOut as e:
+        print(f"HTMLZ conversion timed out after {e.timeout} seconds: {_output_tail(e)}")
         return False
     except Exception as e:
         print(f"HTMLZ conversion error: {e}")
@@ -2429,7 +2429,12 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
         candidate, n = name, 1
         while candidate in stored and stored[candidate] != digest:
             n += 1
-            candidate = f"{base}-{n}{ext}"
+            # Make room for the disambiguating suffix without splitting a character.
+            limit = os.pathconf(images_dir, "PC_NAME_MAX")
+            suffix = f"-{n}{ext}"
+            while base and limit > 0 and len(os.fsencode(base + suffix)) > limit:
+                base = base[:-1]
+            candidate = base + suffix if base else f"image-{n}"
         if candidate not in stored:
             os.makedirs(images_dir, exist_ok=True)
             if not stat.S_ISDIR(os.lstat(images_dir).st_mode):
@@ -3858,7 +3863,7 @@ def _manual_parser_route(parser):
 
 
 def _output_tail(result, lines=20):
-    """Keep a noisy progress stream from hiding the parser's reason for failure."""
+    """Keep a noisy progress stream from hiding the tool's reason for failure."""
     parts = []
     for name, log in (("stderr", result.stderr), ("stdout", result.stdout)):
         if log.strip():

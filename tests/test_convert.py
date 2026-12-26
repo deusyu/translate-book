@@ -2642,11 +2642,14 @@ class ImportMarkdownTests(unittest.TestCase):
     def test_local_image_name_can_fill_the_filesystem_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             name = "a" * (min(os.pathconf(tmp, "PC_NAME_MAX"), 255) - 4) + ".png"
-            md = self._source(tmp, f"![picture]({name})\n", [(name, PNG_BYTES)])
+            md = self._source(tmp, f"![one]({name})\n![two](sub/{name})\n",
+                              [(name, PNG_BYTES), ("sub/" + name, b"second")])
             cache = Path(tmp) / "book_temp"
             text = convert.import_markdown(str(md), str(cache))
-            self.assertEqual(text, f"![picture](images/{name})\n")
+            second = name[:-6] + "-2.png"
+            self.assertEqual(text, f"![one](images/{name})\n![two](images/{second})\n")
             self.assertEqual((cache / "images" / name).read_bytes(), PNG_BYTES)
+            self.assertEqual((cache / "images" / second).read_bytes(), b"second")
 
     def test_decodes_data_uri_images_into_files(self):
         import base64
@@ -3353,6 +3356,16 @@ Path(sys.argv[2]).write_bytes(b'result')
                 self.assertIn("DOCX", out.getvalue())
             else:
                 self.assertNotIn("Warning:", out.getvalue())
+
+    def test_htmlz_failure_and_timeout_keep_both_diagnostic_streams(self):
+        error, progress = "cannot open image", "x" * 65536
+        for result in (mock.Mock(returncode=1, stdout=error, stderr=progress),
+                       convert.TimedOut(600, progress, error)):
+            with mock.patch.object(convert, "run_tree", side_effect=[result]), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertFalse(convert.convert_to_htmlz("book.pdf", "book.htmlz", "ebook-convert"))
+            self.assertIn(error, log.getvalue())
+            self.assertIn(progress[-100:], log.getvalue())
 
     def test_wmf_warning_can_span_reads_but_not_streams(self):
         first, second = convert._WMFFailure(), convert._WMFFailure()

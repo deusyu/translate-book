@@ -751,6 +751,11 @@ def _publish_staged(stage, name, output_file):
     staged = os.stat(name, dir_fd=stage.fileno(), follow_symlinks=False)
     if not stat.S_ISREG(staged.st_mode) or not staged.st_size:
         raise OSError("expected a nonempty regular file")
+    if name.endswith(".html"):
+        fd = os.open(name, _NO_FOLLOW_OR_WAIT, dir_fd=stage.fileno())
+        with os.fdopen(fd, encoding="utf-8-sig") as f:
+            if not any(not block.isspace() for block in iter(lambda: f.read(8192), "")):
+                raise OSError("pandoc returned blank HTML")
     _move_into_place(stage, name, output_file)
 
 
@@ -794,7 +799,7 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr):
     except subprocess.CalledProcessError as e:
         print(f"Pandoc conversion failed: {e.stderr}")
         return False
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         print(f"Pandoc conversion failed: {e}")
         return False
 
@@ -1948,10 +1953,12 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
                "--lang", lang_attr, "--calibre", calibre_path, "--timeout", str(timeout)]
         if cover:
             cmd.extend(["--cover", cover])
-        print(f"Making {output_ext} with Calibre (time limit: {timeout} seconds)", flush=True)
+        publisher_timeout = timeout + PUBLISHER_OVERHEAD
+        print(f"Making {output_ext} with Calibre (time limit: {timeout} seconds), "
+              f"publisher time limit including setup: {publisher_timeout} seconds", flush=True)
         # Interrupted, the publisher stops Calibre and removes its working
         # directory itself; SIGKILL would leave both behind.
-        result = run_tree(cmd, timeout + PUBLISHER_OVERHEAD, env=publisher_environment(),
+        result = run_tree(cmd, publisher_timeout, env=publisher_environment(),
                           stop_signal=signal.SIGINT, stop_wait=PUBLISHER_STOP_WAIT)
     except TimedOut as e:
         print(f"Failed to generate {output_ext} (calibre_html_publish.py timed out after {e.timeout} seconds):")

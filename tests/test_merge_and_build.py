@@ -2444,6 +2444,7 @@ class FormatResultTests(unittest.TestCase):
             self.assertEqual(timeout, 1200 + merge_and_build.PUBLISHER_OVERHEAD)
             self.assertGreater(timeout, 1200)
         self.assertIn("Making .pdf with Calibre (time limit: 1200 seconds)", out)
+        self.assertIn("publisher time limit including setup: 1260 seconds", out)
 
     def test_a_stalled_publisher_times_out_once_and_keeps_the_earlier_pdf(self):
         pdf = Path(self.temp_dir, "book.pdf")

@@ -1335,13 +1335,20 @@ class BuildTests(unittest.TestCase):
 
     def test_zero_exit_without_html_uses_the_fallback_and_fails_the_bilingual_page(self):
         tool = self.temp.parent / "pandoc"
-        tool.write_text(f"#!{sys.executable}\nimport sys\nif '--version' in sys.argv: print('pandoc 3')\n")
+        tool.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+if '--version' in sys.argv:
+    print('pandoc 3')
+elif '-o' in sys.argv and 'blank_temp' in sys.argv[1]:
+    Path(sys.argv[sys.argv.index('-o') + 1]).write_text(' \\n')
+""")
         tool.chmod(0o755)
-        for previous in (False, True):
-            with self.subTest(previous=previous):
-                self.temp = tool.parent / ("old_temp" if previous else "new_temp")
+        for case in ("new", "old", "blank"):
+            with self.subTest(case=case):
+                self.temp = tool.parent / f"{case}_temp"
                 write_temp(self.temp, "Fresh body text.\n", translation=lambda text: text)
-                if previous:
+                if case != "new":
                     (self.temp / "output.html").write_text("<p>Stale body text.</p>")
                 code, out = self.main(pandoc_env={"PYPANDOC_PANDOC": str(tool)})
                 self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
