@@ -32,12 +32,16 @@ import merge_and_build  # noqa: E402
 
 
 class ConvertWithPandocTests(unittest.TestCase):
+    @staticmethod
+    def make_html(cmd, *, on_stderr):
+        Path(cmd[cmd.index("-o") + 1]).write_text("<p>test</p>")
+
     def test_renders_tex_math_as_mathml(self):
-        with mock.patch.object(merge_and_build, "run_pandoc") as run_mock:
-            run_mock.return_value.stderr = ""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(merge_and_build, "run_pandoc", side_effect=self.make_html) as run_mock:
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                ok = merge_and_build.convert_with_pandoc("in.md", "out.html", "Title", "zh-CN")
+                ok = merge_and_build.convert_with_pandoc("in.md", str(Path(tmp) / "out.html"), "Title", "zh-CN")
 
         self.assertTrue(ok)
         cmd = run_mock.call_args.args[0]
@@ -51,13 +55,14 @@ class ConvertWithPandocTests(unittest.TestCase):
             "[WARNING] Could not convert TeX math x \\quad \\\\, rendering as TeX:\n  unexpected control sequence \\\\\n"
         )
         def emit(cmd, *, on_stderr):
+            self.make_html(cmd, on_stderr=on_stderr)
             for byte in stderr.encode("utf-8"):
                 on_stderr(bytes([byte]))
 
-        with mock.patch.object(merge_and_build, "run_pandoc", side_effect=emit):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(merge_and_build, "run_pandoc", side_effect=emit):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                ok = merge_and_build.convert_with_pandoc("in.md", "out.html", "Title", "zh-CN")
+                ok = merge_and_build.convert_with_pandoc("in.md", str(Path(tmp) / "out.html"), "Title", "zh-CN")
 
         self.assertTrue(ok)
         out = buf.getvalue()
@@ -81,6 +86,8 @@ class ConvertWithPandocTests(unittest.TestCase):
             tool = Path(tmp) / "pandoc"
             tool.write_text(f"""#!{sys.executable}
 import sys
+from pathlib import Path
+Path(sys.argv[sys.argv.index("-o") + 1]).write_text("<p>test</p>")
 for n in range(8):
     print('Could not convert TeX math sample', n, end='', file=sys.stderr)
     print('x' * 81920 + ', rendering as TeX', file=sys.stderr)
@@ -89,7 +96,8 @@ print('y' * 81920, file=sys.stderr)
             tool.chmod(0o700)
             buf = io.StringIO()
             with process_guard.library_processes("pandoc", path_dirs=[tmp]), contextlib.redirect_stdout(buf):
-                self.assertTrue(merge_and_build.convert_with_pandoc("in.md", "out.html", "Title", "en"))
+                html = str(Path(tmp) / "out.html")
+                self.assertTrue(merge_and_build.convert_with_pandoc("in.md", html, "Title", "en"))
             text = buf.getvalue()
             self.assertIn("pandoc left 8 formula(s)", text)
             self.assertIn("sample 0", text)
@@ -119,10 +127,10 @@ print('y' * 81920, file=sys.stderr)
 
     def test_uses_ascii_heading_ids(self):
         # Non-ASCII ids lose their anchors in Calibre's split EPUB TOC.
-        with mock.patch.object(merge_and_build, "run_pandoc") as run_mock:
-            run_mock.return_value.stderr = ""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(merge_and_build, "run_pandoc", side_effect=self.make_html) as run_mock:
             with contextlib.redirect_stdout(io.StringIO()):
-                merge_and_build.convert_with_pandoc("in.md", "out.html", "Title", "zh-CN")
+                merge_and_build.convert_with_pandoc("in.md", str(Path(tmp) / "out.html"), "Title", "zh-CN")
 
         cmd = run_mock.call_args.args[0]
         self.assertIn("+ascii_identifiers", cmd[cmd.index("--from") + 1])

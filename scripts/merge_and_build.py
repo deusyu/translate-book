@@ -746,10 +746,17 @@ def check_pandoc_available(*, raise_on_error=False):
         return False
 
 
+def _publish_staged(stage, name, output_file):
+    """A zero exit status is insufficient if a converter left no new file."""
+    staged = os.stat(name, dir_fd=stage.fileno(), follow_symlinks=False)
+    if not stat.S_ISREG(staged.st_mode) or not staged.st_size:
+        raise OSError("expected a nonempty regular file")
+    _move_into_place(stage, name, output_file)
+
+
 def convert_with_pandoc(md_file, html_file, title, lang_attr):
     """Convert markdown to HTML using pandoc"""
-    cmd = [
-        md_file, '-o', html_file,
+    options = [
         '--standalone',
         '--metadata', f'title={title}',
         '--metadata', f'lang={lang_attr}',
@@ -766,7 +773,14 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr):
 
     try:
         warnings = _MathWarnings()
-        run_pandoc(cmd, on_stderr=warnings.feed)
+        stage = OwnDir.make_temp(".pandoc-", dir=os.path.dirname(html_file) or ".")
+        try:
+            name = os.path.basename(html_file)
+            cmd = [md_file, '-o', os.path.join(stage.path, name), *options]
+            run_pandoc(cmd, on_stderr=warnings.feed)
+            _publish_staged(stage, name, html_file)
+        finally:
+            stage.remove()
         print("Converted with pandoc")
         if warnings.count:
             print(f"Warning: pandoc left {warnings.count} formula(s) as raw TeX instead of MathML:")
@@ -1585,6 +1599,8 @@ def _render_side(markdowns, prefix):
     except subprocess.CalledProcessError as e:
         raise ValueError(f"pandoc failed: {e.stderr.strip()}") from e
     html = result.stdout
+    if markdowns and not html.strip():
+        raise ValueError("pandoc returned no bilingual HTML")
     notes = ''
     found = _FOOTNOTES_RE.search(html)
     if found:
@@ -1947,10 +1963,7 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
     else:
         if result.returncode == 0:
             try:
-                staged = os.stat(name, dir_fd=stage.fileno(), follow_symlinks=False)
-                if not stat.S_ISREG(staged.st_mode) or not staged.st_size:
-                    raise OSError("expected a nonempty regular file")
-                _move_into_place(stage, name, output_file)
+                _publish_staged(stage, name, output_file)
             except OSError as e:
                 print(f"Cannot make {output_ext}: could not publish staged {name}: {e}")
                 _print_publisher_output(result)

@@ -526,15 +526,15 @@ class PublisherProcessTreeTests(unittest.TestCase):
             return result
 
         timeout, result = until_ready(self.root, attempt)
-        self.assertIn("V8 process OOM", result.stdout)
+        self.assertIn("V8 process OOM", result.stderr)
         self.assertIn(f"still converting after {timeout} seconds", result.stdout)
 
     def test_a_failure_shows_calibres_reason_even_in_bytes_that_are_not_utf8(self):
         result = self.publish("fail")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "earlier")
-        self.assertIn("bad \ufffd\ufffd bytes", result.stdout)
-        self.assertIn("Traceback: it broke", result.stdout)
+        self.assertIn("bad \ufffd\ufffd bytes", result.stderr)
+        self.assertIn("Traceback: it broke", result.stderr)
         self.assertIn("failed with exit status 1", result.stdout)
 
     def test_signals_to_the_publisher_end_calibre_and_its_working_directory_first(self):

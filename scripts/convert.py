@@ -2441,7 +2441,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
                 if not stat.S_ISREG(os.lstat(target).st_mode) or file_hash(target) != digest:
                     raise ValueError(f"Conflicting Markdown image: {target}. Use another temp_root.")
             else:
-                _write_chunk(target, data)
+                _write_chunk(target, data, part_label="image")
             stored[candidate] = digest
         return f"images/{candidate}"
 
@@ -2937,16 +2937,17 @@ def split_markdown_structured(md_file, target_size=6000, numbered=False):
     return _split_chunks(md_file, target_size, numbered)[0]
 
 
-def _write_chunk(path, data, replace=False):
+def _write_chunk(path, data, replace=False, *, part_label=None):
     """Write data to path so that path never holds only part of it.
 
     data goes to a new file first, which is then linked to path, so a file
     that appeared at path meanwhile is not replaced; with replace, it is
     renamed over the file at path. A run killed in between can leave that
-    file, named .<chunk file name>.<random>.part: it is not a chunk file,
-    and nothing reads it.
+    file, named .<label>.<random>.part: it is not a chunk file, and nothing
+    reads it. Use a short label for image names that may already fill NAME_MAX.
     """
-    part = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.{os.urandom(8).hex()}.part")
+    label = part_label or os.path.basename(path)
+    part = os.path.join(os.path.dirname(path), f".{label}.{os.urandom(8).hex()}.part")
     written = Own(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o666))
     try:
         with open(written.fileno(), 'wb', closefd=False) as f:
@@ -3187,7 +3188,7 @@ def _save_selection_images(temp_dir, images, format_name):
                 raise ValueError(f"Invalid {format_name} image: {target}")
             continue
         with open(source, "rb") as f:
-            _write_chunk(target, f.read())
+            _write_chunk(target, f.read(), part_label="image")
 
 
 def _html_selection(temp_dir, selection, source):

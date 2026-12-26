@@ -59,17 +59,13 @@ class ConversionTimedOut(Exception):
 
 
 def _print_calibre_output(stdout, stderr):
-    """Print the end of what Calibre wrote, errors last.
-
-    Callers print their verdict after it, so a tail of this script's output
-    holds the verdict and Calibre's last errors.
-    """
-    for name, output in (("stdout", stdout), ("stderr", stderr)):
-        lines = output.rstrip().splitlines()
+    """Keep each stream separate: the parent retains a bounded tail of each."""
+    for name, output, stream in (("stdout", stdout, sys.stdout), ("stderr", stderr, sys.stderr)):
+        lines = output.rstrip().splitlines()[-CALIBRE_OUTPUT_LINES:]
         if lines:
-            print(f"Last {min(len(lines), CALIBRE_OUTPUT_LINES)} lines of Calibre's {name}:")
-            for line in lines[-CALIBRE_OUTPUT_LINES:]:
-                print(f"  {line}")
+            print(f"Last {len(lines)} lines of Calibre's {name}:", file=stream)
+            for line in lines:
+                print(f"  {line}", file=stream)
 
 
 def extract_html_metadata(html_file):

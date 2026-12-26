@@ -1333,6 +1333,25 @@ class BuildTests(unittest.TestCase):
         program.chmod(0o755)
         self.assertProbeFailed({"PATH": str(program.parent)}, "status 17", "broken install")
 
+    def test_zero_exit_without_html_uses_the_fallback_and_fails_the_bilingual_page(self):
+        tool = self.temp.parent / "pandoc"
+        tool.write_text(f"#!{sys.executable}\nimport sys\nif '--version' in sys.argv: print('pandoc 3')\n")
+        tool.chmod(0o755)
+        for previous in (False, True):
+            with self.subTest(previous=previous):
+                self.temp = tool.parent / ("old_temp" if previous else "new_temp")
+                write_temp(self.temp, "Fresh body text.\n", translation=lambda text: text)
+                if previous:
+                    (self.temp / "output.html").write_text("<p>Stale body text.</p>")
+                code, out = self.main(pandoc_env={"PYPANDOC_PANDOC": str(tool)})
+                self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
+                self.assertIn("book_bilingual.html: FAILED", out)
+                for name in ("output.html", "book.html", "book_doc.html"):
+                    body = (self.temp / name).read_text(encoding="utf-8")
+                    self.assertIn("Fresh body text.", body)
+                    self.assertNotIn("Stale body text.", body)
+                self.assertFalse(list(self.temp.glob(".pandoc-*")))
+
     def test_probe_io_error_is_not_a_missing_pandoc(self):
         write_temp(self.temp, TRICKY)
         with mock.patch.object(merge_and_build, "run_pandoc", side_effect=OSError("probe I/O failed")):

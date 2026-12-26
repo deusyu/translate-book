@@ -2639,6 +2639,15 @@ class ImportMarkdownTests(unittest.TestCase):
         md.write_text(markdown, encoding="utf-8")
         return md
 
+    def test_local_image_name_can_fill_the_filesystem_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            name = "a" * (min(os.pathconf(tmp, "PC_NAME_MAX"), 255) - 4) + ".png"
+            md = self._source(tmp, f"![picture]({name})\n", [(name, PNG_BYTES)])
+            cache = Path(tmp) / "book_temp"
+            text = convert.import_markdown(str(md), str(cache))
+            self.assertEqual(text, f"![picture](images/{name})\n")
+            self.assertEqual((cache / "images" / name).read_bytes(), PNG_BYTES)
+
     def test_decodes_data_uri_images_into_files(self):
         import base64
 
