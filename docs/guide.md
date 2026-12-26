@@ -78,9 +78,16 @@ If you need a navigable table of contents, check the headings in `input.md` befo
 - **Calibre** — `ebook-convert` command must be available ([download](https://calibre-ebook.com/))
 - **Pandoc** — for HTML↔Markdown conversion ([download](https://pandoc.org/))
 - **Python 3.9+** (the `/usr/bin/python3` that comes with Xcode's Command Line Tools on macOS, 3.9.6, works) with:
-  - `pypandoc` — optional (`pip install pypandoc`); without it the `pandoc` binary is called directly
   - `beautifulsoup4` — optional, for better TOC generation (`pip install beautifulsoup4`)
 - **A layout-aware PDF parser** — optional for extracting Markdown from PDFs with complex tables, formulas or scans. See [Step 1](#convert) for supported parsers.
+
+The scripts run Pandoc directly, using `PYPANDOC_PANDOC` if set, then `PATH`, then
+the binary bundled with some pypandoc installations. Pandoc has 10 seconds to report
+its version and 10 minutes per conversion. Optional PDF parsers have one hour including
+model downloads. Conversion tools inherit only selected environment variables. If a
+parser needs credentials or more time, run it separately and import its Markdown output.
+Each diagnostic stream retains its last 64 KiB. Pandoc output read into memory
+(JSON, Markdown or bilingual HTML) fails above 512 MiB to avoid saving an incomplete book.
 
 ## Quick Start
 

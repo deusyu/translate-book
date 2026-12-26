@@ -43,9 +43,11 @@ if os.name == "nt":
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
 
-from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
+from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert,
+                            parser_environment, run_pandoc, run_tree)
 
 
+PARSER_TIMEOUT = 3600
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
 # These readers only support whole books. Section selection needs a reader
 # that can identify the original boundaries before conversion loses them.
@@ -1781,40 +1783,15 @@ def prepare_calibre_html(html, *, protect_pre=False):
 
 
 def _pandoc_html_to_json(html):
-    """Read HTML text into a pandoc JSON AST string.
-
-    Uses pypandoc when it is installed and falls back to the pandoc binary, so
-    a machine with pandoc but without the Python wrapper still converts.
-    """
-    try:
-        import pypandoc
-    except ImportError:
-        pypandoc = None
-    if pypandoc is not None:
-        return pypandoc.convert_text(html, 'json', format='html')
-    result = subprocess.run(
-        ['pandoc', '-f', 'html', '-t', 'json'],
-        input=html, capture_output=True, text=True, check=True,
-    )
-    return result.stdout
+    """Read HTML text into a pandoc JSON AST string."""
+    return run_pandoc(["-f", "html", "-t", "json"], input_text=html, document=True).stdout
 
 
-def _pandoc_json_to_markdown(json_text, md_file, extra_args):
-    """Write a pandoc JSON AST string to md_file as pandoc Markdown."""
-    try:
-        import pypandoc
-    except ImportError:
-        pypandoc = None
-    if pypandoc is not None:
-        pypandoc.convert_text(
-            json_text, 'markdown-smart', format='json',
-            outputfile=md_file, extra_args=extra_args,
-        )
-        return
-    subprocess.run(
-        ['pandoc', '-f', 'json', '-t', 'markdown-smart', '-o', md_file, *extra_args],
-        input=json_text, capture_output=True, text=True, check=True,
-    )
+def _pandoc_json_to_markdown(json_text):
+    # Keep typographic dashes and quotes as Unicode. Put each note right
+    # after the paragraph citing it, usually in the same chunk.
+    return run_pandoc(["-f", "json", "-t", "markdown-smart", "--wrap=none",
+                       "--reference-location=block"], input_text=json_text, document=True).stdout
 
 
 def _fence_section_wrappers(blocks, nonce):
@@ -1984,7 +1961,7 @@ def _format_fb2_headings(blocks):
 def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detect_page_numbers=True,
                              selection=None, input_extension=None, legacy_titles=False,
                              docx_markers=None, pdf_selection=None):
-    """Convert HTML to Markdown using pandoc (pypandoc, or the pandoc binary)"""
+    """Convert HTML to Markdown using pandoc"""
     try:
         with open(html_file, encoding='utf-8') as f:
             html = f.read()
@@ -2021,44 +1998,30 @@ def convert_html_to_markdown(html_file, md_file, strip_page_numbers=False, detec
             _fence_section_wrappers(doc["blocks"], state[0])
         if footnotes:
             print(f"Converted {footnotes} footnote(s) to Markdown footnotes")
-        _pandoc_json_to_markdown(
-            json.dumps(doc),
-            md_file,
-            # Without smart, typographic dashes and quotes stay Unicode instead
-            # of becoming ---, -- and backslash-escaped ASCII quotes.
-            # block puts each note right after the paragraph citing it, so a
-            # note and its reference usually land in the same chunk.
-            ['--wrap=none', '--reference-location=block'],
+        # A rerun reuses input.md. Never expose a partial conversion as a cache hit.
+        content = _pandoc_json_to_markdown(json.dumps(doc))
+        content = content.replace('\ufeff', '')
+        if input_extension not in FULL_ONLY_EXTENSIONS:
+            content = content.replace('\u00a0', ' ')
+        content = clean_calibre_markers(
+            content,
+            strip_page_numbers=strip_page_numbers,
+            detect_page_numbers=detect_page_numbers,
         )
 
-        if os.path.exists(md_file):
-            with open(md_file, 'r', encoding='utf-8') as f:
-                content = f.read()
-
-            content = content.replace('\ufeff', '')
-            if input_extension not in FULL_ONLY_EXTENSIONS:
-                content = content.replace('\u00a0', ' ')
-            content = clean_calibre_markers(
-                content,
-                strip_page_numbers=strip_page_numbers,
-                detect_page_numbers=detect_page_numbers,
-            )
-
-            if spans is not None:
-                reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
-                content, found = sections.extract(content, state, reader)
-                spans.extend(found)
-            with open(md_file, 'w', encoding='utf-8') as f:
-                f.write(content)
-
-            print(f"Markdown conversion successful: {md_file}")
-            return True
-        else:
-            print("Markdown file was not created")
-            return False
+        if spans is not None:
+            reader = "PDF" if pdf_selection is not None else "DOCX" if docx_markers is not None else "EPUB"
+            content, found = sections.extract(content, state, reader)
+            spans.extend(found)
+        _write_atomically(md_file, content.encode("utf-8"))
+        print(f"Markdown conversion successful: {md_file}")
+        return True
     except FileNotFoundError:
-        print("Neither pypandoc nor the pandoc binary was found. "
+        print("The pandoc binary was not found. "
               "Install pandoc (https://pandoc.org/installing.html)")
+        return False
+    except TimedOut as e:
+        print(f"HTML to Markdown conversion failed: pandoc timed out after {e.timeout} seconds")
         return False
     except subprocess.CalledProcessError as e:
         print(f"HTML to Markdown conversion failed: {(e.stderr or '').strip()[-500:]}")
@@ -3849,8 +3812,7 @@ def _manual_parser_route(parser):
 
 
 def _output_tail(log, lines=20):
-    log.seek(0)
-    return ''.join(log.read().decode('utf-8', errors='replace').splitlines(True)[-lines:]).rstrip()
+    return ''.join(log.splitlines(True)[-lines:]).rstrip()
 
 
 def run_parser(parser, input_pdf, temp_dir):
@@ -3889,13 +3851,19 @@ def run_parser(parser, input_pdf, temp_dir):
 def _parse(parser, executable, input_pdf, parsed):
     argv = _parser_argv(parser, executable, input_pdf, parsed)
     print(f"Running {PARSERS[parser]}; this can take many minutes.")
-    with tempfile.TemporaryFile() as log:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, cwd=parsed)
-        if result.returncode != 0:
-            print(f"Error: {PARSERS[parser]} exited with status {result.returncode}. End of its "
-                  f"output:\n{_output_tail(log)}\n{_manual_parser_route(parser)}")
-            return None
+    try:
+        result = run_tree(argv, PARSER_TIMEOUT, cwd=parsed, merge_stderr=True, env=parser_environment())
+    except TimedOut as e:
+        print(f"Error: {PARSERS[parser]} timed out after {e.timeout} seconds. End of its "
+              f"output:\n{_output_tail(e.stdout)}\n{_manual_parser_route(parser)}")
+        return None
+    except OSError as e:
+        print(f"Error: could not run {PARSERS[parser]} ({e}). {_manual_parser_route(parser)}")
+        return None
+    if result.returncode != 0:
+        print(f"Error: {PARSERS[parser]} exited with status {result.returncode}. End of its "
+              f"output:\n{_output_tail(result.stdout)}\n{_manual_parser_route(parser)}")
+        return None
     root = os.path.realpath(parsed)
     found = [os.path.join(dirpath, name)
              for dirpath, _, names in os.walk(parsed)

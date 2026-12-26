@@ -77,10 +77,14 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 - **Agent 运行环境** — 需要支持 Agent Skills，并且能从 Skill 启动子代理。各宿主的测试结果见[兼容性](#compatibility)。
 - **Calibre** — `ebook-convert` 命令可用（[下载](https://calibre-ebook.com/)）
 - **Pandoc** — 用于 HTML↔Markdown 转换（[下载](https://pandoc.org/)）
-- **Python 3.9 及以上** — macOS 上安装 Xcode 命令行工具后自带的 `/usr/bin/python3`（3.9.6）也可以使用。以下两个包均为可选项。
-  - `pypandoc` — 可选（`pip install pypandoc`）；没有时直接调用 `pandoc` 命令
+- **Python 3.9 及以上** — macOS 上安装 Xcode 命令行工具后自带的 `/usr/bin/python3`（3.9.6）也可以使用。
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
 - **版面感知 PDF 解析器** — 可选，可用于从公式、表格密集的 PDF 或扫描件中提取 Markdown。支持的解析器见[第一步](#convert)中的表格。
+
+脚本直接调用 Pandoc，依次查找 `PYPANDOC_PANDOC` 指定的路径、`PATH` 和部分 pypandoc 安装包自带的程序。
+版本探测限时 10 秒，每次 Pandoc 转换限时 10 分钟。可选的 PDF 解析器限时 1 小时，包含模型下载。
+转换工具只继承指定的环境变量。如果解析需要凭据或更长时间，可以单独运行解析器，再导入生成的 Markdown。
+每路诊断日志保留末尾 64 KiB。Pandoc 单次返回到内存的 JSON、Markdown 或双语 HTML 超过 512 MiB 时，转换会报错，以免保存残缺的书稿。
 
 ## 快速开始
 

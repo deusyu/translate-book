@@ -29,7 +29,8 @@ from design_tokens import TOKENS, expand_tokens, reader_template
 from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, preserved_ids,
                       read_output_text, validate_for_merge)
 from calibre_html_publish import EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE, calibre_timeout
-from calibre_runner import TERMINATING_SIGNALS, CalibreProblem, find_calibre_convert, run_tree
+from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, TimedOut, find_calibre_convert,
+                            publisher_environment, run_pandoc, run_tree)
 from convert import Own, _remove_own_file, _write_atomically, check_cover_file, load_stored_request
 from markdown_code import code_lines
 
@@ -686,19 +687,24 @@ def merge_markdown_files(temp_dir):
 _TEX_MATH_WARNING_RE = re.compile(r'Could not convert TeX math (.*?), rendering as TeX', re.DOTALL)
 
 
-def check_pandoc_available():
+def check_pandoc_available(*, raise_on_timeout=False):
     """Check if pandoc is available"""
     try:
-        subprocess.run(['pandoc', '--version'], capture_output=True, check=True)
+        run_pandoc(['--version'])
         return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except TimedOut as e:
+        if raise_on_timeout:
+            raise
+        print(f"Pandoc version check timed out after {e.timeout} seconds")
+        return False
+    except (subprocess.CalledProcessError, OSError):
         return False
 
 
 def convert_with_pandoc(md_file, html_file, title, lang_attr):
     """Convert markdown to HTML using pandoc"""
     cmd = [
-        'pandoc', md_file, '-o', html_file,
+        md_file, '-o', html_file,
         '--standalone',
         '--metadata', f'title={title}',
         '--metadata', f'lang={lang_attr}',
@@ -714,7 +720,7 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr):
     ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = run_pandoc(cmd)
         print("Converted with pandoc")
         unconverted = _TEX_MATH_WARNING_RE.findall(result.stderr)
         if unconverted:
@@ -723,6 +729,9 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr):
                 tex = ' '.join(tex.split())
                 print(f"  {tex[:70]}{'...' if len(tex) > 70 else ''}")
         return True
+    except TimedOut as e:
+        print(f"Pandoc conversion timed out after {e.timeout} seconds")
+        return False
     except subprocess.CalledProcessError as e:
         print(f"Pandoc conversion failed: {e.stderr}")
         return False
@@ -1519,11 +1528,14 @@ def _render_side(markdowns, prefix):
     when pandoc fails.
     """
     text = ''.join(f"{_PAIR_SENTINEL.format(i)}\n\n{md}\n\n" for i, md in enumerate(markdowns))
-    cmd = ['pandoc', '--from', 'markdown+smart+east_asian_line_breaks+ascii_identifiers',
+    cmd = ['--from', 'markdown+smart+east_asian_line_breaks+ascii_identifiers',
            '--to', 'html5', '--mathml', f'--id-prefix={prefix}-']
-    result = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding='utf-8')
-    if result.returncode != 0:
-        raise ValueError(f"pandoc failed: {result.stderr.strip()}")
+    try:
+        result = run_pandoc(cmd, input_text=text, document=True)
+    except TimedOut as e:
+        raise ValueError(f"pandoc timed out after {e.timeout} seconds") from e
+    except subprocess.CalledProcessError as e:
+        raise ValueError(f"pandoc failed: {e.stderr.strip()}") from e
     html = result.stdout
     notes = ''
     found = _FOOTNOTES_RE.search(html)
@@ -1651,7 +1663,13 @@ def build_bilingual_page(temp_dir, title, lang_cfg, author=None, source_lang=Non
     a whole, and the build lists it; that does not fail the page.
     """
     print("=== Making the bilingual page ===")
-    if not check_pandoc_available():
+    try:
+        available = check_pandoc_available(raise_on_timeout=True)
+    except TimedOut as e:
+        why = f"pandoc version check timed out after {e.timeout} seconds"
+        print(f"Cannot make {BILINGUAL_PAGE}: {why}")
+        return FORMAT_TIMED_OUT, why
+    if not available:
         print(f"Skipping {BILINGUAL_PAGE} - pandoc not found")
         return FORMAT_SKIPPED, "pandoc is not installed"
     partial = os.path.join(temp_dir, BILINGUAL_PAGE + '.partial')
@@ -1753,6 +1771,9 @@ PUBLISH_OUTPUT_LINES = 40
 # The exit status of a build in which a format failed. 1 is a build that
 # stopped before the formats, and 2 is argparse's usage error.
 EXIT_FORMATS_FAILED = 3
+# Seconds on top of Calibre's own limit for the publisher to prepare the
+# inputs, finish the output and remove its working directory.
+PUBLISHER_OVERHEAD = 60
 # How long calibre_html_publish.py gets, once interrupted, to stop Calibre and
 # remove its working directory before it is killed.
 PUBLISHER_STOP_WAIT = 60
@@ -1776,12 +1797,18 @@ class CalibreOnce:
         return self.path
 
 
+def _print_publisher_output(result):
+    for output in (result.stdout, result.stderr):
+        for line in output.rstrip().splitlines()[-PUBLISH_OUTPUT_LINES:]:
+            print(f"  {line}")
+
+
 def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, calibre=None):
     """Generate a specific format using calibre_html_publish.py.
 
     Returns FORMAT_OK when the file was made, or is there and not older than
     what it is made from; FORMAT_SKIPPED when it has to be made and Calibre is
-    not installed; FORMAT_TIMED_OUT when Calibre ran out of time;
+    not installed; FORMAT_TIMED_OUT when Calibre or its publisher ran out of time;
     FORMAT_PDF_BLOCKED when the macOS sandbox cannot render the PDF;
     FORMAT_STOPPED when SIGTERM or SIGHUP stopped the publisher; and
     FORMAT_FAILED otherwise. calibre, a CalibreOnce, is shared by the formats
@@ -1848,7 +1875,12 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
     try:
         # Interrupted, the publisher stops Calibre and removes its working
         # directory itself; SIGKILL would leave both behind.
-        result = run_tree(cmd, stop_signal=signal.SIGINT, stop_wait=PUBLISHER_STOP_WAIT)
+        result = run_tree(cmd, timeout + PUBLISHER_OVERHEAD, env=publisher_environment(),
+                          stop_signal=signal.SIGINT, stop_wait=PUBLISHER_STOP_WAIT)
+    except TimedOut as e:
+        print(f"Failed to generate {output_ext} (calibre_html_publish.py timed out after {e.timeout} seconds):")
+        _print_publisher_output(e)
+        return FORMAT_TIMED_OUT
     except OSError as e:
         print(f"Cannot make {output_ext}: calibre_html_publish.py could not be started: {e}")
         return FORMAT_FAILED
@@ -1859,9 +1891,7 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
             print(OFFSCREEN_NOTICE)
         return FORMAT_OK
     print(f"Failed to generate {output_ext} (calibre_html_publish.py exited {result.returncode}):")
-    for output in (result.stdout, result.stderr):
-        for line in output.rstrip().splitlines()[-PUBLISH_OUTPUT_LINES:]:
-            print(f"  {line}")
+    _print_publisher_output(result)
     if result.returncode == EXIT_PDF_BLOCKED and output_ext == ".pdf":
         return FORMAT_PDF_BLOCKED
     if result.returncode == EXIT_TIMED_OUT:

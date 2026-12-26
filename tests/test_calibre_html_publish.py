@@ -230,12 +230,19 @@ class MacSandboxTests(unittest.TestCase):
         self.debug = self.root / "calibre-debug"
         self.debug.touch(mode=0o700)
 
-    def publish(self, run, ext="pdf", sandbox=True):
+    def publish(self, run, ext="pdf", sandbox=True, platform="darwin"):
         args = ["calibre_html_publish.py", str(self.book), "-o", str(self.root / ("book." + ext)),
                 "--calibre", str(self.converter)]
-        env = {"CODEX_SANDBOX": "seatbelt", "CALIBRE_CACHE_DIRECTORY": "custom"} if sandbox else {}
+        keep = {"PATH": "/usr/bin", "HOME": str(self.root), "TMPDIR": str(self.root / "tmp"),
+                "CALIBRE_CACHE_DIRECTORY": "custom"}
+        if not sandbox:
+            keep.update(CALIBRE_CONFIG_DIRECTORY="config", CALIBRE_TEMP_DIR="temporary")
+        private = {"FAKE_API_KEY": "private", "OPENAI_API_KEY": "private", "PYTHONPATH": "unrelated"}
+        if sandbox:
+            private["CODEX_SANDBOX"] = "seatbelt"
+        env = {**keep, **private}
         out = io.StringIO()
-        with mock.patch.object(sys, "platform", "darwin"), mock.patch.dict(os.environ, env, clear=True), \
+        with mock.patch.object(sys, "platform", platform), mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(out), \
                 mock.patch.object(calibre_html_publish, "run_tree", side_effect=run) as renderer:
             try:
@@ -244,6 +251,10 @@ class MacSandboxTests(unittest.TestCase):
             except SystemExit as e:
                 code = e.code
             self.assertEqual(dict(os.environ), env)
+            child_env = renderer.call_args.kwargs["env"]
+            self.assertFalse(private.keys() & child_env.keys())
+            for key, value in keep.items():
+                self.assertEqual(child_env[key], value)
         return code, out.getvalue(), renderer
 
     def test_text_pdf_uses_the_bundled_offscreen_renderer_in_the_sandbox(self):
@@ -253,8 +264,8 @@ class MacSandboxTests(unittest.TestCase):
             self.assertEqual(cmd[3], "--")
             self.assertEqual(cmd[6:8], [TITLE, AUTHOR])
             self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
-            self.assertEqual(env["CALIBRE_CACHE_DIRECTORY"], "custom")
             self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[4]).parent)
+            self.assertEqual(Path(env["CALIBRE_TEMP_DIR"]), Path(cmd[4]).parent)
             Path(cmd[5]).write_bytes(b"%PDF-1.4\nexample\n%%EOF\n")
             return calibre_runner.Result(0, "", "")
 
@@ -266,20 +277,29 @@ class MacSandboxTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob("*_conversion_*")))
 
     def test_ordinary_exports_and_other_formats_keep_ebook_convert(self):
-        for ext, sandbox in [("pdf", False), ("docx", True), ("epub", True)]:
+        for ext, sandbox, platform in [("pdf", False, "darwin"), ("pdf", False, "linux"),
+                                       ("docx", True, "darwin"), ("epub", True, "darwin")]:
             def render(cmd, timeout, env=None):
                 self.assertEqual(cmd[0], str(self.converter))
                 if sandbox:
                     self.assertEqual(Path(env["CALIBRE_CONFIG_DIRECTORY"]).parent, Path(cmd[1]).parent)
-                    self.assertNotIn("QT_QPA_PLATFORM", env)
-                else:
-                    self.assertIsNone(env)
+                self.assertNotIn("QT_QPA_PLATFORM", env)
                 Path(cmd[2]).write_bytes(b"made")
                 return calibre_runner.Result(0, "", "")
 
-            code, out, _ = self.publish(render, ext, sandbox)
-            self.assertEqual(code, 0, out)
-            self.assertNotIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+            with self.subTest(ext=ext, sandbox=sandbox, platform=platform):
+                code, out, _ = self.publish(render, ext, sandbox, platform)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn(calibre_html_publish.OFFSCREEN_NOTICE, out)
+
+    def test_an_abort_outside_the_sandbox_is_an_ordinary_failure(self):
+        def abort(cmd, timeout, env):
+            return calibre_runner.Result(-signal.SIGABRT, "", "conversion aborted")
+
+        code, out, _ = self.publish(abort, sandbox=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("conversion aborted", out)
+        self.assertNotIn("graphics services", out)
 
     def test_rich_content_is_never_silently_dropped_when_webengine_aborts(self):
         for body in ('<math><mi>x</mi></math>', '<img src="images/figure.png">', '<svg></svg>'):

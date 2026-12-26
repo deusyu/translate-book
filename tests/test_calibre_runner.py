@@ -19,22 +19,27 @@ import calibre_html_publish  # noqa: E402
 import calibre_runner  # noqa: E402
 import convert  # noqa: E402
 
-# A stand-in for Calibre. Before it does what FAKE_MODE (or, for --version,
-# FAKE_VERSION_MODE) says, it starts a process of its own, as Calibre starts
-# its renderer. Both hold a shared lock on FAKE_LOCK, which can be taken
-# exclusively only once neither runs any more; FAKE_STARTED gets that
-# process's PID, so a test knows it was started. The modes that hang create
-# FAKE_READY once that process runs and, in "hang", its V8 line is written.
+# Only the parent should see these. The fake reads its instructions from
+# files in its own temporary directory and records the names it inherited.
+SENTINELS = {"FAKE_API_KEY": "private", "RECORD_UNRELATED": "private"}
+
+# A stand-in for Calibre. Before it acts, it starts a process of its own,
+# as Calibre starts its renderer. Both hold a shared lock on "lock", which
+# can be taken exclusively only once neither runs any more. "started" gets
+# the child's PID. The modes that hang create "ready" once that process
+# runs and, in "hang", its V8 line is written.
 FAKE_CALIBRE = r'''
 import fcntl, os, signal, subprocess, sys, time
+from pathlib import Path
 
 args = sys.argv[1:]
-mode = os.environ.get("FAKE_VERSION_MODE" if args[:1] == ["--version"] else "FAKE_MODE", "ok")
-lock = open(os.environ["FAKE_LOCK"], "a")
+root = Path(__file__).resolve().parent.parent
+mode = (root / ("version_mode" if args[:1] == ["--version"] else "mode")).read_text(encoding="utf-8")
+lock = open(root / "lock", "a")
 fcntl.flock(lock, fcntl.LOCK_SH)
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], pass_fds=[lock.fileno()],
                          stdin=subprocess.DEVNULL)
-with open(os.environ["FAKE_STARTED"], "a") as started:
+with open(root / "started", "a") as started:
     started.write(f"{child.pid}\n")
 
 
@@ -52,8 +57,12 @@ def write_output(text):
 
 
 if mode == "ok":
+    (root / "environment").write_text("\n".join(sorted(os.environ)), encoding="utf-8")
     print("ebook-convert (calibre 9.0.0)" if args[:1] == ["--version"] else "Output saved")
     write_output("made")
+elif mode == "verbose":
+    for stream, name in ((sys.stdout, "stdout"), (sys.stderr, "stderr")):
+        print(name + "-start" + "x" * (2 * 1024 * 1024) + name + "-end", file=stream, flush=True)
 elif mode == "fail":
     write_output("half")
     sys.stdout.write("Rendering 1 HTML files\n")
@@ -64,7 +73,7 @@ elif mode == "hang":
     write_output("half")
     sys.stderr.write("V8 process OOM (Oilpan: Unprotecting memory.).\n")
     sys.stderr.flush()
-    open(os.environ["FAKE_READY"], "w").close()
+    (root / "ready").touch()
     time.sleep(300)
 elif mode.startswith("signal:"):
     _, name, level = mode.split(":")
@@ -73,8 +82,11 @@ elif mode.startswith("signal:"):
     time.sleep(300)
 elif mode == "cleanup-on-int":
     def clean_up(signum, frame):
+        # Even during the grace period, the parent must drain both pipes.
+        sys.stderr.buffer.write(b"x" * (2 * 1024 * 1024))
+        sys.stderr.flush()
         time.sleep(0.5)
-        open(os.environ["FAKE_CLEANED"], "w").close()
+        (root / "cleaned").touch()
         sys.exit(1)
     signal.signal(signal.SIGINT, clean_up)
     os.kill(ancestor(1), signal.SIGINT)
@@ -83,17 +95,17 @@ elif mode == "hang-then-term-runner-on-int":
     def clean_up(signum, frame):
         os.kill(ancestor(1), signal.SIGTERM)
         time.sleep(0.5)
-        open(os.environ["FAKE_CLEANED"], "w").close()
+        (root / "cleaned").touch()
         sys.exit(1)
     signal.signal(signal.SIGINT, clean_up)
-    open(os.environ["FAKE_READY"], "w").close()
+    (root / "ready").touch()
     time.sleep(300)
 elif mode.startswith("signal-then-on-int:"):
     _, first, second = mode.split(":")
     def clean_up(signum, frame):
         os.kill(ancestor(1), getattr(signal, "SIG" + second))
         time.sleep(0.5)
-        open(os.environ["FAKE_CLEANED"], "w").close()
+        (root / "cleaned").touch()
         sys.exit(1)
     signal.signal(signal.SIGINT, clean_up)
     os.kill(ancestor(1), getattr(signal, "SIG" + first))
@@ -112,18 +124,23 @@ class FakeCalibre:
         self.started = root / "started"
         self.cleaned = root / "cleaned"
         self.ready = root / "ready"
-        fake = root / "fake_calibre.py"
-        fake.write_text(FAKE_CALIBRE, encoding="utf-8")
         self.path = self.bin / "ebook-convert"
         if wrapper:
+            fake = self.bin / "fake_calibre.py"
+            fake.write_text(FAKE_CALIBRE, encoding="utf-8")
             self.path.write_text(f'#!/bin/sh\n"{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
         else:
             self.path.write_text(f"#!{sys.executable}\n" + FAKE_CALIBRE, encoding="utf-8")
         self.path.chmod(0o755)
 
-    def env(self, mode="ok", version_mode="ok"):
-        return {"FAKE_MODE": mode, "FAKE_VERSION_MODE": version_mode, "FAKE_LOCK": str(self.lock),
-                "FAKE_STARTED": str(self.started), "FAKE_CLEANED": str(self.cleaned), "FAKE_READY": str(self.ready)}
+    def configure(self, mode="ok", version_mode="ok"):
+        (self.root / "mode").write_text(mode, encoding="utf-8")
+        (self.root / "version_mode").write_text(version_mode, encoding="utf-8")
+
+    def assert_filtered_environment(self, test):
+        names = set((self.root / "environment").read_text(encoding="utf-8").splitlines())
+        test.assertFalse(names.intersection(SENTINELS))
+        test.assertLessEqual({"PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}, names)
 
     def assert_all_ended(self, test, mode="ok"):
         """No process of the fake runs any more; it must have started its own, unless it hung and was not ready."""
@@ -178,7 +195,8 @@ class RunTreeTests(unittest.TestCase):
 
     def run_tree(self, mode, wrapper=True, calibre=None, **kwargs):
         calibre = calibre or FakeCalibre(self.root, wrapper)
-        with process_guard.library_processes("ebook-convert", env=calibre.env(mode)), python_signal_handling():
+        calibre.configure(mode)
+        with process_guard.library_processes("ebook-convert", env=SENTINELS), python_signal_handling():
             try:
                 return calibre, calibre_runner.run_tree([str(calibre.path), "in.html", str(self.output)], **kwargs)
             except BaseException as e:
@@ -201,11 +219,30 @@ class RunTreeTests(unittest.TestCase):
         self.assertEqual(result.stdout, "Rendering 1 HTML files\n")
         self.assertEqual(result.stderr, "bad \ufffd\ufffd bytes\nTraceback: it broke\n")
 
+    def test_large_logs_are_drained_and_only_the_tail_of_each_stream_is_kept(self):
+        calibre, result = self.run_tree("verbose", timeout=30)
+        calibre.assert_all_ended(self)
+        self.assertEqual(result.returncode, 0)
+        for name, log in (("stdout", result.stdout), ("stderr", result.stderr)):
+            with self.subTest(stream=name):
+                self.assertEqual(len(log), calibre_runner.LOG_BYTES)
+                self.assertTrue(log.endswith(name + "-end\n"))
+                self.assertNotIn(name + "-start", log)
+
+    def test_document_output_stays_complete_while_its_diagnostics_are_bounded(self):
+        calibre, result = self.run_tree("verbose", timeout=30, document=True)
+        calibre.assert_all_ended(self)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "stdout-start" + "x" * (2 * 1024 * 1024) + "stdout-end\n")
+        self.assertEqual(len(result.stderr), calibre_runner.LOG_BYTES)
+        self.assertTrue(result.stderr.endswith("stderr-end\n"))
+
     def test_what_a_successful_program_leaves_running_is_ended(self):
         calibre, result = self.run_tree("ok", timeout=60)
         calibre.assert_all_ended(self)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "made")
+        calibre.assert_filtered_environment(self)
 
     def test_an_interrupt_ends_the_tree_before_it_is_passed_on(self):
         # The fake runs under a wrapper, so its runner is two levels up.
@@ -221,7 +258,7 @@ class RunTreeTests(unittest.TestCase):
 
     def test_an_abandoned_program_gets_the_stop_signal_and_time_to_clean_up(self):
         with self.assertRaises(KeyboardInterrupt):
-            self.run_tree("cleanup-on-int", wrapper=False, stop_signal=signal.SIGINT, stop_wait=30)
+            self.run_tree("cleanup-on-int", wrapper=False, timeout=60, stop_signal=signal.SIGINT, stop_wait=30)
         self.assertTrue((self.root / "cleaned").is_file())
 
     def test_a_signal_before_the_wait_begins_ends_the_tree_before_it_is_passed_on(self):
@@ -318,7 +355,8 @@ class CalibreProbeTests(unittest.TestCase):
 
     def probe(self, version_mode, calibre=None, timeout=2):
         calibre = calibre or self.calibre
-        with process_guard.library_processes("ebook-convert", env=calibre.env(version_mode=version_mode)), \
+        calibre.configure(version_mode=version_mode)
+        with process_guard.library_processes("ebook-convert", env=SENTINELS), \
                 mock.patch.object(calibre_runner, "CALIBRE_PROBE_TIMEOUT", timeout):
             problem = calibre_runner._calibre_problem(str(calibre.path))
         calibre.assert_all_ended(self, version_mode)
@@ -335,6 +373,7 @@ class CalibreProbeTests(unittest.TestCase):
 
     def test_a_probe_that_answers_is_no_problem(self):
         self.assertIsNone(self.probe("ok"))
+        self.calibre.assert_filtered_environment(self)
 
     def test_the_reason_comes_from_stdout_when_stderr_is_blank(self):
         result = calibre_runner.Result(2, "missing library\n", "\n")
@@ -472,8 +511,9 @@ class PublisherProcessTreeTests(unittest.TestCase):
 
     def publish(self, mode, *args, calibre=None):
         calibre = calibre or FakeCalibre(self.root)
+        calibre.configure(mode)
         result = process_guard.run_script("calibre_html_publish.py", self.book, "-o", self.output,
-                                          "--calibre", calibre.path, *args, env=calibre.env(mode), timeout=180)
+                                          "--calibre", calibre.path, *args, env=SENTINELS, timeout=180)
         calibre.assert_all_ended(self, mode)
         self.assertEqual(sorted(p.name for p in self.out_dir.iterdir()), ["book.pdf", "book_doc.html"])
         return result
@@ -507,9 +547,11 @@ class PublisherProcessTreeTests(unittest.TestCase):
                 self.assertEqual(self.output.read_text(encoding="utf-8"), "earlier")
 
     def test_only_a_finished_conversion_replaces_the_output(self):
-        result = self.publish("ok")
+        calibre = FakeCalibre(self.root)
+        result = self.publish("ok", calibre=calibre)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "made")
+        calibre.assert_filtered_environment(self)
 
 
 if __name__ == "__main__":

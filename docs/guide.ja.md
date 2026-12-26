@@ -78,9 +78,13 @@ DRM のかかっていないファイルを使ってください。KFX には対
 - **Calibre** — `ebook-convert` コマンドが使えること（[ダウンロード](https://calibre-ebook.com/)）
 - **Pandoc** — HTML↔Markdown 変換に使用（[ダウンロード](https://pandoc.org/)）
 - **Python 3.9 以上**（macOS の Xcode コマンドラインツールに付属する `/usr/bin/python3`（3.9.6）で動きます）と以下のパッケージ:
-  - `pypandoc` — 任意（`pip install pypandoc`）。ない場合は `pandoc` コマンドを直接呼び出します
   - `beautifulsoup4` — 任意。目次生成の精度が上がります（`pip install beautifulsoup4`）
 - **レイアウトを解析する PDF パーサー** — 任意。数式や表の多い PDF やスキャン画像から Markdown を抽出する際に使えます。対応パーサーは [ステップ 1](#convert) の表を参照してください。
+
+Pandoc は `PYPANDOC_PANDOC` の指定、`PATH`、一部の pypandoc パッケージに同梱された実行ファイルの順に探し、直接起動します。
+バージョン確認は 10 秒、Pandoc の変換は 1 回につき 10 分、オプションの PDF パーサーはモデルのダウンロードを含めて 1 時間でタイムアウトします。
+変換ツールに渡す環境変数は限定されています。認証情報が必要な場合や時間が足りない場合は、パーサーを別途実行し、出力した Markdown を読み込んでください。
+診断ログは各ストリームの末尾 64 KiB を保持します。Pandoc から一度にメモリに読み込む JSON、Markdown、対訳 HTML が 512 MiB を超えた場合は、不完全な本を保存しないようエラーで停止します。
 
 ## クイックスタート
 

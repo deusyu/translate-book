@@ -54,7 +54,7 @@ the checks. This development workflow is separate from translating a book.
   that installs python-markdown and beautifulsoup4 adds `python-markdown beautifulsoup4` to that
   list, so their tests fail instead of skipping too.
 - **The full pipeline additionally needs** Calibre (`ebook-convert`) and Pandoc binaries,
-  plus the `beautifulsoup4` and `markdown` packages (`pypandoc` is optional: `convert.py` calls the `pandoc` binary without it). Missing pieces degrade
+  plus the `beautifulsoup4` and `markdown` packages. Missing pieces degrade
   individual output formats rather than failing the run: without Calibre, the DOCX, EPUB and
   PDF that have to be made are SKIPPED and `merge_and_build.py` exits 0. A format that Calibre
   is installed for but cannot make is FAILED, and `merge_and_build.py` exits 3 once it has

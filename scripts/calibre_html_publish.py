@@ -20,7 +20,7 @@ if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
-from calibre_runner import CalibreProblem, TimedOut, find_calibre_convert, run_tree
+from calibre_runner import CalibreProblem, TimedOut, calibre_environment, find_calibre_convert, run_tree
 from convert import OwnDir
 from design_tokens import PRINT_POINTS, TOKENS
 from pdf_fonts import repair_pdf_fonts
@@ -281,14 +281,13 @@ class PdfSandboxError(Exception):
     """Running the same PDF command again in this sandbox would fail."""
 
 
-def _sandbox_environment(work_dir):
+def _conversion_environment(work_dir, sandbox):
     """Keep Calibre's writes in the private conversion directory unless explicitly configured."""
-    if sys.platform != "darwin" or os.environ.get("CODEX_SANDBOX") != "seatbelt":
-        return None
-    env = os.environ.copy()
-    env.setdefault("CALIBRE_CONFIG_DIRECTORY", os.path.join(work_dir, ".calibre-config"))
-    env.setdefault("CALIBRE_CACHE_DIRECTORY", os.path.join(work_dir, ".calibre-cache"))
-    env.setdefault("CALIBRE_TEMP_DIR", work_dir)
+    env = calibre_environment()
+    if sandbox:
+        env.setdefault("CALIBRE_CONFIG_DIRECTORY", os.path.join(work_dir, ".calibre-config"))
+        env.setdefault("CALIBRE_CACHE_DIRECTORY", os.path.join(work_dir, ".calibre-cache"))
+        env.setdefault("CALIBRE_TEMP_DIR", work_dir)
     return env
 
 
@@ -400,10 +399,11 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
             "--pdf-mono-font-size", str(PRINT_POINTS)
         ])
     
-    env = _sandbox_environment(os.path.dirname(os.path.abspath(html_file)))
+    sandbox = sys.platform == "darwin" and os.environ.get("CODEX_SANDBOX") == "seatbelt"
+    env = _conversion_environment(os.path.dirname(os.path.abspath(html_file)), sandbox)
     # WebEngine aborts registering with macOS AppKit in a seatbelt sandbox,
     # even with writable preferences and QT_QPA_PLATFORM=offscreen.
-    renderer = _text_renderer(calibre_path, html_file) if env and format_type == "pdf" else None
+    renderer = _text_renderer(calibre_path, html_file) if sandbox and format_type == "pdf" else None
     if renderer:
         env["QT_QPA_PLATFORM"] = "offscreen"
         cmd = [renderer, "-e", str(Path(__file__).with_name("offscreen_pdf.py")), "--",
@@ -425,7 +425,7 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
         print(f"ERROR: Calibre conversion failed with exit status {result.returncode}")
         if renderer:
             print("ERROR: Calibre's offscreen text renderer failed. See its output above.")
-        elif env and format_type == "pdf" and result.returncode in (-signal.SIGABRT, 128 + signal.SIGABRT):
+        elif sandbox and format_type == "pdf" and result.returncode in (-signal.SIGABRT, 128 + signal.SIGABRT):
             raise PdfSandboxError
         return False
     if not os.path.isfile(output_file):
@@ -484,6 +484,8 @@ def main():
         sys.exit(1)
     
     timeout = args.timeout if args.timeout is not None else calibre_timeout(input_html)
+    if timeout <= 0:
+        parser.error("--timeout must be positive")
 
     # Determine output format
     format_type = get_output_format(output_file)

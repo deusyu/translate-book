@@ -33,7 +33,7 @@ import merge_and_build  # noqa: E402
 
 class ConvertWithPandocTests(unittest.TestCase):
     def test_renders_tex_math_as_mathml(self):
-        with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
+        with mock.patch.object(merge_and_build, "run_pandoc") as run_mock:
             run_mock.return_value.stderr = ""
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -50,7 +50,7 @@ class ConvertWithPandocTests(unittest.TestCase):
             "[WARNING] Could not convert TeX math a & b, rendering as TeX:\n  a & b\n    ^\n  unexpected '&'\n"
             "[WARNING] Could not convert TeX math x \\quad \\\\, rendering as TeX:\n  unexpected control sequence \\\\\n"
         )
-        with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
+        with mock.patch.object(merge_and_build, "run_pandoc") as run_mock:
             run_mock.return_value.stderr = stderr
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -95,7 +95,7 @@ class ConvertWithPandocTests(unittest.TestCase):
 
     def test_uses_ascii_heading_ids(self):
         # Non-ASCII ids lose their anchors in Calibre's split EPUB TOC.
-        with mock.patch.object(merge_and_build.subprocess, "run") as run_mock:
+        with mock.patch.object(merge_and_build, "run_pandoc") as run_mock:
             run_mock.return_value.stderr = ""
             with contextlib.redirect_stdout(io.StringIO()):
                 merge_and_build.convert_with_pandoc("in.md", "out.html", "Title", "zh-CN")
@@ -567,7 +567,7 @@ class OutputsRecordTests(unittest.TestCase):
         (self.temp_dir / "book_doc.html").write_text("<html></html>", encoding="utf-8")
         made = []
 
-        def calibre(cmd, **kwargs):
+        def calibre(cmd, timeout, **kwargs):
             output = Path(cmd[4])
             made.append(output.name)
             if output.name == "book.pdf" and made.count("book.pdf") == 1:
@@ -599,7 +599,7 @@ class OutputsRecordTests(unittest.TestCase):
                                                   encoding="utf-8")
         (self.temp_dir / "export_name.txt").write_text("My Book\n", encoding="utf-8")
 
-        def calibre(cmd, **kwargs):
+        def calibre(cmd, timeout, **kwargs):
             Path(cmd[4]).write_bytes(b"made from " + cmd[2].encode())
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -2282,8 +2282,8 @@ class FormatResultTests(unittest.TestCase):
         """Run generate_formats with the real generate_format; publish stands in for the publisher run."""
         commands = []
 
-        def run(cmd, **kwargs):
-            commands.append((cmd, kwargs))
+        def run(cmd, timeout, **kwargs):
+            commands.append((cmd, timeout, kwargs))
             if publish:
                 return publish(cmd)
             Path(cmd[4]).write_bytes(b"made")
@@ -2308,7 +2308,7 @@ class FormatResultTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         results, commands, out = self.generate_with_publisher(publish)
-        self.assertEqual([Path(cmd[4]).suffix for cmd, _ in commands], [".docx", ".epub", ".pdf"])
+        self.assertEqual([Path(cmd[4]).suffix for cmd, _, _ in commands], [".docx", ".epub", ".pdf"])
         self.assertEqual(results, {".docx": merge_and_build.FORMAT_OK, ".epub": merge_and_build.FORMAT_OK,
                                    ".pdf": merge_and_build.FORMAT_PDF_BLOCKED})
         self.assertIn("PDF renderer blocked", out)
@@ -2349,15 +2349,18 @@ class FormatResultTests(unittest.TestCase):
             Path(cmd[4]).write_bytes(b"made")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        results, commands, _ = self.generate_with_publisher(publish)
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "private"}):
+            results, commands, _ = self.generate_with_publisher(publish)
         self.assertEqual(results, dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK))
         self.assertEqual(self.find.call_count, 1)
         self.assertEqual(len(commands), 4)
-        for cmd, kwargs in commands:
+        for cmd, timeout, kwargs in commands:
             self.assertEqual(cmd[cmd.index("--calibre") + 1], "/x/ebook-convert")
+            self.assertEqual(timeout, 600 + merge_and_build.PUBLISHER_OVERHEAD)
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
             # Interrupted, the publisher gets SIGINT and time to stop Calibre itself.
-            self.assertEqual(kwargs, {"stop_signal": signal.SIGINT,
-                                      "stop_wait": merge_and_build.PUBLISHER_STOP_WAIT})
+            self.assertEqual(kwargs["stop_signal"], signal.SIGINT)
+            self.assertEqual(kwargs["stop_wait"], merge_and_build.PUBLISHER_STOP_WAIT)
 
     def test_without_calibre_each_format_that_has_to_be_made_is_skipped(self):
         self.find.return_value = None
@@ -2401,9 +2404,32 @@ class FormatResultTests(unittest.TestCase):
             book.truncate(5_000_000)
         _, commands, out = self.generate_with_publisher()
         self.assertEqual(len(commands), 3)
-        for cmd, _ in commands:
+        for cmd, timeout, _ in commands:
             self.assertEqual(cmd[cmd.index("--timeout") + 1], "1200")
+            self.assertEqual(timeout, 1200 + merge_and_build.PUBLISHER_OVERHEAD)
+            self.assertGreater(timeout, 1200)
         self.assertIn("Making .pdf with Calibre (time limit: 1200 seconds)", out)
+
+    def test_a_stalled_publisher_times_out_once_and_keeps_the_earlier_pdf(self):
+        pdf = Path(self.temp_dir, "book.pdf")
+        pdf.write_bytes(b"earlier")
+        os.utime(pdf, (100, 100))
+        limit = 600 + merge_and_build.PUBLISHER_OVERHEAD
+
+        def publish(cmd):
+            if cmd[4].endswith(".pdf"):
+                raise merge_and_build.TimedOut(limit, "preparing PDF\n", "last error\n")
+            Path(cmd[4]).write_bytes(b"made")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        results, commands, out = self.generate_with_publisher(publish)
+        self.assertEqual([Path(cmd[4]).suffix for cmd, _, _ in commands], [".docx", ".epub", ".pdf"])
+        self.assertEqual(results[".pdf"], merge_and_build.FORMAT_TIMED_OUT)
+        self.assertIn(f"calibre_html_publish.py timed out after {limit} seconds", out)
+        self.assertIn("preparing PDF", out)
+        self.assertIn("last error", out)
+        self.assertEqual(pdf.read_bytes(), b"earlier")
+        self.assertEqual(set(_recorded(self.temp_dir)), {"book.docx", "book.epub"})
 
     def test_no_html_to_make_formats_from_is_a_failure_said_under_cannot_make(self):
         os.remove(Path(self.temp_dir, "book_doc.html"))
@@ -2423,7 +2449,7 @@ class FormatResultTests(unittest.TestCase):
                       out.getvalue())
 
     def run_publish(self, returncode, stdout="", stderr=""):
-        def publish(cmd, **kwargs):
+        def publish(cmd, timeout, **kwargs):
             return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
         out = io.StringIO()

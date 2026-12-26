@@ -497,7 +497,7 @@ class PairTests(unittest.TestCase):
 class RenderSideTests(unittest.TestCase):
     def render(self, html):
         done = SimpleNamespace(returncode=0, stdout=html, stderr="")
-        with mock.patch.object(merge_and_build.subprocess, "run", return_value=done):
+        with mock.patch.object(merge_and_build, "run_pandoc", return_value=done):
             return merge_and_build._render_side(["a", "b"], "src")
 
     def test_text_before_the_first_pair_is_laid_to_the_first_pair(self):
@@ -1209,7 +1209,7 @@ class BuildTests(unittest.TestCase):
         self.temp = Path(tmp.name) / "book_temp"
 
     def main(self, *args, pandoc=True):
-        def calibre(cmd, **kwargs):
+        def calibre(cmd, timeout, **kwargs):
             Path(cmd[4]).write_bytes(b"made from " + cmd[2].encode())
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -1278,6 +1278,18 @@ class BuildTests(unittest.TestCase):
         code, out = self.main(pandoc=False)
         self.assertEqual(code, 0, out)
         self.assertIn("book_bilingual.html: SKIPPED (pandoc is not installed)", out)
+
+    def test_a_timed_out_probe_is_not_a_missing_pandoc(self):
+        write_temp(self.temp, TRICKY)
+        earlier = self.temp / "book_bilingual.html"
+        earlier.write_bytes(b"earlier")
+        with mock.patch.object(merge_and_build, "run_pandoc",
+                               side_effect=merge_and_build.TimedOut(10, "", "")):
+            code, out = self.main()
+        self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
+        self.assertIn("pandoc version check timed out after 10 seconds", out)
+        self.assertNotIn("SKIPPED (pandoc is not installed)", out)
+        self.assertEqual(earlier.read_bytes(), b"earlier")
 
     @process_guard.needs("pandoc")
     def test_cleanup_keeps_the_page_and_a_later_build_stops_at_the_merge(self):

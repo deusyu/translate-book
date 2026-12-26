@@ -231,10 +231,9 @@ name is renamed to the new name when `convert.py` can tell it was made from
 this book; `convert.py` says so. Otherwise it is left alone, and the book is
 converted afresh.
 
-The conversion needs Calibre (`ebook-convert`) and the `pandoc` binary;
-`pypandoc` is used when installed but is not required. If `convert.py` stops
-on a missing tool, tell the user which tool is missing and how you plan to
-install it. Do not install it without the user's consent, unless they have
+The conversion calls Calibre (`ebook-convert`) and the `pandoc` binary directly.
+If `convert.py` stops on a missing tool, tell the user which tool is missing
+and how you plan to install it. Do not install it without the user's consent, unless they have
 already told you that you may install missing tools. Once it is installed,
 run Step 2 again: the temp dir is reused, and the book's title and author are
 kept in `config.txt`.
