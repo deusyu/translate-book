@@ -34,7 +34,8 @@ from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NO
                                   _move_into_place, calibre_timeout)
 from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, Terminated, TimedOut, find_calibre_convert,
                             publisher_environment, run_pandoc, run_tree)
-from convert import Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request
+from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request,
+                     srcset_url_spans)
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -2389,7 +2390,11 @@ def _read_json_file(path):
         os.close(fd)
 
 
-def _read_outputs_record(temp_dir):
+class _ReadingFolderError(ValueError):
+    """A published edition cannot be used as a build cache."""
+
+
+def _read_outputs_record(temp_dir, *, expected_assets=None):
     """Return {name: identity} from OUTPUTS_RECORD, or {} if temp_dir has none.
 
     Raises ValueError if it is there but unusable: not a regular file, not the
@@ -2400,6 +2405,15 @@ def _read_outputs_record(temp_dir):
         data = _read_json_file(os.path.join(temp_dir, OUTPUTS_RECORD))
     except FileNotFoundError:
         return {}
+    # Only the exporter can supply the exact set of media it just copied.
+    # Never accept asset paths from a record as targets for --delete-outputs.
+    if isinstance(data, dict) and "assets" in data and expected_assets is None:
+        raise _ReadingFolderError("This is a reading folder. Use the working directory instead.")
+    if expected_assets is not None:
+        assets = data.pop("assets", None) if isinstance(data, dict) else None
+        if (not isinstance(assets, dict) or set(assets) != set(expected_assets)
+                or not all(_is_identity(entry) for entry in assets.values())):
+            raise ValueError(f"missing or invalid media entries in {OUTPUTS_RECORD}")
     if not (isinstance(data, dict) and set(data) == {"version", "files"} and type(data["version"]) is int
             and data["version"] == 1 and isinstance(data["files"], dict)):
         raise ValueError('it is not {"version": 1, "files": {...}} as a build writes it')
@@ -2413,14 +2427,19 @@ def _read_outputs_record(temp_dir):
 
 def _unusable_record(reason):
     """Explain an OUTPUTS_RECORD that _read_outputs_record() rejected."""
+    if isinstance(reason, _ReadingFolderError):
+        return str(reason)
     return (f"{OUTPUTS_RECORD} cannot be used ({reason}). It records the files earlier builds "
             f"wrote, so that --delete-outputs deletes those and nothing else. Repair it, or "
             f"delete it; --delete-outputs then leaves the outputs of earlier builds for you to "
             f"delete.")
 
 
-def _write_outputs_record(temp_dir, files):
-    data = json.dumps({"version": 1, "files": files}, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+def _write_outputs_record(temp_dir, files, *, assets=None):
+    record = {"version": 1, "files": files}
+    if assets is not None:
+        record["assets"] = assets
+    data = json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
     _write_atomically(os.path.join(temp_dir, OUTPUTS_RECORD), data.encode('utf-8', 'surrogateescape'))
 
 
@@ -2438,16 +2457,26 @@ def _identity_at(path):
         os.close(fd)
 
 
-def _record_outputs(temp_dir, *names):
+def _record_outputs(temp_dir, *names, assets=None):
     """Record in OUTPUTS_RECORD the files in temp_dir named names, which the caller has just written.
 
     Call it only once a write has succeeded, and never for a file a step
     skipped: --delete-outputs deletes what is recorded while it is unchanged.
     A step that fails records nothing, so --delete-outputs leaves what it
-    half-wrote. The entries of other files stay as they were.
+    half-wrote. The entries of other files stay as they were. For a new
+    reading folder, record its media separately and require every copy.
     """
     written = {name: _identity_at(os.path.join(temp_dir, name)) for name in names}
     found = {name: identity for name, identity in written.items() if identity is not None}
+    if assets is not None:
+        media = {name: _identity_at(os.path.join(temp_dir, name)) for name in assets}
+        if len(found) != len(written) or None in media.values():
+            raise OSError(f"could not identify every reading copy for {OUTPUTS_RECORD}")
+        try:
+            _write_outputs_record(temp_dir, found, assets=media)
+        except OSError as e:
+            raise OSError(f"could not write {OUTPUTS_RECORD}: {e}") from e
+        return
     why = "it is not a regular file, or it changed while it was read"
     if found:
         try:
@@ -2507,18 +2536,36 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     return copied
 
 
+class _ReaderMedia(HTMLParser):
+    """Collect reader dependencies without changing the bilingual image pairing rules."""
+
+    def __init__(self):
+        super().__init__()
+        self.refs = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ("img", "source", "embed"):
+            return
+        attrs = dict(attrs)
+        if tag in ("img", "embed") and attrs.get("src"):
+            self.refs.append(attrs["src"])
+        if tag in ("img", "source") and attrs.get("srcset"):
+            value = attrs["srcset"]
+            self.refs.extend(value[a:b] for a, b in srcset_url_spans(value))
+
+
 def _page_images(root, page):
-    """Find the local images used by this reader, including the bilingual source."""
-    parser = _HtmlShape()
+    """Find the local media used by this reader, including the bilingual source."""
+    parser = _ReaderMedia()
     parser.feed(page.read_text(encoding="utf-8"))
     parser.close()
-    for src in parser.images:
+    for src in parser.refs:
         url = urlsplit(src.strip())
         if url.scheme in ("data", "http", "https") or (not url.scheme and url.netloc):
             continue
         relative = resolve_ref(root, src)
         if not relative or not (root / relative).is_file():
-            raise ValueError(f"missing or unsafe local image {src!r} in {page.name}")
+            raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
         yield Path(relative)
 
 
@@ -2547,8 +2594,9 @@ def export_folder(temp_dir, export_name, results):
         for name in files:
             shutil.copy2(root / name, edition / names[name])
         copies = [names[name] for name in files]
-        _record_outputs(edition, *copies)
-        if set(_read_outputs_record(edition)) != set(copies):
+        assets = {path.as_posix() for path in images}
+        _record_outputs(edition, *copies, assets=assets)
+        if set(_read_outputs_record(edition, expected_assets=assets)) != set(copies):
             raise OSError(f"could not record the reading copies in {OUTPUTS_RECORD}")
 
         base = root.name.removesuffix("_temp") + "_translated"
@@ -2800,7 +2848,11 @@ def main():
     try:
         title_override = args.title or read_name_file(temp_dir, TITLE_FILE)
         author_override = args.author or read_name_file(temp_dir, AUTHOR_FILE)
-        export_name_given = args.export_name or read_name_file(temp_dir, EXPORT_NAME_FILE)
+        # A later cleanup must not recreate aliases from the last export or
+        # overwrite files the user placed beside the canonical outputs.
+        export_name_given = args.export_name
+        if not export_name_given and (not args.cleanup or args.export_folder):
+            export_name_given = read_name_file(temp_dir, EXPORT_NAME_FILE)
         cover = args.cover or stored_request_cover(temp_dir)
         bilingual = load_record(temp_dir) is not None
     except (OSError, ValueError) as e:

@@ -1042,11 +1042,17 @@ This produces in the temp directory:
 
 With `--export-folder`, each build creates a fresh folder. For example,
 `Alice_temp/` gives `Alice_translated/`, then `Alice_translated-2/` and so on.
-The folder contains the web page, its local images at their original paths and a
-`build_outputs.json` record. It includes the bilingual page, DOCX, EPUB
-and PDF only for formats marked OK. Keep the images with the pages.
-The folder appears only once all copies succeed. If copying fails, report
-the error. Earlier folders stay intact.
+The folder contains the web page and, when marked OK, the bilingual page,
+DOCX, EPUB and PDF. Keep the pages with their local files, including images,
+`srcset` variants and embedded PDFs. These keep their original relative paths.
+`build_outputs.json` records the reading copies. Its `assets` field lists
+relative paths, sizes and SHA-256 hashes for the local media. Use
+`--delete-outputs` only on the working directory. The script refuses to
+delete files from a reading folder.
+The build exits with status 3 if a required local file is missing or
+unsafe, if a copy fails or if it cannot write this record. Report the
+error. The working files and earlier folders stay intact. No partial
+folder appears.
 
 The build ends with a list of format results. OK means this build made the
 format, or its file was already there and is not older than what it is made
@@ -1117,9 +1123,11 @@ Tell the user:
 Do not run `--cleanup` as part of this report. Offer it only after the user
 says they expect no more edits, and before running it, say what it deletes
 (see Step 7). For cleanup alone, add `--cleanup` to the matching Step 7
-command for the temp directory only. This keeps existing outputs without
-creating another reading folder. If any format is SKIPPED or FAILED,
-the script skips cleanup and keeps the intermediates.
+command for the temp directory only. Without `--export-folder` or
+`--export-name`, cleanup ignores `export_name.txt`, so it creates no new
+reading folder or named copies and leaves existing copies untouched. If any
+format is SKIPPED or FAILED, the script skips cleanup and keeps the
+intermediates.
 
 ### 9. Spot Fixes After the Build
 
