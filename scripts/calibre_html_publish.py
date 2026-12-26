@@ -20,7 +20,7 @@ if os.name == "nt":
     sys.exit("translate-book runs on macOS and Linux only. "
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
-from calibre_runner import CalibreProblem, TimedOut, calibre_environment, find_calibre_convert, run_tree
+from calibre_runner import CalibreProblem, Terminated, TimedOut, calibre_environment, find_calibre_convert, run_tree
 from convert import OwnDir
 from design_tokens import PRINT_POINTS, TOKENS
 from pdf_fonts import repair_pdf_fonts
@@ -408,6 +408,9 @@ def convert_html_with_calibre(html_file, output_file, format_type, timeout=600, 
     print(f"Starting conversion (timeout: {timeout}s)...")
     try:
         result = run_tree(cmd, timeout, env=env)
+    except (KeyboardInterrupt, Terminated) as e:
+        _print_calibre_output(getattr(e, "stdout", ""), getattr(e, "stderr", ""))
+        raise
     except TimedOut as e:
         _print_calibre_output(e.stdout, e.stderr)
         print(f"ERROR: Calibre was still converting after {timeout} seconds and was stopped")
@@ -567,11 +570,15 @@ def main():
         print(f"\nERROR: Conversion to {format_type.upper()} failed: it timed out")
         sys.exit(EXIT_TIMED_OUT)
     except KeyboardInterrupt:
-        print("\nConversion interrupted by user")
+        print("\nConversion interrupted")
         sys.exit(1)
     except Exception as e:
         print(f"Error: {e}")
         sys.exit(1)
 
 if __name__ == '__main__':
+    # The build sends SIGINT to this session to request cleanup, including
+    # when a shell launched the build in the background with SIGINT ignored.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     main()

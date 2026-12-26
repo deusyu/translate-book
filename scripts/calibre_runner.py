@@ -273,6 +273,7 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
             stdin.write(input_text.encode("utf-8"))
             stdin.seek(0)
         proc = None
+        interrupted = None
         abandoned = timed_out = True
         try:
             proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -287,6 +288,10 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
                 abandoned = timed_out = False
             except subprocess.TimeoutExpired:
                 signals.stop_raising()
+            except (KeyboardInterrupt, Terminated) as e:
+                # Stop the group, then drain any last diagnostics before
+                # passing the original signal on to the caller.
+                interrupted = e
         finally:
             signals.stop_raising()
             if proc is not None:
@@ -300,6 +305,10 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
                     raise ValueError("Pandoc output stream did not close")
                 break
         stderr = err.decode("utf-8", errors="replace")
+        if interrupted is not None:
+            interrupted.stdout = out[-LOG_BYTES:].decode("utf-8", errors="replace")
+            interrupted.stderr = stderr
+            raise interrupted
         if timed_out:
             raise TimedOut(timeout, out[-LOG_BYTES:].decode("utf-8", errors="replace"), stderr)
         stdout = out.decode("utf-8", errors="strict" if document and not proc.returncode else "replace")

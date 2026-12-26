@@ -78,6 +78,8 @@ elif mode == "hang":
 elif mode.startswith("signal:"):
     _, name, level = mode.split(":")
     write_output("half")
+    print("rendering before signal", flush=True)
+    print("diagnostic before signal", file=sys.stderr, flush=True)
     os.kill(ancestor(int(level)), getattr(signal, "SIG" + name))
     time.sleep(300)
 elif mode == "cleanup-on-int":
@@ -536,6 +538,18 @@ class PublisherProcessTreeTests(unittest.TestCase):
         self.assertIn("bad \ufffd\ufffd bytes", result.stderr)
         self.assertIn("Traceback: it broke", result.stderr)
         self.assertIn("failed with exit status 1", result.stdout)
+
+    def test_background_publisher_honors_stop_and_forwards_calibre_diagnostics(self):
+        # Non-interactive shells can ignore SIGINT for background jobs. The
+        # publisher still needs to accept the build's group cleanup request.
+        with python_signal_handling():
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            result = self.publish("signal:INT:2", "--timeout", "5")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("rendering before signal", result.stdout)
+        self.assertIn("diagnostic before signal", result.stderr)
+        self.assertNotIn("by user", result.stdout)
+        self.assertEqual(self.output.read_bytes(), b"earlier")
 
     def test_signals_to_the_publisher_end_calibre_and_its_working_directory_first(self):
         # The fake runs under a wrapper, so the publisher is two levels up.
