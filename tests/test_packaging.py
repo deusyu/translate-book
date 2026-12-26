@@ -240,7 +240,7 @@ class SkillDefinitionTest(unittest.TestCase):
         preview = command + ' --figure-preview'
         overlay = command + ' --figure-overlay'
         self.assertEqual([cmd for cmd in commands if ' --figure-' in cmd],
-                         [preview, overlay])
+                         [preview, overlay + ' --export-folder', overlay])
         self.assertIn(command, commands)
         self.assertIn("Only an explicit request", self._step("3.2"))
         self.assertIn("tables alone", self._step("7"))
@@ -1461,6 +1461,12 @@ class SkillShellCommandTest(unittest.TestCase):
                 state = json.loads((temp_dir / "run_state.json").read_text(encoding="utf-8"))
                 self.assertEqual(sorted(state["chunks"]), ["chunk0001", "chunk0002"])
 
+    def test_only_full_builds_offer_a_reading_folder(self):
+        self.assertEqual([cmd for cmd in self.commands if "--export-folder" in cmd], [
+            self.BUILD + " --export-folder",
+            self.BUILD + " --figure-overlay --export-folder",
+        ])
+
     def test_build_takes_no_book_text(self):
         self.assertIn(self.BUILD, self.commands)
         step = self.text[self.text.index("### 7."):self.text.index("### 8.")]
@@ -1471,7 +1477,7 @@ class SkillShellCommandTest(unittest.TestCase):
         # The deletion is the first thing a rebuild does, before any file it reads changes.
         step = self.text[self.text.index("### 7."):self.text.index("### 8.")]
         delete = step.index(self.command("--delete-outputs"))
-        build = re.search(rf"^{re.escape(self.BUILD)}$", step, re.M).start()
+        build = step.index(self.BUILD + " --export-folder")
         for later in ["title.txt", "export_name.txt", "author.txt"]:
             with self.subTest(later=later):
                 self.assertLess(delete, step.index(later))

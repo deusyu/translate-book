@@ -22,7 +22,7 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from bilingual import load_record, pair_book, strip_book
 from figure_text import figure_block_ranges, figure_blocks, figure_text_error, resolve_ref, without_figure_blocks
@@ -2507,6 +2507,65 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     return copied
 
 
+def _page_images(root, page):
+    """Find the local images used by this reader, including the bilingual source."""
+    parser = _HtmlShape()
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    for src in parser.images:
+        url = urlsplit(src.strip())
+        if url.scheme in ("data", "http", "https") or (not url.scheme and url.netloc):
+            continue
+        relative = resolve_ref(root, src)
+        if not relative or not (root / relative).is_file():
+            raise ValueError(f"missing or unsafe local image {src!r} in {page.name}")
+        yield Path(relative)
+
+
+def export_folder(temp_dir, export_name, results):
+    """Publish one complete reading folder beside the cache, preserving earlier editions."""
+    root = Path(temp_dir).resolve()
+    bilingual = results.get(BILINGUAL_PAGE) == FORMAT_OK
+    stem = _validate_export_name(export_name, bilingual=bilingual) if export_name else "book"
+    names = _export_copy_names(stem)
+    pages = ["book.html", BILINGUAL_PAGE] if bilingual else ["book.html"]
+    files = pages + ["book" + ext for ext in FORMAT_EXTS if results.get(ext) == FORMAT_OK]
+    for name in files:
+        source = root / name
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"missing or unsafe export source: {source}")
+    images = {path for page in pages for path in _page_images(root, root / page)}
+
+    # Stage on the same filesystem. A failed copy or interrupt only leaves the
+    # temporary directory to clean up, and never consumes an edition number.
+    with tempfile.TemporaryDirectory(prefix=".translate-book-export-", dir=root.parent) as staging:
+        edition = Path(staging) / "edition"
+        edition.mkdir()
+        for path in sorted(images):
+            (edition / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / path, edition / path)
+        for name in files:
+            shutil.copy2(root / name, edition / names[name])
+        copies = [names[name] for name in files]
+        _record_outputs(edition, *copies)
+        if set(_read_outputs_record(edition)) != set(copies):
+            raise OSError(f"could not record the reading copies in {OUTPUTS_RECORD}")
+
+        base = root.name.removesuffix("_temp") + "_translated"
+        number = 1
+        while True:
+            folder = root.parent / (base if number == 1 else f"{base}-{number}")
+            number += 1
+            if os.path.lexists(folder):
+                continue
+            try:
+                return edition.rename(folder)
+            except OSError:
+                # Another export may have finished while we chose this name.
+                if not os.path.lexists(folder):
+                    raise
+
+
 def _delete_recorded(path, entry):
     """Delete path if it still holds what a build recorded as entry.
 
@@ -2692,7 +2751,9 @@ def main():
     parser.add_argument('--author', default=None, help='Author name (override config)')
     parser.add_argument('--lang', default=None, help='Output language code (override config)')
     parser.add_argument('--cover', default=None, help='Cover image path for EPUB output')
-    parser.add_argument('--export-name', default=None, help='Optional filename stem for exported alias copies')
+    parser.add_argument('--export-folder', action='store_true',
+                        help='Copy the readers, their local images and successful formats to a new sibling folder')
+    parser.add_argument('--export-name', default=None, help='Optional filename stem for exported copies')
     parser.add_argument('--cleanup', action='store_true', help='Remove intermediate artifacts after successful build')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--figure-overlay', action='store_true',
@@ -2707,6 +2768,8 @@ def main():
                            'and exit without building')
 
     args = parser.parse_args()
+    if args.export_folder and (args.figure_preview or args.headings or args.delete_outputs):
+        parser.error('--export-folder requires a full build')
     temp_dir = args.temp_dir
 
     if not os.path.isdir(temp_dir):
@@ -2813,7 +2876,13 @@ def main():
     all_formats_ok = all(status == FORMAT_OK for status in format_results.values())
     failed = [ext for ext, status in format_results.items() if status not in (FORMAT_OK, FORMAT_SKIPPED)]
 
-    if export_name:
+    if args.export_folder:
+        try:
+            folder = export_folder(temp_dir, export_name, format_results)
+        except (OSError, ValueError) as e:
+            print(f"Could not export the reading folder: {e}", file=sys.stderr)
+            sys.exit(EXIT_FORMATS_FAILED)
+    elif export_name:
         if all_formats_ok:
             aliases = export_named_aliases(temp_dir, export_name, bilingual=bilingual_status == FORMAT_OK)
             if aliases:
@@ -2825,9 +2894,14 @@ def main():
 
     if failed:
         print(f"\n=== Build finished, but {', '.join(failed)} failed ===")
-        print(f"The other outputs are saved to: {temp_dir}")
     else:
         print("\n=== Build Complete ===")
+    if args.export_folder:
+        print(f"Reading folder: {folder}")
+        print(f"Build files in: {temp_dir}")
+    elif failed:
+        print(f"The other outputs are saved to: {temp_dir}")
+    else:
         print(f"All outputs saved to: {temp_dir}")
 
     # List generated files

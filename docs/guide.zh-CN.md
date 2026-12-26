@@ -272,7 +272,11 @@ python3 scripts/convert.py guide.pdf --olang zh --preserve-sections cover titlep
 
 ### 3. 查看输出
 
-输出文件放在 `{book_name}_temp/` 中。转换脚本会去掉扩展名、规范化文件名，并将空格和大部分标点替换成下划线。例如，`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/`。
+阅读或分享时，用 agent 给出的目录。Skill 默认在 `{book_name}_temp/` 旁边创建 `{book_name}_translated/`。再次导出会在目录名后依次加上 `-2`、`-3`，保留之前的版本。如果只想用工作目录，可以告诉 agent 不要单独导出。
+
+独立目录里有网页版、网页引用的本地图片（保留原有相对路径）和导出记录 `build_outputs.json`。双语对照页、DOCX、EPUB 和 PDF 只有在本次构建中标为 `OK` 才会放进这个目录。分享时请发送整个目录，以免图片无法显示。预览页 `figure_preview.html` 和 `book_doc.html` 留在工作目录。
+
+下表列出工作目录 `{book_name}_temp/` 里的文件。转换脚本会去掉扩展名，将空格和大部分标点替换成下划线。例如，`《三体》（刘慈欣）.epub` 对应 `三体_刘慈欣_temp/` 和 `三体_刘慈欣_translated/`。
 
 | 文件 | 说明 |
 |------|------|
@@ -458,15 +462,17 @@ Skill 分批启动 subagent（默认 8 路并发）。每个 subagent：
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名"
 ```
 
-可选输出参数：
+直接运行脚本时，加上 `--export-folder` 才会创建[独立目录](#outputs)。完整构建可以同时使用 `--figure-overlay`，但 `--figure-preview`、`--headings` 和 `--delete-outputs` 不能与 `--export-folder` 一起使用。复制失败不会留下不完整的导出目录。即使其他格式导出成功，某个格式构建失败时脚本仍会报错并以非零状态退出。
 
 ```bash
-python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名" --cover cover.jpg --export-name "译后书名"
+python3 scripts/merge_and_build.py --temp-dir book_temp --title "译后书名" --cover cover.jpg --export-folder --export-name "译后书名"
 ```
 
-`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。`--export-name` 会额外生成如 `译后书名.epub` 的别名副本，同时保留内部 canonical 的 `book.*` 产物。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html` 或 `output.html`。
+`--title` 会成为阅读器页眉里显示的元数据书名，传入时不要加书名号或引号（外层的 `《》` 会被去掉）。`--cover` 会把显式封面图传给 EPUB 的 Calibre 步骤。
 
-Skill 不在命令行上传这些值，因为书名和文件名都属于书中文字。agent 把译后书名、导出名和要覆盖的作者分别写进 temp 目录里的 `title.txt`、`export_name.txt` 和 `author.txt`，再运行 `merge_and_build.py --temp-dir <temp_dir>`；没有对应参数时，脚本会读取这些文件。没有 `--cover` 时，它使用 `<temp_dir>/request.json` 里写的封面图片。
+`--export-name` 设置独立目录里的文件名，例如 `译后书名.epub`。工作目录保留原有的 `book.*` 文件。省略 `--export-folder` 时，`--export-name` 只在所有格式都标为 `OK` 时才会在 `book.*` 旁边额外生成别名副本。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` 是保留名称（不区分大小写），会在构建前被拒绝，因为它们的 HTML 别名会覆盖 temp 目录里的 `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html` 或 `output.html`。
+
+Skill 默认启用 `--export-folder`，并用译后书名作为导出名。agent 把译后书名、导出名和可选的作者名分别写进工作目录里的 `title.txt`、`export_name.txt` 和 `author.txt`。未指定相应参数时，脚本会读取这些文件。导出名为空时，脚本沿用 `book.html`、`book_bilingual.html` 等工作目录里的文件名。没有 `--cover` 时，脚本会使用 `<temp_dir>/request.json` 里指定的封面图片。
 
 合并前校验：
 - 每个源 chunk 都有对应的输出文件（1:1 匹配）
@@ -482,7 +488,7 @@ Skill 不在命令行上传这些值，因为书名和文件名都属于书中�
 
 构建完成后中间文件会保留在 temp 目录里，因此少量译文有问题时不必整本重译：可以直接修改对应的 `output_chunkNNNN.md`，再运行 `python3 scripts/run_state.py record <temp_dir> chunkNNNN`；也可以删除该文件后重新运行 Skill 重译它。`record` 会把这个 chunk 标记为与当前术语表和源文一致，所以先运行 `python3 scripts/run_state.py plan <temp_dir>` 看一下：如果这个 chunk 因为术语表或源文有改动而被列入重译，就在修改时一并改掉，或者改为重译。如果改动的是源 chunk 本身，要先重跑 `convert.py`，让 `manifest.json` 记下新内容，否则合并会报“Source changed since splitting”。这次重跑不要带 `--strip-page-numbers` 这类页码参数：chunk 已存在时它们会让 `convert.py` 停下，而不是丢掉 chunk。重新运行 Skill 时，计划里还可能列出翻译之后术语有变动的其他 chunk，Skill 会先询问再重译。然后重跑 `merge_and_build.py`：只要有 chunk 比 `output.md` 新，它就会重新合并并重新生成各格式成品。不要直接改 `output.md` — 之后任何一次重新合并都会用 chunk 重建它。`--cleanup` 会永久删除 `chunk*.md`、`output_chunk*.md`、`input.*` 和 `output.html`，之后就无法再做这类局部修订；只在整本书定稿后使用。
 
-**注意：** `{book_name}_temp/` 是单次翻译运行的工作目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
+**注意：** `{book_name}_temp/` 是单次翻译的工作目录。清理其中的构建产物不会删除之前单独导出的目录。如果修改了标题、作者、模板或图片资源，建议使用新的 temp 目录，或在重跑前运行 `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs`：它会删除之前的构建在 `build_outputs.json` 里记下、此后没有改动过的最终产物（`book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html`）和 `--export-name` 副本，chunk 和译文都会保留。这些名字下的其他文件，比如不做记录的旧版本生成的产物，或之后改过的文件，它会留下并逐个说明原因，然后以错误退出；请自己删除或移走这些文件，再运行一次。改输出语言需要重新翻译，请使用新的 temp 目录。
 
 <a id="structure"></a>
 
@@ -592,4 +598,4 @@ Phase 1 让术语表按批次增长,因此第一批看到的术语表最小,drif
 - **显式 EPUB 封面支持（已发布）**。`merge_and_build.py --cover <image>` 会在 HTML -> EPUB 的 Calibre 步骤透传封面图；Skill 在请求文件里给出封面，构建时从 temp 目录里那份请求副本读取。`--cover-from <epub>` / EPUB 封面自动提取仍不纳入当前范围,等项目准备好承担不同 EPUB 包布局的解析兼容性后再考虑。(context: closed #3)
 - **可配置的 temp 工作目录位置（已发布）**。`convert.py --temp-root <dir>` 保留默认 cwd-local `{book_name}_temp/` 行为，只有显式传参时才改变父目录。(context: closed #4)
 - **更安全的 Calibre/Pandoc 噪声清理（部分已发布）**。页码和 Calibre marker 清理已有回归测试保护，保留年份、章节编号和非单调独立数字。后续清理规则继续在测试下增量增加。(context: closed #5)
-- **可选的面向用户导出文件名（已发布）**。`merge_and_build.py --export-name <stem>` 生成 alias/copy，同时流水线内部 canonical 产物仍保持 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf`。(context: closed #6)
+- **可选的面向用户导出文件名（已发布）**。`merge_and_build.py --export-name <stem>` 单独使用时会生成别名副本，同时流水线内部 canonical 产物仍保持 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf`。(context: closed #6)

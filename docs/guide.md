@@ -280,7 +280,11 @@ If Calibre extracts no readable text, selective conversion stops and suggests OC
 
 ### 3. Find your outputs
 
-The files go into `{book_name}_temp/`. The converter normalizes the file name without its extension, replacing spaces and most punctuation with underscores. For example, `《三体》（刘慈欣）.epub` becomes `三体_刘慈欣_temp/`.
+For reading or sharing, use the folder the agent reports. By default the skill creates `{book_name}_translated/` next to `{book_name}_temp/`. Later exports add `-2`, `-3`, and so on to keep earlier editions intact. To keep everything in the working directory, ask the agent to skip the separate folder.
+
+The folder contains the HTML reader and a record of the exported formats in `build_outputs.json`. Local images keep the relative paths used by the pages. The bilingual page, DOCX, EPUB and PDF are included only if marked `OK` in this build. Share the whole folder so the images still load. The preview (`figure_preview.html`) and `book_doc.html` stay in the working directory.
+
+The table lists the working files in `{book_name}_temp/`. The converter removes the extension and replaces spaces and most punctuation with underscores. For example, `《三体》（刘慈欣）.epub` gives `三体_刘慈欣_temp/` and `三体_刘慈欣_translated/`.
 
 | File | Description |
 |------|-------------|
@@ -466,15 +470,17 @@ For chunks marked for translation in the manifest, `plan` lists symlinks and oth
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated title"
 ```
 
-Optional output flags:
+When running the script directly, add `--export-folder` to create the [reading folder](#outputs). It works with `--figure-overlay` on a full build. Omit it for `--figure-preview`, `--headings` and `--delete-outputs`. A copy failure leaves no incomplete reading folder. A format failure still produces an error and a nonzero exit code even if other formats were exported.
 
 ```bash
-python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated title" --cover cover.jpg --export-name "translated-title"
+python3 scripts/merge_and_build.py --temp-dir book_temp --title "translated title" --cover cover.jpg --export-folder --export-name "translated-title"
 ```
 
-`--title` becomes the metadata title that readers show in page headers, so pass it without 书名号 or quotes (a wrapping `《》` is stripped). `--cover` passes an explicit image to the EPUB Calibre step. `--export-name` creates alias copies such as `translated-title.epub` while preserving the canonical `book.*` pipeline artifacts. The names `book_doc`, `book_bilingual`, `figure_preview`, `input` and `output` (case-insensitive) are reserved and rejected before building, because their HTML alias would overwrite `book_doc.html`, `book_bilingual.html`, `figure_preview.html`, `input.html` or `output.html` in the temp dir.
+`--title` becomes the metadata title that readers show in page headers, so pass it without 书名号 or quotes (a wrapping `《》` is stripped). `--cover` passes an explicit image to the EPUB Calibre step.
 
-The skill passes none of these on the command line, because titles and names are book text. Its agent writes the translated title, the export name and an author override to `title.txt`, `export_name.txt` and `author.txt` in the temp dir and runs `merge_and_build.py --temp-dir <temp_dir>`, which reads those files when the flags are absent. Without `--cover`, it uses the cover image that `<temp_dir>/request.json` names.
+`--export-name` sets the filenames in the reading folder (for example, `translated-title.epub`). The working directory keeps the canonical `book.*` files. Without `--export-folder`, `--export-name` creates extra copies alongside `book.*` only if all formats are `OK`. The names `book_doc`, `book_bilingual`, `figure_preview`, `input` and `output` (case-insensitive) are reserved and rejected before building, because their HTML alias would overwrite `book_doc.html`, `book_bilingual.html`, `figure_preview.html`, `input.html` or `output.html` in the temp dir.
+
+By default the skill enables `--export-folder` and uses the translated title as the export name. The agent writes the translated title, export name and any author override to `title.txt`, `export_name.txt` and `author.txt` in the working directory. The script reads each file when the corresponding flag is absent. With no export name it uses `book.html`, `book_bilingual.html` and the other working filenames. Without `--cover`, it uses the cover image named in `<temp_dir>/request.json`.
 
 Before merging, the script validates:
 - Every source chunk has a corresponding output file (1:1 match)
@@ -490,7 +496,7 @@ The build ends with a list of format results. A format is OK when this build mad
 
 Intermediate files stay in the temp dir after the build, so a few bad passages can be fixed without re-translating the book. Either edit the affected `output_chunkNNNN.md` and run `python3 scripts/run_state.py record <temp_dir> chunkNNNN`, or delete the file and re-run the skill to re-translate it. `record` marks the chunk as matching the current glossary and source, so run `python3 scripts/run_state.py plan <temp_dir>` first: if that chunk is queued for re-translation because the glossary or its source changed, apply those changes in your edit or re-translate it instead. If the source chunk itself was edited, re-run `convert.py` first so `manifest.json` records the change; otherwise the merge stops with "Source changed since splitting". Leave out page-number flags such as `--strip-page-numbers` on that re-run: once chunks exist they make `convert.py` stop rather than discard the chunks. A re-run may also queue other chunks with a glossary term that changed after they were translated; the skill asks before re-translating those. Then re-run `merge_and_build.py`: it re-merges when a chunk is newer than `output.md` and regenerates the outputs. Do not edit `output.md` itself — any later re-merge rebuilds it from the chunks. `--cleanup` permanently deletes `chunk*.md`, `output_chunk*.md`, `input.*` and `output.html`, which rules such fixes out; use it only when you are done with the book.
 
-**Note:** `{book_name}_temp/` is a working directory for a single translation run. If you change the title, author, template, or image assets, either use a fresh temp directory or run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` before re-running: it deletes the final artifacts (`book.html`, `book_doc.html`, `output.html`, `book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`, `figure_preview.html`) and the `--export-name` copies that earlier builds recorded in `build_outputs.json`, if they are unchanged since, and keeps the chunks and translations. Any other file under those names, such as an output of a version that kept no record or one edited since, it leaves and lists with the reason, and exits with an error; delete or move those files yourself, then run it again. A different output language needs a new translation, so use a fresh temp directory for it.
+**Note:** `{book_name}_temp/` is a working directory for a single translation run. Clearing its outputs leaves earlier reading folders intact. If you change the title, author, template, or image assets, either use a fresh temp directory or run `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` before re-running: it deletes the final artifacts (`book.html`, `book_doc.html`, `output.html`, `book.docx`, `book.epub`, `book.pdf`, `book_bilingual.html`, `figure_preview.html`) and the `--export-name` copies that earlier builds recorded in `build_outputs.json`, if they are unchanged since, and keeps the chunks and translations. Any other file under those names, such as an output of a version that kept no record or one edited since, it leaves and lists with the reason, and exits with an error; delete or move those files yourself, then run it again. A different output language needs a new translation, so use a fresh temp directory for it.
 
 <a id="structure"></a>
 
@@ -598,4 +604,4 @@ Recent PR discussions also surfaced several useful workflow improvements, but th
 - **Explicit EPUB cover support (shipped).** `merge_and_build.py --cover <image>` passes the image through the HTML -> EPUB Calibre step; the skill gives the cover in its request file, and the build reads it from the copy of that file in the temp dir. `--cover-from <epub>` / EPUB cover auto-extraction remains out of scope until the project is ready to own EPUB parsing compatibility across different package layouts. (context: closed #3)
 - **Configurable temp workspace location (shipped).** `convert.py --temp-root <dir>` keeps the default cwd-local `{book_name}_temp/` behavior unless explicitly overridden. (context: closed #4)
 - **Safer Calibre/Pandoc artifact cleanup (partly shipped).** Page-number and Calibre-marker cleanup is regression-tested, preserving years, chapter numbers, and non-monotonic standalone numbers. Continue improving cleanup incrementally under tests. (context: closed #5)
-- **Optional user-facing export names (shipped).** `merge_and_build.py --export-name <stem>` creates alias copies while preserving canonical pipeline artifacts as `book.html`, `book_doc.html`, `book.docx`, `book.epub`, and `book.pdf`. (context: closed #6)
+- **Optional user-facing export names (shipped).** `merge_and_build.py --export-name <stem>` on its own creates alias copies while preserving canonical pipeline artifacts as `book.html`, `book_doc.html`, `book.docx`, `book.epub`, and `book.pdf`. (context: closed #6)

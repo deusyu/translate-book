@@ -274,7 +274,11 @@ Calibre で読み取れるテキストが得られない場合、既定の選択
 
 ### 3. 出力を確認する
 
-出力先は `{book_name}_temp/` です。変換時に拡張子を除いたファイル名を正規化し、空白と大半の記号をアンダースコアに置き換えます。たとえば `《三体》（刘慈欣）.epub` の場合は `三体_刘慈欣_temp/` です。
+読んだり共有したりするときは、エージェントが案内するフォルダーを使います。既定では、スキルは `{book_name}_temp/` と同じ階層に `{book_name}_translated/` を作ります。再度出力すると、フォルダー名の末尾に `-2`、`-3` と順に番号が付き、以前の版も残ります。作業ディレクトリだけを使いたい場合は、別のフォルダーを作らないようエージェントに伝えてください。
+
+このフォルダーには Web 版、各ページから参照するローカル画像（相対パスはそのまま）、出力記録 `build_outputs.json` が入ります。対訳ページ、DOCX、EPUB、PDF は今回のビルドで `OK` になった形式だけが入ります。画像が表示されるよう、共有するときはフォルダーごと渡してください。プレビュー用の `figure_preview.html` と `book_doc.html` は作業ディレクトリに残ります。
+
+下表は作業ディレクトリ `{book_name}_temp/` 内のファイルです。変換時に拡張子を除き、空白と大半の記号をアンダースコアに置き換えます。たとえば `《三体》（刘慈欣）.epub` の場合は `三体_刘慈欣_temp/` と `三体_刘慈欣_translated/` になります。
 
 | ファイル | 説明 |
 |------|-------------|
@@ -460,15 +464,17 @@ YAML フロントマター（`title`、`author`、`lang`）は `config.txt` に�
 python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書名"
 ```
 
-オプションの出力フラグ:
+スクリプトを直接実行する場合は、`--export-folder` を付けると[閲覧用フォルダー](#outputs)が作られます。通常のビルドでは `--figure-overlay` と併用できます。`--figure-preview`、`--headings`、`--delete-outputs` とは併用できません。コピーに失敗しても不完全な出力フォルダーは残りません。一部の形式でビルドに失敗すると、ほかの形式を出力できてもエラーが表示され、終了コードは 0 以外になります。
 
 ```bash
-python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書名" --cover cover.jpg --export-name "翻訳後の書名"
+python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書名" --cover cover.jpg --export-folder --export-name "翻訳後の書名"
 ```
 
-`--title` はリーダーのページヘッダーに表示されるメタデータのタイトルになるため、書名号（`《》`）や引用符を付けずに渡してください（外側の `《》` は取り除かれます）。`--cover` は、指定した画像を EPUB を生成する Calibre のステップに渡します。`--export-name` は、パイプラインの正規の成果物 `book.*` を残したまま、`translated-title.epub` のような別名のコピーを作ります。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` という名前（大文字小文字を区別しない）は予約されており、HTML の別名が一時ディレクトリ内の `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html`、`output.html` を上書きしてしまうため、ビルド前に拒否されます。
+`--title` はリーダーのページヘッダーに表示されるメタデータのタイトルになるため、書名号（`《》`）や引用符を付けずに渡してください（外側の `《》` は取り除かれます）。`--cover` は、指定した画像を EPUB を生成する Calibre のステップに渡します。
 
-スキルはこれらをコマンドラインで渡しません。タイトルや名前は本文と同じ扱いだからです。エージェントは翻訳後のタイトル、エクスポート名、上書きする著者を一時ディレクトリの `title.txt`、`export_name.txt`、`author.txt` に書き、`merge_and_build.py --temp-dir <temp_dir>` を実行します。フラグがなければスクリプトがこれらのファイルを読みます。`--cover` がなければ、`<temp_dir>/request.json` に書かれた表紙画像を使います。
+`--export-name` で閲覧用フォルダー内のファイル名（例 `翻訳後の書名.epub`）を指定できます。作業ディレクトリには各形式の `book.*` を残します。`--export-folder` を省略すると、`--export-name` はすべての形式が `OK` の場合に限り `book.*` と同じ場所に別名のコピーを作ります。`book_doc`、`book_bilingual`、`figure_preview`、`input`、`output` という名前（大文字小文字を区別しない）は予約されており、HTML の別名が一時ディレクトリ内の `book_doc.html`、`book_bilingual.html`、`figure_preview.html`、`input.html`、`output.html` を上書きしてしまうため、ビルド前に拒否されます。
+
+スキルは既定で `--export-folder` を使います。エージェントは翻訳後のタイトル、エクスポート名、必要に応じて著者名を作業ディレクトリの `title.txt`、`export_name.txt`、`author.txt` に書きます。既定のエクスポート名は翻訳後のタイトルです。対応するフラグがなければスクリプトがこれらのファイルを読みます。エクスポート名が空なら `book.html`、`book_bilingual.html` など作業ディレクトリ内のファイル名を使います。`--cover` がなければ、`<temp_dir>/request.json` に書かれた表紙画像を使います。
 
 マージの前に、スクリプトは次の点を検証します:
 - すべてのソースチャンクに対応する出力ファイルがあること（1:1 の対応）
@@ -484,7 +490,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 
 ビルド後も中間ファイルは一時ディレクトリに残るため、問題のある数か所を直すのに書籍全体を再翻訳する必要はありません。該当する `output_chunkNNNN.md` を編集して `python3 scripts/run_state.py record <temp_dir> chunkNNNN` を実行するか、そのファイルを削除してスキルを再実行し、再翻訳させます。`record` はそのチャンクを現在の用語集とソースに一致するものとして記録するので、先に `python3 scripts/run_state.py plan <temp_dir>` を実行してください。用語集やソースの変更によってそのチャンクが再翻訳の対象になっている場合は、その変更も編集に反映するか、代わりに再翻訳します。ソースチャンク自体を編集した場合は、`manifest.json` に変更が記録されるよう先に `convert.py` を再実行してください。そうしないとマージは "Source changed since splitting" で停止します。この再実行では `--strip-page-numbers` などのページ番号フラグを付けないでください。チャンクが存在すると、それらのフラグはチャンクを捨てる代わりに `convert.py` を止めます。再実行では、翻訳後に用語が変わった他のチャンクが再翻訳の対象に並ぶこともあります。その場合、スキルは再翻訳する前に確認します。最後に `merge_and_build.py` を再実行します。`output.md` より新しいチャンクがあれば再マージし、出力を作り直します。`output.md` 自体は編集しないでください。以降の再マージでチャンクから作り直されます。`--cleanup` は `chunk*.md`、`output_chunk*.md`、`input.*`、`output.html` を完全に削除するため、こうした修正はできなくなります。書籍を仕上げ終えたときだけ使ってください。
 
-**注意:** `{book_name}_temp/` は 1 回の翻訳実行のための作業ディレクトリです。タイトル、著者、テンプレート、画像アセットを変更する場合は、新しい一時ディレクトリを使うか、再実行の前に `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してください（以前のビルドが `build_outputs.json` に記録し、その後変更されていない最終成果物 `book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html` と `--export-name` のコピーを削除し、チャンクと翻訳は残します。これらの名前のほかのファイル、たとえば記録を残さない旧バージョンが作った成果物や、その後編集したファイルは、理由を示して残し、エラーで終了します。それらを自分で削除または移動してから、もう一度実行してください）。出力言語を変える場合は翻訳し直しになるため、新しい一時ディレクトリを使ってください。
+**注意:** `{book_name}_temp/` は 1 回の翻訳のための作業ディレクトリです。ここで出力を削除しても、以前の閲覧用フォルダーは残ります。タイトル、著者、テンプレート、画像アセットを変更する場合は、新しい一時ディレクトリを使うか、再実行の前に `python3 scripts/merge_and_build.py --temp-dir book_temp --delete-outputs` を実行してください（以前のビルドが `build_outputs.json` に記録し、その後変更されていない最終成果物 `book.html`、`book_doc.html`、`output.html`、`book.docx`、`book.epub`、`book.pdf`、`book_bilingual.html`、`figure_preview.html` と `--export-name` のコピーを削除し、チャンクと翻訳は残します。これらの名前のほかのファイル、たとえば記録を残さない旧バージョンが作った成果物や、その後編集したファイルは、理由を示して残し、エラーで終了します。それらを自分で削除または移動してから、もう一度実行してください）。出力言語を変える場合は翻訳し直しになるため、新しい一時ディレクトリを使ってください。
 
 <a id="structure"></a>
 
@@ -592,4 +598,4 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 - **EPUB 表紙の明示指定（リリース済み）。** `merge_and_build.py --cover <image>` は、指定した画像を HTML -> EPUB の Calibre ステップに渡します。スキルはリクエストファイルで表紙を指定し、ビルドは一時ディレクトリにあるそのファイルのコピーから表紙を読みます。`--cover-from <epub>` や EPUB 表紙の自動抽出は、さまざまなパッケージ構成にわたる EPUB 解析の互換性を本プロジェクトが引き受けられるようになるまで、対象外です。（context: closed #3）
 - **一時作業ディレクトリの場所の設定（リリース済み）。** `convert.py --temp-root <dir>` を明示しない限り、カレントディレクトリに `{book_name}_temp/` を作るデフォルトの挙動は変わりません。（context: closed #4）
 - **Calibre/Pandoc の生成物の、より安全なクリーンアップ（一部リリース済み）。** ページ番号と Calibre マーカーの除去は回帰テストで守られており、年、章番号、単調でない単独の数字は残ります。テストを伴いながら、クリーンアップを段階的に改善していきます。（context: closed #5）
-- **ユーザー向けエクスポート名のオプション（リリース済み）。** `merge_and_build.py --export-name <stem>` は、パイプラインの正規の成果物 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf` を残したまま、別名のコピーを作ります。（context: closed #6）
+- **ユーザー向けエクスポート名のオプション（リリース済み）。** `merge_and_build.py --export-name <stem>` を単独で使うと、パイプラインの正規の成果物 `book.html`、`book_doc.html`、`book.docx`、`book.epub`、`book.pdf` を残したまま、別名のコピーを作ります。（context: closed #6）

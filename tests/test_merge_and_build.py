@@ -280,6 +280,159 @@ def _build(temp_dir, files):
     merge_and_build._record_outputs(str(temp_dir), *files)
 
 
+class ExportFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.parent = Path(enter_context(self, tempfile.TemporaryDirectory())).resolve()
+        self.root = self.parent / "Alice_temp"
+        self.folder = self.parent / "Alice_translated"
+        (self.root / "images").mkdir(parents=True)
+        (self.root / "images/a b.png").write_bytes(b"image")
+        (self.root / "book.html").write_text(
+            '<img src="images/a%20b.png"><img src="https://example.org/a.jpg">', encoding="utf-8")
+
+    def test_only_current_reading_files_and_images_from_both_pages_are_copied(self):
+        for name in ("book.epub", "book.pdf", "book.docx", "book_doc.html", "figure_preview.html",
+                     "images/unused.png", "chunk0001.md"):
+            (self.root / name).write_bytes(name.encode())
+        (self.root / "book_bilingual.html").write_text(
+            '<img src="images/other.png"><img src="legacy.svg#icon">', encoding="utf-8")
+        (self.root / "legacy.svg").write_bytes(b"<svg/>")
+        (self.root / "images/other.png").write_bytes(b"source")
+        results = {".epub": merge_and_build.FORMAT_OK, ".pdf": merge_and_build.FORMAT_FAILED,
+                   ".docx": merge_and_build.FORMAT_SKIPPED, "book_bilingual.html": merge_and_build.FORMAT_OK}
+
+        folder = merge_and_build.export_folder(self.root, "爱丽丝", results)
+
+        self.assertEqual(folder, self.folder)
+        copies = {"爱丽丝" + suffix: _content(self.root / ("book" + suffix))
+                  for suffix in (".html", "_bilingual.html", ".epub")}
+        self.assertEqual({p.name for p in folder.iterdir()},
+                         set(copies) | {"images", "legacy.svg", "build_outputs.json"})
+        self.assertEqual((folder / "legacy.svg").read_bytes(), b"<svg/>")
+        self.assertEqual({name: _content(folder / name) for name in copies}, copies)
+        self.assertEqual(_recorded(folder), copies)
+        self.assertEqual({p.name: p.read_bytes() for p in (folder / "images").iterdir()},
+                         {"a b.png": b"image", "other.png": b"source"})
+
+    def test_even_an_empty_folder_and_a_dangling_link_reserve_their_names(self):
+        self.folder.mkdir()
+        link = self.parent / "Alice_translated-2"
+        link.symlink_to(self.parent / "missing")
+        for name in ("book.pdf", "book.docx", "book_bilingual.html"):
+            (self.root / name).write_bytes(name.encode())
+        results = {".pdf": merge_and_build.FORMAT_OK, ".docx": merge_and_build.FORMAT_OK}
+
+        folder = merge_and_build.export_folder(self.root, None, results)
+
+        self.assertEqual(folder, self.parent / "Alice_translated-3")
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertTrue(link.is_symlink())
+        self.assertEqual({p.name for p in folder.iterdir()},
+                         {"book.html", "book.pdf", "book.docx", "images", "build_outputs.json"})
+
+    def test_missing_or_linked_output_and_escaping_name_do_not_publish(self):
+        results = {".pdf": merge_and_build.FORMAT_OK}
+        with self.assertRaises(ValueError):
+            merge_and_build.export_folder(self.root, None, results)
+        (self.root / "book.pdf").symlink_to(self.root / "book.html")
+        with self.assertRaises(ValueError):
+            merge_and_build.export_folder(self.root, None, results)
+        with self.assertRaises(ValueError):
+            merge_and_build.export_folder(self.root, "../escaped", {})
+        self.assertEqual(set(self.parent.iterdir()), {self.root})
+
+    def test_missing_escaping_or_linked_image_does_not_publish(self):
+        (self.root / "images/link").symlink_to(self.root / "book.html")
+        for ref in ("images/link", "images/%2e%2e/book.html", "images/missing.png"):
+            with self.subTest(ref=ref):
+                (self.root / "book.html").write_text(f'<img src="{ref}">', encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(set(self.parent.iterdir()), {self.root})
+
+    def test_failed_copy_leaves_no_partial_folder_and_retry_reuses_the_number(self):
+        earlier = merge_and_build.export_folder(self.root, None, {})
+        (earlier / "book.html").write_bytes(b"edited")
+        expected = self.parent / "Alice_translated-2"
+        original = (self.root / "book.html").read_bytes()
+        visible_during_copy = []
+        copy = shutil.copy2
+
+        def fail_second_copy(src, dst, *args, **kwargs):
+            visible_during_copy.append(expected.exists())
+            if len(visible_during_copy) == 2:
+                Path(dst).write_bytes(b"partial")
+                raise OSError(errno.ENOSPC, "disk full")
+            return copy(src, dst, *args, **kwargs)
+
+        with mock.patch.object(merge_and_build.shutil, "copy2", side_effect=fail_second_copy):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                merge_and_build.export_folder(self.root, None, {})
+
+        self.assertEqual(set(self.parent.iterdir()), {self.root, earlier})
+        self.assertEqual(visible_during_copy, [False, False])
+        self.assertEqual((earlier / "book.html").read_bytes(), b"edited")
+        self.assertEqual((self.root / "book.html").read_bytes(), original)
+        self.assertEqual(merge_and_build.export_folder(self.root, None, {}), expected)
+        self.assertEqual((expected / "book.html").read_bytes(), original)
+        self.assertEqual((expected / "images/a b.png").read_bytes(), b"image")
+
+    def test_failed_record_write_does_not_publish_untracked_copies(self):
+        with mock.patch.object(merge_and_build, "_write_outputs_record", side_effect=OSError("disk full")), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(OSError, "build_outputs.json"):
+            merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual(set(self.parent.iterdir()), {self.root})
+
+    def test_interrupt_during_copy_removes_the_staging_directory(self):
+        with mock.patch.object(merge_and_build.shutil, "copy2", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual(set(self.parent.iterdir()), {self.root})
+
+    def run_main(self, *args, failed=None):
+        (self.root / "config.txt").write_bytes(b"output_lang=zh\n")
+        (self.root / "export_name.txt").write_bytes(b"My Book\n")
+        (self.root / "chunk0001.md").write_bytes(b"Body\n")
+        (self.root / "output_chunk0001.md").write_text("正文\n", encoding="utf-8")
+        results = dict.fromkeys(merge_and_build.FORMAT_EXTS, merge_and_build.FORMAT_OK)
+        if failed:
+            results[failed] = merge_and_build.FORMAT_FAILED
+        for ext in results:
+            (self.root / ("book" + ext)).write_bytes(b"made")
+        argv = ["merge_and_build.py", "--temp-dir", str(self.root), "--export-folder", *args]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(merge_and_build, "check_pandoc_available", return_value=False), \
+                mock.patch.object(merge_and_build, "generate_formats", return_value=results), \
+                contextlib.redirect_stdout(out):
+            merge_and_build.main()
+        return out.getvalue()
+
+    def test_main_reports_the_folder_and_keeps_named_copies_out_of_the_cache(self):
+        self.assertIn(f"Reading folder: {self.folder}", self.run_main())
+        self.assertEqual(_content(self.folder / "My Book.html"), _content(self.root / "book.html"))
+        self.assertFalse((self.root / "My Book.html").exists())
+
+    def test_format_failure_still_exits_with_3_and_exports_only_successes(self):
+        with self.assertRaises(SystemExit) as exc:
+            self.run_main("--cleanup", failed=".pdf")
+        self.assertEqual(exc.exception.code, 3)
+        self.assertTrue((self.root / "chunk0001.md").is_file())
+        self.assertEqual({p.name for p in self.folder.iterdir()},
+                         {"My Book.html", "My Book.docx", "My Book.epub", "build_outputs.json"})
+
+    def test_main_exits_with_3_and_keeps_chunks_for_retry_when_export_fails(self):
+        err = io.StringIO()
+        with mock.patch.object(merge_and_build.shutil, "copy2", side_effect=OSError("disk full")), \
+                contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exc:
+            self.run_main("--cleanup")
+        self.assertEqual(exc.exception.code, 3)
+        self.assertIn("disk full", err.getvalue())
+        self.assertEqual(set(self.parent.iterdir()), {self.root})
+        self.assertTrue((self.root / "chunk0001.md").is_file())
+        self.assertTrue((self.root / "output_chunk0001.md").is_file())
+
+
 class ExportAliasTests(unittest.TestCase):
     def _write(self, path, content="x"):
         Path(path).write_text(content, encoding="utf-8")
