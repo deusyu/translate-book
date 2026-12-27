@@ -512,12 +512,25 @@ class ExportFolderMediaTests(unittest.TestCase):
 
     def test_remote_srcset_without_src_needs_no_local_image(self):
         self.page.write_bytes(b'<img srcset="https://example.org/a.png 1x, //example.org/b.png 2x">')
-        folder = merge_and_build.export_folder(self.root, None, {})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual(out.getvalue().count("Warning: 'book.html' references remote media"), 1)
+        self.assertNotIn("example.org", out.getvalue())
         self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
         self.assertFalse((folder / "images").exists())
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(merge_and_build.delete_outputs(folder))
         self.assertTrue((folder / "book.html").is_file())
+
+    def test_remote_media_warning_identifies_only_the_affected_page(self):
+        self.page.write_bytes(b'<img src="data:image/png;base64,AAAA"><img src="images/map.png">')
+        (self.root / "images/map.png").write_bytes(b"map")
+        (self.root / "book_bilingual.html").write_bytes(b'<embed src="//example.org/doc.pdf?private">')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            merge_and_build.export_folder(self.root, "Alice", {"book_bilingual.html": merge_and_build.FORMAT_OK})
+        self.assertIn("Warning: 'Alice_bilingual.html' references remote media", out.getvalue())
+        self.assertNotIn("Warning: 'Alice.html'", out.getvalue())
+        self.assertNotIn("example.org", out.getvalue())
 
     def test_missing_or_unsafe_media_prevents_publication(self):
         for tag in ('<embed src="images/%2e%2e/book.html">',

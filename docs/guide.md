@@ -82,16 +82,28 @@ If you need a navigable table of contents, check the headings in `input.md` befo
   - `beautifulsoup4` — optional, for better TOC generation (`pip install beautifulsoup4`)
 - **A layout-aware PDF parser** — optional for extracting Markdown from PDFs with complex tables, formulas or scans. See [Step 1](#convert) for supported parsers.
 
-The scripts run Pandoc directly. A nonempty `PYPANDOC_PANDOC` selects the only command
-they will try. Otherwise they search `PATH`, then check for a bundled copy in pypandoc.
+Use trusted installations of Pandoc, Calibre and any PDF parsers. The scripts skip
+empty and relative entries in `PATH` and the current directory. To select a particular
+Pandoc, set `PYPANDOC_PANDOC` to an absolute path or a command name on that search path.
+A nonempty setting disables fallback. Otherwise the scripts search `PATH`, then check
+for a bundled copy in pypandoc.
 A broken command or failed version check makes the bilingual page fail. Only a missing
 installation lets the build skip the page when it has chunks to process.
-Pandoc has 10 seconds to report
-its version and 10 minutes per conversion. Optional PDF parsers have one hour including
-model downloads. Conversion tools inherit only selected environment variables. PDF parsers
-keep `HF_HUB_OFFLINE`, `HF_HUB_DISABLE_IMPLICIT_TOKEN`, `HF_HUB_DISABLE_TELEMETRY` and
-`DO_NOT_TRACK`. If a parser needs credentials or more time, run it separately and
-import its Markdown output.
+
+Pandoc reads Calibre HTML from standard input with [`--sandbox`](https://pandoc.org/MANUAL.html#option--sandbox).
+Use a version that supports this option. The sandbox applies only to this conversion.
+When you export a reading folder, the build warns about remote media in the HTML pages.
+Opening those pages can contact external sites.
+
+Conversion tools inherit only selected environment variables. PDF parsers may download
+models. They get `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` by default so Hugging Face Hub
+avoids sending a cached token with public downloads. A nonempty user setting takes
+precedence. The scripts also preserve `HF_HUB_OFFLINE`, `HF_HUB_DISABLE_TELEMETRY`
+and `DO_NOT_TRACK`. For a model that needs credentials, you can run the parser
+separately and import its Markdown output.
+
+Pandoc has 10 seconds to report its version and 10 minutes per conversion.
+Optional PDF parsers have one hour including model downloads.
 Each diagnostic stream retains its last 64 KiB. Pandoc output read into memory
 (JSON, Markdown or bilingual HTML) fails above 512 MiB to avoid saving an incomplete book.
 

@@ -99,6 +99,8 @@ else:
             convert._pandoc_html_to_json("text")
 
     def test_configured_binary_does_not_bypass_limits_or_receive_its_configuration(self):
+        self.binary = self.root / "my pandoc"
+        self.install("print('ok')")
         settings = {"PYPANDOC_PANDOC": str(self.binary), "CALIBRE_TEMP_DIR": "other-tool",
                     "HF_HOME": "other-tool", "CODEX_SANDBOX": "seatbelt", "FAKE_TOKEN": "private"}
         with mock.patch.dict(os.environ, settings), mock.patch.object(calibre_runner, "run_tree") as run:
@@ -109,6 +111,57 @@ else:
         for call in run.call_args_list:
             self.assertEqual(call.args[0][0], str(self.binary))
             self.assertFalse(settings.keys() & call.kwargs["env"].keys())
+
+    def test_relative_or_invalid_override_fails_without_trying_another_pandoc(self):
+        self.install("print('other')")
+        with process_guard.library_processes("pandoc", path_dirs=[self.root]), \
+                mock.patch.object(calibre_runner, "run_tree") as run:
+            run.return_value.returncode = 0
+            Path("pandoc").symlink_to(self.binary)
+            for value in ("./pandoc", "bin/pandoc", "../pandoc", "missing-command", str(self.root)):
+                with self.subTest(value=value), mock.patch.dict(os.environ, {"PYPANDOC_PANDOC": value}):
+                    with self.assertRaisesRegex(ValueError, "PYPANDOC_PANDOC"):
+                        merge_and_build.check_pandoc_available(raise_on_error=True)
+            run.assert_not_called()
+
+    def test_auto_and_configured_names_ignore_working_directory_and_relative_path_entries(self):
+        self.install("import os\nprint(os.environ['PATH'])")
+        with process_guard.library_processes("pandoc"):
+            alias = self.root / "alias"
+            alias.symlink_to(Path.cwd())
+            Path("bin").mkdir()
+            for name in ("pandoc", "bin/pandoc"):
+                Path(name).write_text("#!/bin/sh\necho wrong\n")
+                Path(name).chmod(0o755)
+            for entry in ("", ".", "bin", str(Path.cwd()), str(alias)):
+                for override in ("", "pandoc"):
+                    env = {"PATH": entry + os.pathsep + str(self.root), "PYPANDOC_PANDOC": override}
+                    with self.subTest(entry=entry, override=override), mock.patch.dict(os.environ, env):
+                        self.assertEqual(calibre_runner._pandoc_path(), str(self.binary))
+                        self.assertEqual(calibre_runner.run_pandoc(["--version"]).stdout.strip(), str(self.root))
+
+    def test_no_eligible_candidate_never_retries_the_original_path(self):
+        with process_guard.library_processes("pandoc"), mock.patch.dict(sys.modules, {"pypandoc": None}), \
+                mock.patch.object(calibre_runner, "run_tree") as run:
+            run.return_value.returncode = 0
+            Path("pandoc").symlink_to(sys.executable)
+            os.environ["PATH"] = ":."
+            self.assertFalse(merge_and_build.check_pandoc_available(raise_on_error=True))
+            run.assert_not_called()
+
+    def test_only_an_installed_package_can_supply_the_bundled_fallback(self):
+        with process_guard.library_processes("pandoc"), mock.patch.object(
+                calibre_runner.importlib.util, "find_spec") as find:
+            os.environ["PATH"] = ""
+            for root in (Path.cwd(), self.root):
+                package = root / "pypandoc"
+                (package / "files").mkdir(parents=True)
+                binary = package / "files" / "pandoc"
+                binary.symlink_to(sys.executable)
+                find.return_value.origin = str(package / "__init__.py")
+                self.assertEqual(calibre_runner._pandoc_path(), None if root == Path.cwd() else str(binary))
+            with mock.patch.dict(os.environ, {"PYPANDOC_PANDOC": "pandoc"}):
+                self.assertIsNone(calibre_runner._pandoc_path())
 
     def test_no_implicit_or_infinite_wait(self):
         for limit in (None, float("inf"), float("nan"), 0, -1):

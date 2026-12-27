@@ -50,7 +50,8 @@ Each gives the process an environment built from nothing: HOME and ZDOTDIR a
 new empty directory and TMPDIR another, with XDG_*_HOME inside HOME, all under
 the test root, a directory made on import that is tempfile's directory from
 then on; PATH; settings for Python; from the test, test-double variables
-(FAKE_*, RECORD_*) only. BASH_ENV, ENV and CDPATH are never set. The working
+(FAKE_*, RECORD_*) only. PDF parser code may add HF_HUB_DISABLE_IMPLICIT_TOKEN=1.
+BASH_ENV, ENV and CDPATH are never set. The working
 directory is under the test root. The hook checks the environment and the
 working directory of every process it lets through.
 
@@ -169,6 +170,9 @@ def launch_problem(env, cwd):
     for key in env:
         if key in NEVER_SET:
             return f"{key} is set"
+        # PDF parsers receive this privacy default even in the isolated test environment.
+        if key == "HF_HUB_DISABLE_IMPLICIT_TOKEN" and env[key] == "1":
+            continue
         if key not in ENVIRONMENT_KEYS and not TEST_DOUBLE_KEY.fullmatch(key):
             return f"{key} is not one of the variables the runners set"
     for key in UNDER_ROOT:

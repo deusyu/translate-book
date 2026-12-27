@@ -34,12 +34,14 @@ and stop it with taskkill /T /F), and catch CTRL_C_EVENT.
 
 import collections
 import contextlib
+import errno
 import importlib.util
 import math
 import os
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -79,8 +81,24 @@ _CALIBRE_ENV = (
 )
 
 
-def _environment(*extra):
-    return {key: os.environ[key] for key in (*_COMMON_ENV, *extra) if key in os.environ}
+def _is_working_directory(directory):
+    try:
+        return os.path.samefile(directory, os.curdir)
+    except OSError:
+        return False
+
+
+def _tool_directories():
+    # An empty or relative entry may even resolve differently after a parser changes cwd.
+    return [d for d in os.get_exec_path() if os.path.isabs(d) and not _is_working_directory(d)]
+
+
+def _environment(*extra, directories=None):
+    env = {key: os.environ[key] for key in (*_COMMON_ENV, *extra) if key in os.environ}
+    if "PATH" in env:
+        # Keep wrappers from searching the working directory. An empty PATH would do so.
+        env["PATH"] = os.pathsep.join(_tool_directories() if directories is None else directories) or os.devnull
+    return env
 
 
 def calibre_environment():
@@ -93,11 +111,13 @@ def publisher_environment():
 
 
 def parser_environment():
-    # Tools can also use a cached Hub login. Preserve explicit privacy settings
-    # without forwarding any access tokens or arbitrary HF_* variables.
-    return _environment("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "TORCH_HOME",
-                        "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK",
-                        "CUDA_VISIBLE_DEVICES", "DOCLING_ARTIFACTS_PATH", "MINERU_MODEL_SOURCE")
+    env = _environment("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "TORCH_HOME",
+                       "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK",
+                       "CUDA_VISIBLE_DEVICES", "DOCLING_ARTIFACTS_PATH", "MINERU_MODEL_SOURCE")
+    # A cached Hub login can still be used even without HF_TOKEN in the environment.
+    if not env.get("HF_HUB_DISABLE_IMPLICIT_TOKEN"):
+        env["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+    return env
 
 
 class CalibreProblem(Exception):
@@ -320,45 +340,67 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
         return Result(proc.returncode, stdout, stderr)
 
 
-def _pandoc_path():
+def _path_candidates(name, directories=None):
+    """Include broken links for diagnostics, but skip links back to the working directory."""
+    if os.path.dirname(name):
+        return
+    for directory in _tool_directories() if directories is None else directories:
+        candidate = os.path.join(directory, name)
+        if os.path.lexists(candidate) and not _is_working_directory(os.path.dirname(os.path.realpath(candidate))):
+            yield candidate
+
+
+def find_on_path(name):
+    return next((path for path in _path_candidates(name) if shutil.which(path)), None)
+
+
+def _pandoc_path(directories=None):
     # Calling the binary ourselves also covers installations that bundle it
     # with pypandoc, without letting a wrapper launch unsupervised processes.
     configured = os.environ.get("PYPANDOC_PANDOC")
-    if configured:
-        return configured
-    executable = shutil.which("pandoc")
-    if executable:
-        return executable
-    spec = importlib.util.find_spec("pypandoc")
-    if spec and spec.origin:
-        bundled = os.path.join(os.path.dirname(spec.origin), "files", "pandoc")
-        if os.path.lexists(bundled):
-            return bundled
-    # which skips broken symlinks. If there is no working alternative,
-    # let exec diagnose the broken installation with its actual path.
-    for directory in os.get_exec_path():
-        candidate = os.path.join(directory or os.curdir, "pandoc")
-        if os.path.lexists(candidate):
+    if configured and os.path.dirname(configured):
+        return configured if os.path.isabs(configured) else None
+    broken = None
+    for candidate in _path_candidates(configured or "pandoc", directories):
+        if shutil.which(candidate):
             return candidate
-    return None
+        # A broken installation should fail the probe if no other copy works.
+        broken = broken or candidate
+    if not configured:
+        spec = importlib.util.find_spec("pypandoc")
+        if spec and spec.origin and os.path.isabs(spec.origin):
+            package = os.path.dirname(spec.origin)
+            bundled = os.path.join(package, "files", "pandoc")
+            if (os.path.lexists(bundled) and not _is_working_directory(package)
+                    and not _is_working_directory(os.path.dirname(package))
+                    and not _is_working_directory(os.path.dirname(os.path.realpath(bundled)))):
+                return bundled
+    return broken
 
 
 def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
     """Supervise both the availability probe and each conversion."""
     probe = args == ["--version"]
     timeout = PANDOC_PROBE_TIMEOUT if probe else PANDOC_TIMEOUT
-    path = _pandoc_path()
-    # Let exec report permission errors on PATH even when which found no executable.
-    cmd = [path or "pandoc", *args]
+    directories = _tool_directories()
+    path = _pandoc_path(directories)
+    configured = os.environ.get("PYPANDOC_PANDOC")
+    if path is None:
+        if configured:
+            raise OSError(f"PYPANDOC_PANDOC={configured!r}: use an absolute path or a command on PATH "
+                          "outside the working directory")
+        raise FileNotFoundError("pandoc not found")
+    cmd = [path, *args]
+    env = _environment(directories=directories)
     try:
-        result = run_tree(cmd, timeout, env=_environment(), input_text=input_text, document=document,
+        if not stat.S_ISREG(os.stat(path).st_mode) or not os.access(path, os.X_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        result = run_tree(cmd, timeout, env=env, input_text=input_text, document=document,
                           on_stderr=on_stderr)
     except OSError as e:
-        if path is None:
-            raise
         # A selected file can raise ENOENT too (e.g. a missing interpreter).
         # Reserve FileNotFoundError for a failed search without a candidate.
-        source = f"PYPANDOC_PANDOC={path!r}" if os.environ.get("PYPANDOC_PANDOC") else f"pandoc at {path!r}"
+        source = f"PYPANDOC_PANDOC={configured!r} ({path})" if configured else f"pandoc at {path!r}"
         raise OSError(f"{source}: {e.strerror or e}") from e
     if result.returncode:
         raise subprocess.CalledProcessError(result.returncode, cmd, output=result.stdout if probe else None,
@@ -381,9 +423,7 @@ def _calibre_problem(path):
 
 
 def _candidates():
-    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        if directory:
-            yield os.path.join(directory, "ebook-convert")
+    yield from _path_candidates("ebook-convert")
     yield from CALIBRE_LOCATIONS
 
 

@@ -195,7 +195,10 @@ class RunnerTest(unittest.TestCase):
                     **process_guard.PYTHON_SETTINGS}
             self.assertIsNone(process_guard.launch_problem(good, cwd))
             self.assertIsNone(process_guard.launch_problem({**good, "FAKE_EXIT": "1", "RECORD_X": "y"}, cwd))
+            self.assertIsNone(process_guard.launch_problem({**good, "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}, cwd))
             cases = {
+                "HF_HUB_DISABLE_IMPLICIT_TOKEN is not one": ({**good, "HF_HUB_DISABLE_IMPLICIT_TOKEN": "0"}, cwd),
+                "HF_TOKEN is not one": ({**good, "HF_TOKEN": "fake"}, cwd),
                 "BASH_ENV is set": ({**good, "BASH_ENV": str(home)}, cwd),
                 "ENV is set": ({**good, "ENV": str(home)}, cwd),
                 "CDPATH is set": ({**good, "CDPATH": str(home)}, cwd),
@@ -241,7 +244,8 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual((dict(os.environ), os.getcwd()), (before, cwd))
 
     def test_code_under_test_starts_only_the_programs_named(self):
-        with process_guard.refusal_expected():
+        # Make sure the probe reaches the guard even on a machine without Pandoc.
+        with process_guard.refusal_expected(), mock.patch("calibre_runner._pandoc_path", return_value=sys.executable):
             with self.assertRaises(process_guard.ProcessGuardError):
                 merge_and_build.check_pandoc_available()
             with self.assertRaises(process_guard.ProcessGuardError), process_guard.library_processes("docling"):

@@ -43,7 +43,7 @@ if os.name == "nt":
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
 
-from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert,
+from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert, find_on_path,
                             parser_environment, run_pandoc, run_tree)
 
 
@@ -1801,8 +1801,8 @@ def prepare_calibre_html(html, *, protect_pre=False):
 
 
 def _pandoc_html_to_json(html):
-    """Read HTML text into a pandoc JSON AST string."""
-    return run_pandoc(["-f", "html", "-t", "json"], input_text=html, document=True).stdout
+    """Give the HTML reader only the document on stdin, without access to linked resources."""
+    return run_pandoc(["--sandbox", "-f", "html", "-t", "json"], input_text=html, document=True).stdout
 
 
 def _pandoc_json_to_markdown(json_text):
@@ -2413,6 +2413,15 @@ def srcset_url_spans(value):
             pos = comma + 1
 
 
+def _image_target(target):
+    return target[1:-1] if target.startswith("<") and target.endswith(">") else target
+
+
+def _is_local_media_path(ref):
+    ref = ref.lstrip()
+    return not ref.startswith(("#", "//")) and not _URI_SCHEME_RE.match(ref)
+
+
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
     r"""Return Markdown content ready for chunking, with images moved under temp_dir/images/.
 
@@ -2476,7 +2485,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
 
     def localize(target):
         nonlocal embedded_count
-        raw = target[1:-1] if target.startswith('<') and target.endswith('>') else target
+        raw = _image_target(target)
         if raw in refs:
             return refs[raw]
         new_ref = target
@@ -2493,7 +2502,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
                 new_ref = store(f"embedded-{embedded_count:04d}{ext}", data)
             else:
                 print("Warning: could not decode an embedded data-URI image; left inline")
-        elif not _URI_SCHEME_RE.match(raw) and not raw.startswith('#'):
+        elif _is_local_media_path(raw):
             path = os.path.normpath(os.path.join(md_dir, urllib.parse.unquote(raw)))
             src = os.path.realpath(path)
             if not _is_within(src, md_root):
@@ -3149,7 +3158,7 @@ def _image_plan(text, spans, assets, *, pdf):
     kept = {}
     for start, end, category, _ in spans:
         piece = text[start:end]
-        refs = [m[2] for m in _MD_IMG_RE.finditer(piece)]
+        refs = [_image_target(m[2]) for m in _MD_IMG_RE.finditer(piece)]
         refs.extend(m[3] for m in _HTML_MEDIA_RE.finditer(piece))
         for match in _HTML_SRCSET_RE.finditer(piece):
             value = match[3]
@@ -3157,7 +3166,7 @@ def _image_plan(text, spans, assets, *, pdf):
         for ref in refs:
             name = ref.removeprefix("images/")
             if not ref.startswith("images/") or name not in assets:
-                if pdf and not (_URI_SCHEME_RE.match(ref) or ref.startswith("#")):
+                if pdf and _is_local_media_path(ref):
                     raise ValueError(f"Missing local image in preserved PDF section: {ref}")
                 continue
             if category == "cover":
@@ -3921,7 +3930,7 @@ def run_parser(parser, input_pdf, temp_dir):
     nor changed. On failure the directory is removed here. Exactly one
     Markdown file must come out, a regular file inside parsed/.
     """
-    executable = shutil.which(PARSERS[parser])
+    executable = find_on_path(PARSERS[parser])
     if not executable:
         print(f"Error: {PARSERS[parser]} not found; install {parser} or set parser to null")
         return None, None
@@ -4064,7 +4073,7 @@ def main():
         print(f"Error: {flag} only cleans Calibre output; it does not apply to Markdown input "
               f"or parser output.")
         sys.exit(1)
-    if parser_name and not selective_pdf and not shutil.which(PARSERS[parser_name]) and not os.path.exists(
+    if parser_name and not selective_pdf and not find_on_path(PARSERS[parser_name]) and not os.path.exists(
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
         print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
         sys.exit(1)

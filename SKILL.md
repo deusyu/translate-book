@@ -233,8 +233,12 @@ this book; `convert.py` says so. Otherwise it is left alone, and the book is
 converted afresh.
 
 The conversion calls Calibre (`ebook-convert`) and the `pandoc` binary directly.
-If `PYPANDOC_PANDOC` is nonempty, the scripts use only that command. Report a
-failed version check or a broken path to the user so they can correct it.
+Use trusted tool installations. The scripts skip empty and relative entries
+in `PATH` and the current directory. A nonempty `PYPANDOC_PANDOC` must be an
+absolute path or a command name on that search path. A bad setting stops
+Pandoc without trying another copy. Report the error to the user.
+Reading Calibre HTML requires Pandoc with `--sandbox`. If the installed
+version rejects that option, ask the user to update it. Never retry without it.
 If `convert.py` stops on a missing tool, tell the user which tool is missing
 and how you plan to install it. Do not install it without the user's consent, unless they have
 already told you that you may install missing tools. Once it is installed,
@@ -262,6 +266,12 @@ if the user's version needs some, the user runs the parser with them and
 gives you the Markdown file it writes, which you convert as Markdown input
 (below). Do not install a parser without the user's consent, because they
 download large models.
+
+The PDF parser may contact model hosts. The scripts default
+`HF_HUB_DISABLE_IMPLICIT_TOKEN` to `1` to keep Hugging Face Hub from sending a
+cached login with public downloads. Respect the user's settings. If a model
+requires authentication, the user can run the parser separately and supply
+its Markdown output.
 
 If the document has formulas, prefer MinerU or Marker: both keep inline math
 as LaTeX, while docling's standard pipeline recognizes display formulas only
@@ -1102,6 +1112,8 @@ Tell the user:
   mention that figure recognition was off by default.
 - The translated title
 - List generated output files with sizes
+- If the build warns about remote media, tell the user which pages may
+  contact external sites when opened. Do not fetch the media or quote the URLs.
 - Any format listed as SKIPPED or FAILED, with the reason the build printed
   for it
 - For a bilingual build, the chunks the bilingual page paired as a whole,

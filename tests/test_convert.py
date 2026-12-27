@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1419,6 +1420,14 @@ class ConvertHtmlToMarkdownPandocTests(unittest.TestCase):
     def setUp(self):
         enter_context(self, process_guard.library_processes("pandoc"))
 
+    def test_html_reader_keeps_image_references_without_reading_embedded_files(self):
+        Path("notes.html").write_text("<p>SeparateDocument</p>", encoding="utf-8")
+        html = '<p>Body <img src="images/map.png"></p><iframe src="notes.html"></iframe>'
+        blocks = json.loads(convert._pandoc_html_to_json(html))["blocks"]
+        self.assertIn("Body", str(blocks))
+        self.assertIn("images/map.png", str(blocks))
+        self.assertNotIn("SeparateDocument", str(blocks))
+
     def test_line_breaks_become_trailing_backslashes(self):
         # SKILL.md's translation rule 3 tells sub-agents to keep these.
         with tempfile.TemporaryDirectory() as tmp:
@@ -1586,10 +1595,24 @@ class PandocCommandTests(unittest.TestCase):
                 self.assertTrue(convert.convert_html_to_markdown(str(html), str(md)))
             self.assertEqual(md.read_text(encoding="utf-8").strip(), "Body text.")
 
-        self.assertEqual(calls[0], (["-f", "html", "-t", "json"],
+        self.assertEqual(calls[0], (["--sandbox", "-f", "html", "-t", "json"],
                                     {"input_text": "<p>Body text.</p>", "document": True}))
         self.assertEqual(json.loads(calls[1][1]["input_text"])["blocks"], [])
         self.assertIn("--reference-location=block", calls[1][0])
+
+    def test_unsupported_sandbox_never_retries_or_replaces_the_cached_book(self):
+        error = subprocess.CalledProcessError(6, ["pandoc"], stderr="Unknown option --sandbox")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(convert, "run_pandoc", side_effect=error) as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            html, md = Path(tmp, "input.html"), Path(tmp, "input.md")
+            html.write_text("<p>New</p>", encoding="utf-8")
+            md.write_text("Previous", encoding="utf-8")
+            self.assertFalse(convert.convert_html_to_markdown(str(html), str(md)))
+            run.assert_called_once()
+            self.assertIn("--sandbox", run.call_args.args[0])
+            self.assertIn("Unknown option --sandbox", out.getvalue())
+            self.assertEqual(md.read_text(encoding="utf-8"), "Previous")
 
     def test_reports_an_html_file_it_cannot_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2753,6 +2776,15 @@ class ImportMarkdownTests(unittest.TestCase):
 
             self.assertEqual(content, text)
             self.assertFalse((temp_dir / "images").exists())
+
+    def test_protocol_relative_media_is_not_a_local_file_or_logged(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('![](//cdn.example/a.png?private)\n<img srcset="//cdn.example/b.png 2x">\n'
+                    '![](<//cdn.example/c.png>)\n![](<https://cdn.example/d.png?private>)\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertNotIn("cdn.example", out.getvalue())
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
 
     def test_copies_images_from_parser_output_layouts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4599,7 +4631,8 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 config = json.loads((root / "parser.json").read_text(encoding="utf-8"))
 with (root / "record.json").open("w", encoding="utf-8") as f:
-    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "received_key": "FAKE_API_KEY" in os.environ}}, f)
+    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "received_key": "FAKE_API_KEY" in os.environ,
+               "disable_implicit_token": os.getenv("HF_HUB_DISABLE_IMPLICIT_TOKEN")}}, f)
 if config["exit_code"]:
     for i in range(20):
         print("parser progress", i)
@@ -4683,6 +4716,7 @@ class RunParserTests(unittest.TestCase):
                 self.assertEqual(os.listdir(self.temp_dir), ["parsed"])
                 held.remove()
                 self.assertEqual(os.listdir(self.temp_dir), [])
+                self.assertEqual(record["disable_implicit_token"], "1")
 
     def test_needs_exactly_one_markdown_file(self):
         for outputs in ([], ["a.md", "sub/b.md"]):
@@ -4743,7 +4777,7 @@ class RunParserTests(unittest.TestCase):
         self.assertFalse(json.loads(self.record.read_text(encoding="utf-8"))["received_key"])
 
     def test_parser_preserves_privacy_controls_without_credentials(self):
-        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "0", "HF_HUB_OFFLINE": "1",
                     "HF_HUB_DISABLE_TELEMETRY": "true", "DO_NOT_TRACK": "1"}
         private = {"HF_TOKEN": "test-only", "HF_TOKEN_PATH": "test-only", "FAKE_API_KEY": "test-only"}
         with mock.patch.dict(os.environ, {**controls, **private}, clear=True), \
@@ -4782,7 +4816,7 @@ sys.exit(3)
 
     def test_missing_executable(self):
         (self.bin / "marker_single").unlink()
-        with mock.patch.object(convert.shutil, "which", return_value=None):
+        with mock.patch.object(convert, "find_on_path", return_value=None):
             result, out = self.run_parser("marker", ["x.md"])
         self.assert_failed_and_left_nothing(result, out, "marker_single not found")
 

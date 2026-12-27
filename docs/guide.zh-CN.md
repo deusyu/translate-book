@@ -82,9 +82,13 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
 - **版面感知 PDF 解析器** — 可选，可用于从公式、表格密集的 PDF 或扫描件中提取 Markdown。支持的解析器见[第一步](#convert)中的表格。
 
-脚本直接调用 Pandoc。`PYPANDOC_PANDOC` 非空时只使用指定的命令，否则先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
+请使用来源可信的 Pandoc、Calibre 和 PDF 解析器。脚本查找程序时会跳过 `PATH` 中的空项、相对路径和当前工作目录。要指定 Pandoc，请将 `PYPANDOC_PANDOC` 设为绝对路径或能在上述范围内找到的命令名。只要该变量非空，脚本就只尝试指定的程序。否则先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
+
+Pandoc 从标准输入读取 Calibre 生成的 HTML，这一步需要支持 [`--sandbox`](https://pandoc.org/MANUAL.html#option--sandbox) 的版本。沙盒仅限这一步。导出阅读文件夹时，脚本会提示哪些 HTML 页面引用了远程媒体。打开这些页面时，阅读器可能会访问外部网站。
+
+转换工具只继承指定的环境变量。PDF 解析器可能联网下载模型。脚本默认设置 `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`，避免 Hugging Face Hub 在下载公开模型时自动发送缓存的令牌。用户已设置的非空值优先。`HF_HUB_OFFLINE`、`HF_HUB_DISABLE_TELEMETRY` 和 `DO_NOT_TRACK` 的设置也会保留。如果模型需要认证，可以单独运行解析器，再导入生成的 Markdown。
+
 版本探测限时 10 秒，每次 Pandoc 转换限时 10 分钟。可选的 PDF 解析器限时 1 小时，包含模型下载。
-转换工具只继承指定的环境变量。PDF 解析器保留 `HF_HUB_OFFLINE`、`HF_HUB_DISABLE_IMPLICIT_TOKEN`、`HF_HUB_DISABLE_TELEMETRY` 和 `DO_NOT_TRACK` 的设置。如果解析需要凭据或更长时间，可以单独运行解析器，再导入生成的 Markdown。
 每路诊断日志保留末尾 64 KiB。Pandoc 单次返回到内存的 JSON、Markdown 或双语 HTML 超过 512 MiB 时，转换会报错，以免保存残缺的书稿。
 
 ## 快速开始

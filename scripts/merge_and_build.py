@@ -2584,19 +2584,25 @@ class _ReaderMedia(HTMLParser):
             self.refs.extend(value[a:b] for a, b in srcset_url_spans(value))
 
 
-def _page_images(root, page):
+def _page_images(root, page, copy_name):
     """Find the local media used by this reader, including the bilingual source."""
     parser = _ReaderMedia()
     parser.feed(page.read_text(encoding="utf-8"))
     parser.close()
+    remote = False
     for src in parser.refs:
         url = urlsplit(src.strip())
-        if url.scheme in ("data", "http", "https") or (not url.scheme and url.netloc):
+        if url.scheme == "data":
+            continue
+        if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
+            remote = True
             continue
         relative = resolve_ref(root, src)
         if not relative or not (root / relative).is_file():
             raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
         yield Path(relative)
+    if remote:
+        print(f"Warning: {copy_name!r} references remote media. Opening it may contact external sites.")
 
 
 def export_folder(temp_dir, export_name, results):
@@ -2611,7 +2617,7 @@ def export_folder(temp_dir, export_name, results):
         source = root / name
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"missing or unsafe export source: {source}")
-    images = {path for page in pages for path in _page_images(root, root / page)}
+    images = {path for page in pages for path in _page_images(root, root / page, names[page])}
 
     # Stage on the same filesystem. A failed copy or interrupt only leaves the
     # temporary directory to clean up, and never consumes an edition number.

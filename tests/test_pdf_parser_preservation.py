@@ -43,7 +43,7 @@ class PdfParserPreservationTests(unittest.TestCase):
         self.temp = self.root / "shore_temp"
         self.markdown = _BOOK
         self.map = b"map"
-        self.which = enter_context(self, mock.patch.object(convert.shutil, "which", return_value="parser"))
+        self.which = enter_context(self, mock.patch.object(convert, "find_on_path", return_value="parser"))
         self.parse = enter_context(self, mock.patch.object(convert, "_parse", side_effect=self.emit))
         calibre = enter_context(self, mock.patch.object(convert, "require_calibre",
                                                         side_effect=AssertionError("Unexpected Calibre call")))

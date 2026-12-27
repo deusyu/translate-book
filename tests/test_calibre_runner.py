@@ -458,6 +458,24 @@ class FindCalibreTests(unittest.TestCase):
         self.assertEqual(self.find(["bin"], [usual])[0], on_path)
         self.assertEqual(self.probed, [on_path])
 
+    def test_tool_lookup_and_child_environments_skip_implicit_working_directory(self):
+        with process_guard.library_processes("ebook-convert"):
+            Path("ebook-convert").symlink_to(sys.executable)
+            Path("docling").symlink_to(sys.executable)
+            trusted = self.calibre("bin")
+            parser = self.root / "bin" / "docling"
+            parser.symlink_to(sys.executable)
+            path = os.pathsep.join(("", ".", str(Path.cwd()), str(parser.parent)))
+            with mock.patch.dict(os.environ, {"PATH": path}), \
+                    mock.patch.object(calibre_runner, "_calibre_problem", return_value=None) as probe, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(calibre_runner.find_calibre_convert(), trusted)
+                probe.assert_called_once_with(trusted)
+                self.assertEqual(calibre_runner.find_on_path("docling"), str(parser))
+                for env in (calibre_runner.calibre_environment(), calibre_runner.publisher_environment(),
+                            calibre_runner.parser_environment()):
+                    self.assertEqual(env["PATH"], str(parser.parent))
+
     def test_a_broken_one_on_path_is_skipped_for_the_next_on_path(self):
         broken = self.calibre("wrapper", "did not answer --version within 10 seconds")
         second = self.calibre("opt/calibre")
