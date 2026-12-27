@@ -18,7 +18,8 @@ Importe um livro em EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou [outro formato
 <a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="Capítulo I de Alice no País das Maravilhas em inglês e chinês simplificado">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit-en.gif" alt="Leia um trecho de Alice no País das Maravilhas em inglês e chinês. White Rabbit é traduzido como 白兔 tanto no capítulo I quanto no XII.">
   </picture>
 </a>
 </p>

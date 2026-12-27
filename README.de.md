@@ -18,7 +18,8 @@ Importiere ein Buch im Format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown oder in
 <a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="Erstes Kapitel aus „Alice im Wunderland“ auf Englisch und Chinesisch (vereinfachte Schriftzeichen)">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit-en.gif" alt="Leseprobe aus „Alice im Wunderland“ auf Englisch und Chinesisch. In Kapitel I und Kapitel XII wird White Rabbit einheitlich mit 白兔 übersetzt.">
   </picture>
 </a>
 </p>

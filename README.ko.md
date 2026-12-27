@@ -18,7 +18,8 @@ EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown 등 [다양한 형식](docs/guide.md#
 <a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="『이상한 나라의 앨리스』 1장 영어 원문과 중국어 간체 번역문을 나란히 배치한 화면">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit-en.gif" alt="『이상한 나라의 앨리스』 영어·중국어 대역본 미리 보기. 1장과 12장 모두 White Rabbit을 白兔로 번역합니다.">
   </picture>
 </a>
 </p>

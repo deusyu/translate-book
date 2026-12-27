@@ -15,15 +15,16 @@
 Import EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown or [another supported format](docs/guide.md#input-formats). Compare the original and translation paragraph by paragraph in bilingual HTML, or export the translation as an EPUB, Word document or PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/journey/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="Alice’s Adventures in Wonderland, Chapter I, in English and Simplified Chinese">
+    <source media="(max-width: 600px)" srcset="assets/journey/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/journey/preview.png">
+    <img src="assets/journey/staff.gif" alt="Read two passages from Journey to the West. The Monkey King’s staff changes size, but 金箍棒 is the Gold-Banded Staff in both chapters 6 and 88.">
   </picture>
 </a>
 </p>
 
-**[Read Alice’s Adventures in Wonderland · Chapter I (EN / 中文)](https://translate.dyu.sh/en/demo/alice/)** · [English EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[Read two excerpts from Journey to the West · Chinese to English](assets/journey/README.md)** · [Chinese sample (Markdown)](assets/journey/journey.md?raw=true)
 
 ## Quick Start
 
@@ -33,14 +34,15 @@ Install the skill in Claude Code, Codex, Cursor, OpenClaw or another compatible 
 npx skills add deusyu/translate-book
 ```
 
-Save [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) in your working directory and send this request to your agent.
+Save [journey.md](assets/journey/journey.md?raw=true) in your working directory and send this request to your agent.
 
 ```text
-Use translate-book to translate alice-ch01.epub into Chinese.
+Use translate-book to translate journey.md into English.
+Translate 金箍棒 as “Gold-Banded Staff” in both passages.
 Include a bilingual HTML page with each paragraph next to its translation.
 ```
 
-Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open the file ending in `_bilingual.html` in `alice-ch01_translated/`.
+Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open the file ending in `_bilingual.html` in `journey_translated/`.
 
 ### Compatibility
 
