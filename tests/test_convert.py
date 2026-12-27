@@ -2801,6 +2801,28 @@ class ImportMarkdownTests(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
             self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
 
+    def test_html_tabs_and_line_breaks_do_not_expose_remote_urls(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('<img src="ht\ntps://cdn.example/a.png?private">\n'
+                    '<embed src="ht&#9;tps://cdn.example/b.pdf?private">\n'
+                    '<img srcset="&#13;ftp://cdn.example/c.png?private 2x">\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_srcset_tab_reference_separates_local_and_remote_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = '<img srcset="small.png,&#9;https://cdn.example/large.png?private 2x">'
+            md = self._source(tmp, text, [("small.png", PNG_BYTES)])
+            assets = {}
+            page = convert.import_markdown(str(md), tmp, assets=assets)
+            self.assertNotIn("?private", out.getvalue())
+            self.assertNotIn("cdn.example", out.getvalue())
+            self.assertEqual(page, text.replace("small.png", "images/small.png"))
+            plan = convert._image_plan(page, [(0, len(page), "body", "")], assets, pdf=True)
+            self.assertEqual(plan["markdown_images"], assets)
+
     def test_remote_media_excludes_file_urls_data_and_local_names(self):
         for ref in (" file:///book/a.png", "FILE://host/b.png", "data://inline", " #anchor",
                     " draft:cover.png", "images/cover.png", "//", "///path", "//?query",
@@ -2822,6 +2844,55 @@ class ImportMarkdownTests(unittest.TestCase):
             self.assertEqual(plan["cover_image"]["name"], "_draft_cover.png")
             with self.assertRaisesRegex(ValueError, "Missing local image"):
                 convert._image_plan(cover, [(0, len(cover), "cover", "")], {}, pdf=True)
+
+    def test_preserved_cover_can_have_a_space_before_a_url_prefix(self):
+        for name in (" file:cover.png", " data:cover.png", " #cover.png", " http:cover.png"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cover = f"![Cover](<{name}>)"
+                html = f'<img src="{name}">'
+                md = self._source(tmp, cover + "\n\n" + html, [(name, PNG_BYTES)])
+                assets = {}
+                text = convert.import_markdown(str(md), tmp, assets=assets)
+                self.assertEqual(len(assets), 1)
+                copied = next(iter(assets))
+                self.assertEqual(text, f"![Cover](images/{copied})\n\n" + html)
+                self.assertEqual(Path(tmp, "images", copied).read_bytes(), PNG_BYTES)
+                plan = convert._image_plan(text, [(0, len(text), "cover", "")], assets, pdf=True)
+                self.assertEqual(plan["cover_image"], {"name": copied, "sha256": assets[copied]})
+
+    def test_url_like_names_cannot_import_outside_files_or_remote_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            secret = Path(tmp, "secret.png")
+            secret.write_bytes(b"private")
+            text = ("![](< file:cover.png>)\n![](< http:missing.png?private>)\n"
+                    "![](< https://cdn.example/image.png?private>)\n")
+            md = self._source(tmp, text, [(" https:/cdn.example/image.png?private", PNG_BYTES),
+                                          (" http:missing.png?private", PNG_BYTES)])
+            try:
+                (md.parent / " file:cover.png").symlink_to(secret)
+            except OSError as exc:
+                self.skipTest(f"cannot create symlinks here: {exc}")
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertFalse(Path(tmp, "images").exists())
+            self.assertEqual(out.getvalue(), "")
+
+    @process_guard.needs("pandoc")
+    def test_reader_keeps_local_files_with_space_prefixed_names(self):
+        import merge_and_build
+
+        names = (" file:cover.png", " data:cover.png", " #cover.png", " http:cover.png", " draft:cover.png")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = "\n\n".join(f"![Cover](<{name}>)" for name in names)
+            md = self._source(tmp, text, [(name, PNG_BYTES) for name in names])
+            root = Path(tmp, "book_temp")
+            localized = convert.import_markdown(str(md), str(root))
+            page = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=localized)
+            self.assertEqual(page.returncode, 0, page.stderr)
+            (root / "book.html").write_text(page.stdout, encoding="utf-8")
+            folder = merge_and_build.export_folder(root, None, {})
+            self.assertNotIn("references remote media", out.getvalue())
+            for name in names:
+                self.assertEqual((folder / "images" / name).read_bytes(), PNG_BYTES)
 
     def test_copies_images_from_parser_output_layouts(self):
         with tempfile.TemporaryDirectory() as tmp:

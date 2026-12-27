@@ -563,6 +563,20 @@ class ExportFolderMediaTests(unittest.TestCase):
                 self.assertNotIn("private", out.getvalue())
                 self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
 
+    @process_guard.needs("pandoc")
+    def test_remote_media_still_warns_when_pandoc_expands_raw_html_tabs(self):
+        for tag in ('<img src="ht\ttps://cdn.example/image.png?private">',
+                    '<audio src="//\tcdn.example/song.mp3?private"></audio>'):
+            with self.subTest(tag=tag):
+                page = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=tag)
+                self.assertEqual(page.returncode, 0, page.stderr)
+                self.page.write_text(page.stdout, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().count("references remote media"), 1)
+                self.assertNotIn("cdn.example", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
     def test_remote_media_warning_identifies_only_the_affected_page(self):
         self.page.write_bytes(b'<img src="data:image/png;base64,AAAA"><img src="images/map.png">')
         (self.root / "images/map.png").write_bytes(b"map")
@@ -586,6 +600,20 @@ class ExportFolderMediaTests(unittest.TestCase):
                 folder = merge_and_build.export_folder(self.root, None, {})
                 self.assertEqual(out.getvalue().count("Warning: 'book.html' references remote media"), 1)
                 self.assertNotIn("example.org", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    def test_tabs_and_line_breaks_in_remote_urls_kept_in_the_page_only(self):
+        tags = ('<img src="//\ncdn.example/image.png?private">',
+                '<img srcset="&#13;ftp://cdn.example/image.png?private 2x">',
+                '<embed src="ht\ttps://cdn.example/doc.pdf?private">',
+                '<audio src="ht&#9;tps://cdn.example/song.mp3?private"></audio>',
+                '<video><track src="https&#13;://cdn.example/text.vtt?private"></video>')
+        for tag in (*tags, ''.join(tags)):
+            with self.subTest(tag=tag), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(tag, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().splitlines(),
+                                 ["Warning: 'book.html' references remote media. Opening it may contact external sites."])
                 self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
 
     def test_malformed_media_in_warning_only_attributes_never_blocks_export(self):
