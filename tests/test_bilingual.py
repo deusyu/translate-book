@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from compat import enter_context
+from compat import chdir, enter_context
 
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
@@ -1212,7 +1213,7 @@ class BuildTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.temp = Path(tmp.name) / "book_temp"
 
-    def main(self, *args, pandoc_env=None):
+    def main(self, *args, pandoc_env=None, cwd=None):
         def calibre(cmd, timeout, **kwargs):
             Path(cmd[4]).write_bytes(b"made from " + cmd[2].encode())
             return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -1225,6 +1226,8 @@ class BuildTests(unittest.TestCase):
             patches.append(mock.patch.dict(os.environ, pandoc_env))
         with process_guard.library_processes("pandoc"), contextlib.ExitStack() as stack, \
                 contextlib.redirect_stdout(out):
+            if cwd is not None:
+                stack.enter_context(chdir(cwd))
             for patch in patches:
                 stack.enter_context(patch)
             try:
@@ -1315,21 +1318,55 @@ class BuildTests(unittest.TestCase):
         self.assertProbeFailed(env, "PYPANDOC_PANDOC", str(configured), os.strerror(errno.EACCES))
         self.assertFalse(other.with_suffix(".ran").exists())
 
-    def assertSingleLanguageRetry(self, env):
-        write_temp(self.temp, "Math: $x^2$\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", numbered=False)
-        code, out = self.main(pandoc_env=env)
-        self.assertNotEqual(code, 0, out)
+    def assertPandocRetry(self, env, *, bilingual_page=False, skipped=None):
+        write_temp(self.temp, "Math: $x^2$\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+                   numbered=bilingual_page, translation=lambda text: text)
+        cwd = self.temp.parent if skipped else None
+        code, out = self.main("--export-folder", cwd=cwd, pandoc_env=env)
+        self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED if bilingual_page else 1, out)
         self.assertIn("PYPANDOC_PANDOC", out)
-        self.assertFalse(list(self.temp.glob("*.html")))
-        self.assertFalse(any(name.endswith(".html") for name in merge_and_build._read_outputs_record(self.temp)))
+        self.assertFalse(list(self.temp.glob("*.html")), out)
+        self.assertFalse(merge_and_build._read_outputs_record(self.temp), out)
+        folder = self.temp.with_name(self.temp.name.removesuffix("_temp") + "_translated")
+        self.assertFalse(folder.exists(), out)
 
-        # Clear the override and rerun in place without deleting any outputs.
-        code, out = self.main()
+        # Retry in place with a corrected override or normal discovery, without deleting outputs.
+        retry_env = None
+        if skipped:
+            self.assertIn(f"{skipped} was skipped", out)
+            retry_env = dict(env, PYPANDOC_PANDOC=str(skipped))
+        code, out = self.main("--export-folder", cwd=cwd, pandoc_env=retry_env)
         self.assertEqual(code, 0, out)
-        for name in ("book.html", "book_doc.html"):
+        self.assertTrue((folder / "book.html").is_file(), out)
+        pages = ["book.html", "book_doc.html"]
+        if bilingual_page:
+            pages.append("book_bilingual.html")
+        for name in pages:
             page = (self.temp / name).read_text(encoding="utf-8")
             self.assertIn("<math", page)
             self.assertIn("<table", page)
+
+    @process_guard.needs("pandoc")
+    @mock.patch.dict(sys.modules, {"pypandoc": None})
+    def test_skipped_pandoc_with_a_broken_install_does_not_cache_fallback_html(self):
+        root = self.temp.parent.resolve()
+        program = root / "tools" / "pandoc"
+        program.parent.mkdir()
+        program.symlink_to(shutil.which("pandoc"))
+        for kind in ("link", "directory", "file"):
+            broken = root / kind / "pandoc"
+            broken.parent.mkdir()
+            if kind == "link":
+                broken.symlink_to("missing")
+            elif kind == "directory":
+                broken.mkdir()
+            else:
+                broken.write_bytes(b"not executable")
+            path = os.pathsep.join(("tools", str(broken.parent)))
+            for bilingual_page in (False, True):
+                with self.subTest(kind=kind, bilingual=bilingual_page):
+                    self.temp = root / f"{kind}_{bilingual_page}_temp"
+                    self.assertPandocRetry({"PATH": path}, bilingual_page=bilingual_page, skipped=program)
 
     @process_guard.needs("pandoc")
     def test_single_language_retry_after_a_bad_absolute_pandoc_path(self):
@@ -1340,7 +1377,7 @@ class BuildTests(unittest.TestCase):
                     program.write_bytes(b"not executable")
                     program.chmod(0o644)
                 self.temp = program.parent / f"{case}_temp"
-                self.assertSingleLanguageRetry({"PYPANDOC_PANDOC": str(program)})
+                self.assertPandocRetry({"PYPANDOC_PANDOC": str(program)})
 
     @process_guard.needs("pandoc")
     def test_single_language_retry_when_pandoc_disappears_after_the_probe(self):
@@ -1348,7 +1385,7 @@ class BuildTests(unittest.TestCase):
         program.write_text(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
                            "if sys.argv[1:] == ['--version']:\n    Path(__file__).unlink()\n", encoding="utf-8")
         program.chmod(0o755)
-        self.assertSingleLanguageRetry({"PATH": str(program.parent), "PYPANDOC_PANDOC": "pandoc"})
+        self.assertPandocRetry({"PATH": str(program.parent), "PYPANDOC_PANDOC": "pandoc"})
         self.assertFalse(program.exists())
 
     def test_pandoc_on_path_with_missing_interpreter_is_not_absent(self):

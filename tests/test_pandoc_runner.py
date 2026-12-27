@@ -153,13 +153,16 @@ else:
             Path("pandoc").symlink_to(sys.executable)
             Path("tools").mkdir()
             Path("tools/pandoc").symlink_to(sys.executable)
+            Path("tools/sub").mkdir()
+            Path("alias").symlink_to("tools/sub")
             linked = self.root / "linked"
             linked.mkdir()
             (linked / "pandoc").symlink_to(Path.cwd() / "tool")
             Path("tool").write_bytes(b"#!/bin/sh\n")
             Path("tool").chmod(0o755)
             for entry, skipped in (("", "pandoc"), (".", "pandoc"), (str(Path.cwd()), "pandoc"),
-                                   ("tools", "tools/pandoc"), (str(linked), linked / "pandoc")):
+                                   ("tools", "tools/pandoc"), ("alias/..", "tools/pandoc"),
+                                   (str(linked), linked / "pandoc")):
                 for strict in (False, True):
                     with self.subTest(entry=entry, strict=strict):
                         os.environ["PATH"] = entry + os.pathsep + str(self.root / "missing")
@@ -196,6 +199,8 @@ else:
                         merge_and_build.check_pandoc_available(raise_on_error=True)
                     self.assertIn(str(denied), str(error.exception))
                     self.assertIn(os.strerror(errno.EACCES), str(error.exception))
+                    if not override:
+                        self.assertIn("was skipped", str(error.exception))
             run.assert_not_called()
             run.return_value.returncode = 0
             find.return_value = mock.Mock(origin=str(package / "__init__.py"))
@@ -204,6 +209,20 @@ else:
             os.environ["PATH"] += os.pathsep + str(self.root)
             calibre_runner.run_pandoc(["--version"])
             self.assertEqual(run.call_args.args[0][0], str(self.binary))
+
+    def test_broken_bundled_pandoc_does_not_hide_a_skipped_executable(self):
+        package = self.root / "pypandoc"
+        (package / "files").mkdir(parents=True)
+        (package / "files" / "pandoc").symlink_to("missing")
+        with process_guard.library_processes("pandoc"), \
+                mock.patch.object(calibre_runner.importlib.util, "find_spec") as find, \
+                mock.patch.object(calibre_runner, "run_tree") as run:
+            find.return_value.origin = str(package / "__init__.py")
+            os.environ["PATH"] = "."
+            Path("pandoc").symlink_to(sys.executable)
+            with self.assertRaisesRegex(calibre_runner.PandocConfigurationError, "was skipped"):
+                calibre_runner.run_pandoc(["--version"])
+            run.assert_not_called()
 
     def test_only_an_installed_package_can_supply_the_bundled_fallback(self):
         with process_guard.library_processes("pandoc"), mock.patch.object(

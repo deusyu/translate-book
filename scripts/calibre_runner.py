@@ -378,12 +378,14 @@ def skipped_on_path(name):
     for directory in os.get_exec_path():
         candidate = os.path.join(directory or os.curdir, name)
         if candidate not in searched and shutil.which(candidate):
-            return (f"{os.path.abspath(candidate)} was skipped because it leads to the working directory "
+            # Resolve directory symlinks before "..", but keep the command's own name.
+            path = os.path.join(os.path.realpath(directory or os.curdir), name)
+            return (f"{path} was skipped because it leads to the working directory "
                     "or comes from a relative PATH entry")
     return None
 
 
-def _pandoc_path(directories=None):
+def _pandoc_path(directories=None, *, raise_on_skipped=False):
     # Calling the binary ourselves also covers installations that bundle it
     # with pypandoc, without letting a wrapper launch unsupervised processes.
     configured = os.environ.get("PYPANDOC_PANDOC")
@@ -404,7 +406,16 @@ def _pandoc_path(directories=None):
             if (os.path.lexists(bundled) and not _is_working_directory(package)
                     and not _is_working_directory(os.path.dirname(package))
                     and not _is_working_directory(os.path.dirname(os.path.realpath(bundled)))):
-                return bundled
+                if shutil.which(bundled):
+                    return bundled
+                broken = broken or bundled
+        # A broken installation must not hide a skipped executable. An ordinary
+        # probe failure lets the build cache fallback HTML without formulas.
+        skipped = skipped_on_path("pandoc") if raise_on_skipped else None
+        if skipped:
+            detail = f"{errors[0]}. " if errors else ""
+            raise PandocConfigurationError(
+                f"{detail}{skipped}. If you trust it, set PYPANDOC_PANDOC to that path")
     if not broken and errors:
         if configured:
             raise PandocConfigurationError(f"PYPANDOC_PANDOC={configured!r}: {errors[0]}") from errors[0]
@@ -417,18 +428,13 @@ def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
     probe = args == ["--version"]
     timeout = PANDOC_PROBE_TIMEOUT if probe else PANDOC_TIMEOUT
     directories = _tool_directories()
-    path = _pandoc_path(directories)
+    path = _pandoc_path(directories, raise_on_skipped=True)
     configured = os.environ.get("PYPANDOC_PANDOC")
     if path is None:
         if configured:
             raise PandocConfigurationError(
                 f"PYPANDOC_PANDOC={configured!r}: use an absolute path or a command on PATH "
                 "outside the working directory")
-        # Saying "not found" would let a build fall back and lose formulas without a word.
-        skipped = skipped_on_path("pandoc")
-        if skipped:
-            raise PandocConfigurationError(
-                f"{skipped}. If you trust it, set PYPANDOC_PANDOC to that path")
         raise FileNotFoundError("pandoc not found")
     cmd = [path, *args]
     env = _environment(directories=directories)

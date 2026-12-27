@@ -708,6 +708,12 @@ class CliTests(WorkspaceMixin, unittest.TestCase):
                 path.chmod(0o700)
                 self.assertTrue(figure_text.plan(tmp)['pandoc_available'])
 
+    def test_planning_reports_a_skipped_pandoc_as_unavailable(self):
+        with process_guard.library_processes("pandoc"), mock.patch.dict(sys.modules, {"pypandoc": None}):
+            Path("pandoc").symlink_to(sys.executable)
+            os.environ["PATH"] = "."
+            self.assertFalse(figure_text.plan(str(Path.cwd()))["pandoc_available"])
+
     def test_inject_refuses_without_pandoc(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = self.make_workspace(tmp)
