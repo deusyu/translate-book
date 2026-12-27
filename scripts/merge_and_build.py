@@ -2586,12 +2586,12 @@ _LOADING_HREF_TAGS = frozenset((
 _CSS_ATTRIBUTES = frozenset((
     "style", "fill", "stroke", "filter", "mask", "clip-path", "cursor", "marker", "marker-start",
     "marker-mid", "marker-end"))
-_CSS_URL_RE = re.compile(r'''(?:\burl\(|@import\b)\s*(?:"([^"]*)"|'([^']*)')|\burl\(\s*([^\s"')]+)''', re.IGNORECASE)
-# image-set() also takes addresses as plain strings.
-_CSS_IMAGE_SET_RE = re.compile(r'''\bimage-set\(((?:"[^"]*"|'[^']*'|\([^()]*\)|[^()"']+)*)''', re.IGNORECASE)
-_CSS_STRING_RE = re.compile(r'''"([^"]*)"|'([^']*)\'''')
-# The address of a namespace is only a name.
-_CSS_NAMESPACE_RE = re.compile(r'@namespace\b[^;]*;?', re.IGNORECASE)
+# Consume comments and strings whole so their contents cannot start a URL or close a function.
+# Match runs of ordinary characters together, even for large inline images.
+_CSS_TOKEN_RE = re.compile(
+    r'''/\*.*?(?:\*/|\Z)|'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*"'''
+    r'''|\burl\(\s*([^\s"')]+)?|\bimage-set\(|@import\b|@namespace\b|[(),;]''',
+    re.IGNORECASE | re.DOTALL)
 # <meta http-equiv="refresh" content="0; url=...">, where "url=" and the quotes are optional.
 _REFRESH_RE = re.compile(r'''\s*[\d.]+(?:\s*[;,]|\s)\s*(?:url\s*=\s*)?["']?([^"']+)''', re.IGNORECASE)
 
@@ -2617,17 +2617,39 @@ class _ReaderMedia(HTMLParser):
             self.refs.append(src)
 
     def _record_css(self, css):
-        css = _CSS_NAMESPACE_RE.sub("", css)
-        for match in _CSS_URL_RE.finditer(css):
-            self._record(match[1] or match[2] or match[3] or "")
-        for images in _CSS_IMAGE_SET_RE.finditer(css):
-            for match in _CSS_STRING_RE.finditer(images[1]):
-                self._record(match[1] or match[2] or "")
+        functions = []
+        namespace = False
+        expect_url = False
+        for match in _CSS_TOKEN_RE.finditer(css):
+            token = match[0]
+            if token.startswith("/*"):
+                continue
+            if token.startswith(('"', "'")):
+                if expect_url:
+                    self._record(token[1:-1])
+                expect_url = False
+                continue
+            token = "url(" if match[1] else token.rstrip().lower()
+            # A namespace URL is only a name.
+            if namespace or token == "@namespace":
+                namespace = token != ";"
+                continue
+            if match[1]:  # Unquoted url(...)
+                self._record(match[1])
+            if token.endswith("("):
+                functions.append(token)
+            elif token == ")" and functions:
+                functions.pop()
+            # An image-set candidate can start with a bare string. Ignore nested commas.
+            expect_url = (token in ("@import", "url(", "image-set(")
+                          or token == "," and functions[-1:] == ["image-set("])
 
     def handle_starttag(self, tag, attrs):
         if tag == "style":
             self._css = []
         attrs = dict(attrs)
+        # A canonical URL identifies the page. A mixed rel can still load a resource.
+        canonical = tag == "link" and (attrs.get("rel") or "").strip().lower() == "canonical"
         if tag == "meta" and (attrs.get("http-equiv") or "").strip().lower() == "refresh":
             target = _REFRESH_RE.match(attrs.get("content") or "")
             if target:
@@ -2641,7 +2663,7 @@ class _ReaderMedia(HTMLParser):
                 for a, b in srcset_url_spans(value):
                     self._record(value[a:b], copy_local=name == "srcset" and tag in ("img", "source"))
             elif (name in ("poster", "background") or name == "data" and tag == "object"
-                    or name in ("href", "xlink:href") and tag in _LOADING_HREF_TAGS):
+                    or name in ("href", "xlink:href") and tag in _LOADING_HREF_TAGS and not canonical):
                 self._record(value)
             elif name == "srcdoc" and tag == "iframe":
                 self.frames.append(value)
@@ -2665,6 +2687,16 @@ class _ReaderMedia(HTMLParser):
         self.handle_endtag("style")
 
 
+class _FrameMedia(_ReaderMedia):
+    def parse_marked_section(self, i, report=1):
+        # Older HTMLParser versions raise on unknown <![...]> declarations.
+        # Treat just that declaration as a comment and scan the rest of srcdoc.
+        try:
+            return super().parse_marked_section(i, report)
+        except (AssertionError, NotImplementedError):
+            return self.parse_bogus_comment(i)
+
+
 def _page_images(root, page, copy_name):
     """Find the local media used by this reader, including the bilingual source."""
     parser = _ReaderMedia()
@@ -2678,7 +2710,7 @@ def _page_images(root, page, copy_name):
     # An iframe can hold a whole page in an attribute, with more iframes inside.
     remote, frames = parser.remote, parser.frames
     while frames and not remote:
-        parser = _ReaderMedia()
+        parser = _FrameMedia()
         try:
             parser.feed(frames.pop())
             parser.close()

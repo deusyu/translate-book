@@ -642,6 +642,7 @@ class ExportFolderMediaTests(unittest.TestCase):
                      f'<object data="{url}"></object>',
                      f'<script src="{url}"></script>',
                      f'<link rel="stylesheet" href="{url}">',
+                     f'<link rel="canonical stylesheet" href="{url}">',
                      f'<link rel="preload" as="image" imagesrcset="{url} 2x">',
                      '<base href="//cdn.example/">',
                      f'<input type="image" src="{url}">',
@@ -656,10 +657,14 @@ class ExportFolderMediaTests(unittest.TestCase):
                      f"<p style=\"color: red; background: none, url('{url}')\">x</p>",
                      f'<style>p {{ background: url("//cdn.example/x") }}</style>',
                      f'<style>@import "{url}";</style>',
+                     f'<style>@import /* screen */ "{url}";</style>',
+                     f'<style>/* @namespace */ p {{ background: url({url}) }}</style>',
                      f"<style>@import url({url});</style>",
                      f'<style>a > b {{ content: "</" }} p {{ background: url({url}) }}</style>',
                      f"<style>p {{ background: url({url}) }}",
                      f'<style>p {{ background: image-set("a.png" 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: image-set(url("a(1).png") 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: image-set(linear-gradient(rgb(0,0,0),white) 1x, "{url}" 2x) }}</style>',
                      f'<style>p {{ background: -webkit-image-set("a(1).png" type("image/png"), \'{url}\' 2x) }}</style>',
                      f'<p style="background: image-set(url(a.png) 1x, &quot;{url}&quot; 2x)">x</p>',
                      f'<meta http-equiv="refresh" content="0; url={url}">',
@@ -669,6 +674,7 @@ class ExportFolderMediaTests(unittest.TestCase):
                      f'<iframe srcdoc="&lt;p style=&quot;background: url({url})&quot;&gt;x"></iframe>',
                      f"<iframe srcdoc='<iframe srcdoc=\"&lt;img src={url}&gt;\"></iframe>'></iframe>",
                      f'<iframe srcdoc="<img src={url}><![x]>"></iframe>',
+                     f'<iframe srcdoc="&lt;![x]&gt;&lt;img src=&quot;{url}&quot;&gt;"></iframe>',
                      f'<iframe srcdoc="<img src={url}>"></iframe><iframe srcdoc="<![x]>"></iframe>'):
             with self.subTest(html=html):
                 self.assertEqual(self.export(html), [
@@ -677,11 +683,17 @@ class ExportFolderMediaTests(unittest.TestCase):
     def test_links_names_text_and_local_resources_do_not_warn_or_block(self):
         url = "https://cdn.example/x"
         for html in (f'<a href="{url}" title="url({url})">url({url})</a><area href="{url}">',
+                     f'<link rel=" Canonical " href="{url}">',
                      f'<svg><a xlink:href="{url}"><text>x</text></a></svg>',
                      f'<html xmlns="http://www.w3.org/1999/xhtml"><blockquote cite="{url}">x</blockquote>',
                      f'<math xmlns="http://www.w3.org/1998/Math/MathML"><mi href="{url}">x</mi></math>',
                      f'<pre><code>&lt;iframe src="{url}"&gt; @import "{url}"; url({url})</code></pre>',
                      f'<style>p {{ color: red }}</style><p>url({url})</p>',
+                     f'<style>/* p {{ background: url({url}) }} */</style>',
+                     f'<style>/* image-set("{url}" 1x) */</style>',
+                     f'<style>p::after {{ content: "url({url})" }}</style>',
+                     fr'<style>p::after {{ content: "\"url({url})\"" }}</style>',
+                     f'<style>p::after {{ content: \'image-set("{url}" 1x)\' }}</style>',
                      f'<style>@namespace svg url({url}); a::after {{ content: "{url}" }}</style>',
                      f'<script>const css = "url({url})";</script>',
                      f'<style>p {{ background: image-set("a.png" 1x) }} a::after {{ content: "{url}" }}</style>',
