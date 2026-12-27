@@ -49,7 +49,7 @@ def _portrait(folder):
     draw = ImageDraw.Draw(page)
     font = ImageFont.load_default(size=38)
     draw.rectangle((8, 8, 692, 992), outline='black', width=4)
-    for top, text in ((420, 'STOP'), (620, 'HALT')):
+    for top, text in ((420, 'STOP'), (820, 'HALT')):
         draw.ellipse((180, top, 520, top + 140), outline='black', width=3)
         draw.text((350, top + 70), text, font=font, anchor='mm', fill='black')
     draw.ellipse((260, 60, 440, 370), outline='black', width=3)
@@ -68,7 +68,7 @@ def _portrait(folder):
     more = [f'Line {n}' for n in range(4, 30)]
     first = dict(blocks=['WAIT', 'STOP', 'HALT'] + more,
                  translations=['Unbelievable!', 'Not one more step!', 'עצור!'] + more,
-                 boxes=[[1, 320, 118, 380, 312, 38], [2, 290, 470, 410, 510, 38], [3, 290, 670, 410, 710, 38]],
+                 boxes=[[1, 320, 118, 380, 312, 38], [2, 290, 470, 410, 510, 38], [3, 290, 870, 410, 910, 38]],
                  bubbles=[1, 2, 3], vertical=[1])
     empty = dict(blocks=[], translations=[], boxes=[])
     for item, side in zip(plan['pages'], (first, empty, empty)):
@@ -126,6 +126,21 @@ def _check_portrait(browser, folder, capture):
     page.wait_for_selector('.label')
     assert len(re.findall(rb'/Subtype\s*/Image', page.pdf())) == 3, 'the PDF lacks pages the reader has not opened'
     page.close()
+
+    # A phone in landscape uses two columns. The header can push the last
+    # balloon below the screen even when the translation is fully visible.
+    for width, height in ((812, 375), (844, 390), (915, 412)):
+        page = browser.new_page(offline=True, is_mobile=True, has_touch=True,
+                                viewport={'width': width, 'height': height})
+        page.goto(url)
+        page.locator('.pair').nth(2).tap()
+        assert page.locator('.active .source').inner_text() == 'HALT'
+        for selector in ('.line:visible', '.mark:visible'):
+            box = page.locator(selector).bounding_box()
+            assert 0 <= box['y'] and box['y'] + box['height'] <= height, (width, selector, box)
+        if width == 844:
+            capture(page, folder / 'comic-landscape-tap.png')
+        page.close()
 
 
 def _geometry(page, scale):

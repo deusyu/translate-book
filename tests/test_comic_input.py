@@ -112,8 +112,18 @@ class ComicInputTests(unittest.TestCase):
                 with self.subTest(names=names, encoding=encoding):
                     self.assertEqual(self.names([name.encode(encoding) for name in names]), names)
 
+    def test_shift_jis_fullwidth_page_numbers_sort_numerically(self):
+        for pattern in ("{}.png", "book/{}/01.png"):
+            with self.subTest(pattern=pattern):
+                raw = [pattern.format(n).encode("cp932") for n in ("２", "１０", "１")]
+                self.assertEqual(self.names(raw), [pattern.format(n) for n in ("１", "２", "１０")])
+                pages = sorted((self.dest / "images").iterdir())
+                self.assertEqual([page.read_bytes() for page in pages], [b"page 2", b"page 0", b"page 1"])
+
     def test_unflagged_western_archive_names_stay_as_they_are(self):
-        for name in ("Übung 1.png", "Astérix/01.png", "préférée/Müller.png", "Señor 1º.png", "2ème tome/1ère.png"):
+        # The cp437 bytes of éP also spell the fullwidth digit １ in Shift-JIS.
+        for name in ("Übung 1.png", "Astérix/01.png", "préférée/Müller.png", "Señor 1º.png", "2ème tome/1ère.png",
+                     "CaféParis.png"):
             with self.subTest(name=name):
                 self.assertEqual(self.names([name.encode("cp437")]), [name])
         for name in ("第1話\\1.png".encode("cp932"), "Menü\\1.png".encode("cp437")):

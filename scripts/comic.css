@@ -40,7 +40,10 @@ h2 { margin-bottom: $tb-space-4$; }
 .enhanced h2, .tools, .hint { display: none; }
 .enhanced .tools { display: flex; }
 .enhanced .hint { display: inline; }
-.spread { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: $tb-space-12$; align-items: start; }
+.spread {
+    display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: $tb-space-12$; align-items: start; scroll-margin-top: $tb-space-3$;
+}
 /* Art taller than the window scrolls until its last row is visible, then
    stays there. The script measures --art. Without it nothing sticks. */
 .art { position: sticky; top: min($tb-space-3$, calc(100svh - var(--art) - $tb-space-3$)); }

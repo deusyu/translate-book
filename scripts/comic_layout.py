@@ -61,6 +61,15 @@ def _glyph_on_outline(outline, letters, boxes, em, ink, window, stride):
     has the balloon's paper on both sides, across or down. Ignore lines that
     only enter an empty corner of a box, away from the other letters.
     """
+    # A final glyph can be separated by a space or merge flush with the
+    # border (e.g. 一). Check the middle of each column or row all the way
+    # to its ends, even where there is no paper between glyph and border.
+    for l, t, r, b, size in boxes:
+        dx, dy = ((r-l)/4, 0) if r-l < b-t else (0, (b-t)/4)
+        if sum(l+dx <= v % stride+.5 < r-dx and t+dy <= v // stride+.5 < b-dy
+               for v in outline) > size/4:
+            return True
+
     cell, inset, limit = max(1, em//2), em*.1, em*em*.025
     near = {(v % stride // cell, v // stride // cell) for v in letters}
     strokes = []

@@ -142,7 +142,13 @@
         if (stacked.matches) {
             if (view.getBoundingClientRect().top<0) view.scrollIntoView({block:'start'});
             if (card.getBoundingClientRect().bottom>innerHeight) card.scrollIntoView({block:'end'});
-        } else if (card.getBoundingClientRect().top<0) window.scrollTo(0,0);
+        } else {
+            // On a short landscape screen, the header can push the lower
+            // balloons out of view even when the whole translation fits.
+            const box = card.getBoundingClientRect();
+            if (box.top<0 || Math.max(box.bottom, view.getBoundingClientRect().bottom)>innerHeight)
+                here('.spread').scrollIntoView({block:'start'});
+        }
     }
     function locate(event) {
         const bounds = image.getBoundingClientRect();
@@ -221,10 +227,10 @@
         });
         observer.observe(image);
         observer.observe(art);
+        window.scrollTo(0,0);
         zoom(false);
         update();
         layout();
-        window.scrollTo(0,0);
     }
     for (const label of document.querySelectorAll('[data-ui]')) label.textContent=ui[label.dataset.ui];
     select.setAttribute('aria-label',ui.pages);

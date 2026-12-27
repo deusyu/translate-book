@@ -176,7 +176,9 @@ def _names(book):
             decoded = raw.decode("cp932")
         except UnicodeDecodeError:
             decoded = ""
-        if re.search(japanese, decoded):
+        # An archive can also have only fullwidth page or folder numbers.
+        # Require a numeric component so that CaféParis stays in cp437.
+        if re.search(japanese, decoded) or re.search(r"(?:^|[/\0])[０-９]+[./]", decoded):
             text = decoded
     names = dict(zip(legacy, text.split("\0")))
     return [(names.get(item, item.filename), item) for item in items]

@@ -155,6 +155,23 @@ class LayoutTests(unittest.TestCase):
         self.ink.update((x, 44) for x in range(35, 60))
         self.assertIn(0, comic_layout.layout(IMAGE, [entry], "zh"))
 
+    def test_last_glyph_touching_the_outline(self):
+        # A whole character after a space, or just the thin final 一 in 日本一.
+        spaced = {(20, y) for y in range(42, 50)} | {(x, 42) for x in range(16, 25)}
+        thin = {(x, 49) for x in range(14, 26)}
+        for end, last in ((30, spaced), (44, thin)):
+            first = {(x, y) for x in (16, 20, 24) for y in range(10, end)}
+            for vertical in (True, False):
+                box = [14, 10, 26, 50, 12] if vertical else [10, 14, 50, 26, 12]
+                entry = dict(self.entries[0], vertical=vertical, boxes=[box])
+                self.ink = first | last | {(x, 51) for x in range(60)}
+                if not vertical:
+                    self.ink = {(y, x) for x, y in self.ink}
+                with self.subTest(vertical=vertical, spaced=last == spaced):
+                    self.assertIn(0, comic_layout.layout(IMAGE, [entry], "zh"))
+                    self.ink.update((x, 50) if vertical else (50, x) for x in range(60))
+                    self.assertEqual(comic_layout.layout(IMAGE, [entry], "zh"), {})
+
     def test_16_bit_greys_keep_the_paper_colour(self):
         for mode in ("I;16", "I"):
             image = mock.MagicMock(mode=mode, size=(80, 60))
