@@ -18,7 +18,8 @@ Importa un libro en EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown u [otro formato c
 <a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="Capítulo I de Alicia en el país de las maravillas en inglés y chino simplificado">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit-en.gif" alt="Leer Alicia en el país de las maravillas en inglés y chino. White Rabbit se traduce como 白兔 tanto en el capítulo I como en el XII.">
   </picture>
 </a>
 </p>

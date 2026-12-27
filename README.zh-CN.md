@@ -18,7 +18,8 @@
 <a href="https://translate.dyu.sh/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="《爱丽丝梦游仙境》第一章，英文原文与中文译文逐段对照">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit.gif" alt="试读《爱丽丝梦游仙境》英中对照版。第一章的 White Rabbit 到了第十二章，依然译作“白兔”。">
   </picture>
 </a>
 </p>

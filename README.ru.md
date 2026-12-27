@@ -18,7 +18,8 @@
 <a href="https://translate.dyu.sh/en/demo/alice/">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="Первая глава «Алисы в Стране чудес» на английском и китайском (упрощённые иероглифы)">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
+    <img src="assets/alice/white-rabbit-en.gif" alt="Прочитать отрывок из «Алисы в Стране чудес» на английском и китайском. В первой и двенадцатой главах White Rabbit переведено одинаково — 白兔.">
   </picture>
 </a>
 </p>

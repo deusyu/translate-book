@@ -15,15 +15,16 @@
 EPUB、MOBI、AZW3、PDF、DOCX、TXT、Markdown などの[入力形式](docs/guide.ja.md#input-formats)に対応。対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/cat/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <img src="assets/alice/preview.jpg" alt="『不思議の国のアリス』第1章の英中対訳">
+    <source media="(max-width: 600px)" srcset="assets/cat/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/cat/preview.png">
+    <img src="assets/cat/cat.gif" alt="『吾輩は猫である』を英日対訳で試し読み。第3章では猫が自分の尻尾を追い、第5章ではその尻尾に鼠がぶら下がります。どちらの章でも tail の訳は「尻尾」です。">
   </picture>
 </a>
 </p>
 
-**[『不思議の国のアリス』第1章を読む · 英中対訳](https://translate.dyu.sh/en/demo/alice/)**　·　[英語原文の EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[『吾輩は猫である』を英日対訳で読む](assets/cat/README.md)**　·　[英語のサンプル（Markdown）](assets/cat/cat.md?raw=true)
 
 ## クイックスタート
 
@@ -33,14 +34,15 @@ Claude Code、Codex、Cursor、OpenClaw などにスキルをインストール�
 npx skills add deusyu/translate-book
 ```
 
-[alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) を作業フォルダに保存し、エージェントに次のように依頼します。
+[cat.md](assets/cat/cat.md?raw=true) を作業フォルダに保存し、エージェントに次のように依頼します。
 
 ```text
-translate-book を使って alice-ch01.epub を日本語に訳してください。
+translate-book を使って cat.md を日本語に訳してください。
+どちらの章でも tail は「尻尾」と訳してください。
 原文と訳文を段落ごとに並べた対訳 HTML も作ってください。
 ```
 
-変換時に段落の境界を記録するため、対訳が必要な場合は最初の依頼で指定してください。翻訳が終わったら `alice-ch01_translated/` 内のファイル名が `_bilingual.html` で終わるファイルを開きます。
+変換時に段落の境界を記録するため、対訳が必要な場合は最初の依頼で指定してください。翻訳が終わったら `cat_translated/` 内のファイル名が `_bilingual.html` で終わるファイルを開きます。
 
 ### 互換性
 
