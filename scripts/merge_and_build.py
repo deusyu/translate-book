@@ -2578,33 +2578,74 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     return copied
 
 
+# href loads a resource on these tags. On <a> and in MathML it only names a page to visit.
+_LOADING_HREF_TAGS = frozenset((
+    "base", "link", "script", "image", "use", "feimage", "pattern", "lineargradient", "radialgradient",
+    "textpath", "mpath"))
+# SVG accepts these CSS properties as attributes.
+_CSS_ATTRIBUTES = frozenset((
+    "style", "fill", "stroke", "filter", "mask", "clip-path", "cursor", "marker", "marker-start",
+    "marker-mid", "marker-end"))
+_CSS_URL_RE = re.compile(r'''(?:\burl\(|@import\b)\s*(?:"([^"]*)"|'([^']*)')|\burl\(\s*([^\s"')]+)''', re.IGNORECASE)
+# The address of a namespace is only a name.
+_CSS_NAMESPACE_RE = re.compile(r'@namespace\b[^;]*;?', re.IGNORECASE)
+
+
 class _ReaderMedia(HTMLParser):
-    """Collect reader dependencies without changing the bilingual image pairing rules."""
+    """Collect reader dependencies without changing the bilingual image pairing rules.
+
+    Only images and embeds are copied. Other resources that HTML or CSS loads
+    count for the remote warning only. Requests made by scripts are not visible here.
+    """
 
     def __init__(self):
         super().__init__()
         self.refs = []
         self.remote = False
+        self._css = None
 
-    def _record(self, src, *, copy_local):
+    def _record(self, src, *, copy_local=False):
         if is_remote_media_url(src):
             self.remote = True
         elif copy_local and src.lstrip()[:5].lower() != "data:":
             self.refs.append(src)
 
+    def _record_css(self, css):
+        for match in _CSS_URL_RE.finditer(_CSS_NAMESPACE_RE.sub("", css)):
+            self._record(match[1] or match[2] or match[3] or "")
+
     def handle_starttag(self, tag, attrs):
-        if tag not in ("img", "source", "embed", "audio", "video", "track"):
-            return
-        attrs = dict(attrs)
-        # Keep audio and video references for the remote warning only.
-        if attrs.get("src"):
-            self._record(attrs["src"], copy_local=tag in ("img", "embed"))
-        if tag == "video" and attrs.get("poster"):
-            self._record(attrs["poster"], copy_local=False)
-        if tag in ("img", "source") and attrs.get("srcset"):
-            value = attrs["srcset"]
-            for a, b in srcset_url_spans(value):
-                self._record(value[a:b], copy_local=True)
+        if tag == "style":
+            self._css = []
+        for name, value in dict(attrs).items():
+            if not value:
+                continue
+            if name == "src":
+                self._record(value, copy_local=tag in ("img", "embed"))
+            elif name in ("srcset", "imagesrcset"):
+                for a, b in srcset_url_spans(value):
+                    self._record(value[a:b], copy_local=name == "srcset" and tag in ("img", "source"))
+            elif (name in ("poster", "background") or name == "data" and tag == "object"
+                    or name in ("href", "xlink:href") and tag in _LOADING_HREF_TAGS):
+                self._record(value)
+            elif name in _CSS_ATTRIBUTES:
+                self._record_css(value)
+
+    def handle_data(self, data):
+        # The text of one <style> can arrive in pieces.
+        if self._css is not None:
+            self._css.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "style" and self._css is not None:
+            self._record_css("".join(self._css))
+            self._css = None
+
+    def close(self):
+        super().close()
+        # Python 3.9 keeps the text of an unclosed <style> here instead of passing it on.
+        self.handle_data(self.rawdata)
+        self.handle_endtag("style")
 
 
 def _page_images(root, page, copy_name):

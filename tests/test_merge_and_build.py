@@ -628,6 +628,60 @@ class ExportFolderMediaTests(unittest.TestCase):
                                  ["Warning: 'Read.html' references remote media. Opening it may contact external sites."])
                 self.assertEqual((folder / "Read.html").read_bytes(), self.page.read_bytes())
 
+    def export(self, html):
+        self.page.write_text(html, encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual((folder / "book.html").read_text(encoding="utf-8"), html)
+        self.assertFalse((folder / "images").exists())
+        return out.getvalue().splitlines()
+
+    def test_everything_html_and_css_load_from_elsewhere_warns(self):
+        url = "https://cdn.example/x?private"
+        for html in (f'<iframe src="{url}"></iframe>',
+                     f'<object data="{url}"></object>',
+                     f'<script src="{url}"></script>',
+                     f'<link rel="stylesheet" href="{url}">',
+                     f'<link rel="preload" as="image" imagesrcset="{url} 2x">',
+                     '<base href="//cdn.example/">',
+                     f'<input type="image" src="{url}">',
+                     f'<table background="{url}"></table>',
+                     f'<svg><image href="{url}"/></svg>',
+                     f'<svg><image xlink:href="{url}"/></svg>',
+                     f'<svg><use href="{url}#mark"/></svg>',
+                     f'<svg><filter id="f"><feImage href="{url}"/></filter></svg>',
+                     f'<svg><rect fill="url({url}#paint)"/></svg>',
+                     f'<p style="background: URL( {url} )">x</p>',
+                     f'<p style="background: url(&quot;{url}&quot;)">x</p>',
+                     f"<p style=\"color: red; background: none, url('{url}')\">x</p>",
+                     f'<style>p {{ background: url("//cdn.example/x") }}</style>',
+                     f'<style>@import "{url}";</style>',
+                     f"<style>@import url({url});</style>",
+                     f'<style>a > b {{ content: "</" }} p {{ background: url({url}) }}</style>',
+                     f"<style>p {{ background: url({url}) }}"):
+            with self.subTest(html=html):
+                self.assertEqual(self.export(html), [
+                    "Warning: 'book.html' references remote media. Opening it may contact external sites."])
+
+    def test_links_names_text_and_local_resources_do_not_warn_or_block(self):
+        url = "https://cdn.example/x"
+        for html in (f'<a href="{url}" title="url({url})">url({url})</a><area href="{url}">',
+                     f'<svg><a xlink:href="{url}"><text>x</text></a></svg>',
+                     f'<html xmlns="http://www.w3.org/1999/xhtml"><blockquote cite="{url}">x</blockquote>',
+                     f'<math xmlns="http://www.w3.org/1998/Math/MathML"><mi href="{url}">x</mi></math>',
+                     f'<pre><code>&lt;iframe src="{url}"&gt; @import "{url}"; url({url})</code></pre>',
+                     f'<style>p {{ color: red }}</style><p>url({url})</p>',
+                     f'<style>@namespace svg url({url}); a::after {{ content: "{url}" }}</style>',
+                     f'<script>const css = "url({url})";</script>',
+                     '<p style="background: url(missing.png)">x</p>',
+                     "<p style=\"background: url(&quot;data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"
+                     "&quot;)\">x</p>",
+                     '<svg><use href="#mark"/><rect fill="url(#paint)"/></svg>',
+                     '<iframe src="missing.html"></iframe><object data="../missing.pdf"></object>'
+                     '<link rel="stylesheet" href="missing.css"><script src="missing.js"></script>'):
+            with self.subTest(html=html):
+                self.assertEqual(self.export(html), [])
+
     def test_local_and_inline_audio_and_video_do_not_add_export_dependencies(self):
         (self.root / "images/frame.png").write_bytes(b"frame")
         self.page.write_bytes(b'<video poster="images/frame.png" src="clip.mp4">'
@@ -909,6 +963,27 @@ class OutputsRecordTests(unittest.TestCase):
                     self.assertIn("absolute path", out.getvalue())
                     self.assertFalse(list(self.temp_dir.glob("*.html")))
                     self.assertIsNone(_recorded(self.temp_dir))
+
+    @process_guard.needs("pandoc")
+    def test_pandoc_in_a_skipped_place_stops_the_build_until_it_is_configured(self):
+        (self.temp_dir / "output.md").write_bytes(b"Math: $x^2$\n")
+        pandoc = shutil.which("pandoc")
+        with process_guard.library_processes("pandoc"), mock.patch.dict(sys.modules, {"pypandoc": None}):
+            Path("tools").mkdir()
+            Path("tools/pandoc").symlink_to(pandoc)
+            skipped = str(Path.cwd() / "tools/pandoc")
+            os.environ["PATH"] = "tools"
+            for configured in ("", skipped):
+                os.environ["PYPANDOC_PANDOC"] = configured
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    made = merge_and_build.convert_md_to_html(
+                        str(self.temp_dir), "Test", merge_and_build.get_lang_config("en"))
+                self.assertEqual(made, bool(configured), out.getvalue())
+                if not configured:
+                    self.assertIn(f"{skipped} was skipped", out.getvalue())
+                    self.assertFalse(list(self.temp_dir.glob("*.html")))
+                    self.assertIsNone(_recorded(self.temp_dir))
+        self.assertIn("<math", (self.temp_dir / "book.html").read_text(encoding="utf-8"))
 
     def test_html_is_recorded_once_it_is_made_and_not_when_the_step_fails(self):
         (self.temp_dir / "output.md").write_text("# One\n\nText.\n", encoding="utf-8")

@@ -239,6 +239,8 @@ absolute path or a command name on that search path. If the specified Pandoc
 cannot be found, fails its version check or fails to convert the document,
 report the error. Keep the translated chunks and retry after the user fixes
 the problem. Do not clear the setting to force a fallback renderer.
+If a script says that a tool was skipped, show the user its path and the reason.
+Do not install another copy or change `PATH` or `PYPANDOC_PANDOC` without their consent.
 Reading Calibre HTML requires Pandoc with `--sandbox`. If the installed
 version rejects that option, ask the user to update it. Never retry without it.
 If `convert.py` stops on a missing tool, tell the user which tool is missing
@@ -1116,6 +1118,8 @@ Tell the user:
 - List generated output files with sizes
 - If the build warns about remote media, tell the user which pages may
   contact external sites when opened. Do not fetch the media or quote the URLs.
+  No warning does not prove that a page stays offline, because the build cannot
+  see requests made by scripts or by linked files.
 - Any format listed as SKIPPED or FAILED, with the reason the build printed
   for it
 - For a bilingual build, the chunks the bilingual page paired as a whole,

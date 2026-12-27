@@ -45,7 +45,7 @@ if os.name == "nt":
 
 
 from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert, find_on_path,
-                            parser_environment, run_pandoc, run_tree)
+                            parser_environment, run_pandoc, run_tree, skipped_on_path)
 
 
 PARSER_TIMEOUT = 3600
@@ -2463,7 +2463,8 @@ def _is_local_media_path(ref):
     # network URL must never appear in missing-file diagnostics.
     if _URI_SCHEME_RE.match(ref) or is_remote_media_url(ref):
         return False
-    return not ref.lstrip().lower().startswith(("#", "//", "data:", "file:"))
+    # ///path names no host, so it is an absolute path like /path.
+    return not ref.lstrip().lower().startswith(("#", "data:", "file:"))
 
 
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
@@ -3982,6 +3983,15 @@ def _output_tail(result, lines=20):
     return "\n".join(parts)
 
 
+def _parser_not_found(parser):
+    program = PARSERS[parser]
+    skipped = skipped_on_path(program)
+    if skipped:
+        return (f"{program} not used: {skipped}. Put the absolute path of its directory on PATH and run "
+                "from another directory, or set parser to null")
+    return f"{program} not found; install {parser} or set parser to null"
+
+
 def run_parser(parser, input_pdf, temp_dir):
     """Run a layout-aware parser on the PDF; return (Markdown file, parsed dir) or (None, None).
 
@@ -3994,7 +4004,7 @@ def run_parser(parser, input_pdf, temp_dir):
     """
     executable = find_on_path(PARSERS[parser])
     if not executable:
-        print(f"Error: {PARSERS[parser]} not found; install {parser} or set parser to null")
+        print(f"Error: {_parser_not_found(parser)}")
         return None, None
     path = os.path.join(temp_dir, PARSED_DIR)
     try:
@@ -4137,7 +4147,7 @@ def main():
         sys.exit(1)
     if parser_name and not selective_pdf and not find_on_path(PARSERS[parser_name]) and not os.path.exists(
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
-        print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
+        print(f"Error: {_parser_not_found(parser_name)}")
         sys.exit(1)
     # Outside PDF a standalone number may well be a chapter or verse.
     detect_page_numbers = args.detect_page_numbers or file_ext == '.pdf'

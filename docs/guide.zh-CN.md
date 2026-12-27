@@ -84,9 +84,9 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 
 请使用来源可信的 Pandoc、Calibre 和 PDF 解析器。脚本查找程序时会跳过 `PATH` 中的空项、相对路径和当前工作目录。要指定 Pandoc，请将 `PYPANDOC_PANDOC` 设为绝对路径或能在上述范围内找到的命令名。只要该变量非空，脚本就只尝试指定的程序。找不到该程序、版本检查失败或转换失败时，构建会停止，避免缓存丢失排版的页面。修正配置后重新构建即可。
 
-未指定 Pandoc 时，脚本先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
+未指定 Pandoc 时，脚本先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。如果只在会被跳过的位置找到 Pandoc，脚本会列出它的路径并停止，因为备用渲染器会丢失公式。确认该程序可信后，可将 `PYPANDOC_PANDOC` 设为这个路径。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
 
-Pandoc 从标准输入读取 Calibre 生成的 HTML，这一步需要支持 [`--sandbox`](https://pandoc.org/MANUAL.html#option--sandbox) 的版本。沙盒仅限这一步。导出阅读文件夹时，脚本会提示哪些 HTML 页面引用了远程媒体。打开这些页面时，阅读器可能会访问外部网站。
+Pandoc 从标准输入读取 Calibre 生成的 HTML，这一步需要支持 [`--sandbox`](https://pandoc.org/MANUAL.html#option--sandbox) 的版本。沙盒仅限这一步。导出阅读文件夹时，脚本会提示哪些 HTML 页面会加载远程媒体、内嵌网页、样式表或脚本。打开这些页面时，阅读器可能会访问外部网站。这项检查只看 HTML 和 CSS，无法发现脚本或所链接文件自行发起的请求。
 
 转换工具只继承指定的环境变量。PDF 解析器可能联网下载模型。脚本默认设置 `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`，避免 Hugging Face Hub 在下载公开模型时自动发送缓存的令牌。用户已设置的非空值优先。`HF_HUB_OFFLINE`、`HF_HUB_DISABLE_TELEMETRY` 和 `DO_NOT_TRACK` 的设置也会保留。如果模型需要认证，可以单独运行解析器，再导入生成的 Markdown。
 

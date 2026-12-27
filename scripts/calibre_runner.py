@@ -125,7 +125,8 @@ class CalibreProblem(Exception):
 
 
 class PandocConfigurationError(OSError):
-    """The explicitly configured Pandoc could not be found or used."""
+    """The user has to correct which Pandoc is used: the configured one could not be found or
+    used, or the only one on PATH is in a place that the lookup skips."""
 
 
 class TimedOut(Exception):
@@ -368,6 +369,20 @@ def find_on_path(name):
     return next((path for path in _path_candidates(name) if shutil.which(path)), None)
 
 
+def skipped_on_path(name):
+    """After a search found nothing, say which copy it skipped, or return None if there is none.
+
+    The copy is only looked at, never run.
+    """
+    searched = set(_path_candidates(name))
+    for directory in os.get_exec_path():
+        candidate = os.path.join(directory or os.curdir, name)
+        if candidate not in searched and shutil.which(candidate):
+            return (f"{os.path.abspath(candidate)} was skipped because it leads to the working directory "
+                    "or comes from a relative PATH entry")
+    return None
+
+
 def _pandoc_path(directories=None):
     # Calling the binary ourselves also covers installations that bundle it
     # with pypandoc, without letting a wrapper launch unsupervised processes.
@@ -409,6 +424,11 @@ def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
             raise PandocConfigurationError(
                 f"PYPANDOC_PANDOC={configured!r}: use an absolute path or a command on PATH "
                 "outside the working directory")
+        # Saying "not found" would let a build fall back and lose formulas without a word.
+        skipped = skipped_on_path("pandoc")
+        if skipped:
+            raise PandocConfigurationError(
+                f"{skipped}. If you trust it, set PYPANDOC_PANDOC to that path")
         raise FileNotFoundError("pandoc not found")
     cmd = [path, *args]
     env = _environment(directories=directories)
@@ -472,4 +492,8 @@ def find_calibre_convert():
         raise CalibreProblem(
             "Calibre's ebook-convert is installed but does not run: " + "; ".join(problems)
             + ". Run it with --version yourself to see why, or reinstall Calibre.")
+    skipped = skipped_on_path("ebook-convert")
+    if skipped:
+        print(f"Warning: {skipped}. Put the absolute path of its directory on PATH and run from "
+              "another directory")
     return None

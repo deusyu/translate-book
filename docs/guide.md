@@ -89,13 +89,16 @@ With this setting, the scripts only use the specified Pandoc. If the version che
 or conversion fails, the build stops before a fallback renderer can cache a page
 with missing formatting. Correct the setting and rerun the build.
 Without this setting the scripts search `PATH`, then check for a bundled copy in pypandoc.
+If the only copy is in a skipped location, the scripts name it and stop, because
+the fallback renderer would drop formulas. If you trust that copy, set `PYPANDOC_PANDOC` to its path.
 A broken command or failed version check makes the bilingual page fail. Only a missing
 installation lets the build skip the page when it has chunks to process.
 
 Pandoc reads Calibre HTML from standard input with [`--sandbox`](https://pandoc.org/MANUAL.html#option--sandbox).
 Use a version that supports this option. The sandbox applies only to this conversion.
-When you export a reading folder, the build warns about remote media in the HTML pages.
-Opening those pages can contact external sites.
+When you export a reading folder, the build warns about HTML pages that load remote media,
+frames, stylesheets or scripts. Opening those pages can contact external sites.
+The check reads HTML and CSS. It does not see requests made by scripts or by linked files.
 
 Conversion tools inherit only selected environment variables. PDF parsers may download
 models. They get `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` by default so Hugging Face Hub

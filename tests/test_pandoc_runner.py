@@ -145,9 +145,28 @@ else:
         with process_guard.library_processes("pandoc"), mock.patch.dict(sys.modules, {"pypandoc": None}), \
                 mock.patch.object(calibre_runner, "run_tree") as run:
             run.return_value.returncode = 0
-            Path("pandoc").symlink_to(sys.executable)
             os.environ["PATH"] = ":."
             self.assertFalse(merge_and_build.check_pandoc_available(raise_on_error=True))
+            Path("pandoc").mkdir()
+            self.assertFalse(merge_and_build.check_pandoc_available(raise_on_error=True))
+            Path("pandoc").rmdir()
+            Path("pandoc").symlink_to(sys.executable)
+            Path("tools").mkdir()
+            Path("tools/pandoc").symlink_to(sys.executable)
+            linked = self.root / "linked"
+            linked.mkdir()
+            (linked / "pandoc").symlink_to(Path.cwd() / "tool")
+            Path("tool").write_bytes(b"#!/bin/sh\n")
+            Path("tool").chmod(0o755)
+            for entry, skipped in (("", "pandoc"), (".", "pandoc"), (str(Path.cwd()), "pandoc"),
+                                   ("tools", "tools/pandoc"), (str(linked), linked / "pandoc")):
+                for strict in (False, True):
+                    with self.subTest(entry=entry, strict=strict):
+                        os.environ["PATH"] = entry + os.pathsep + str(self.root / "missing")
+                        with self.assertRaises(ValueError) as error:
+                            merge_and_build.check_pandoc_available(raise_on_error=strict)
+                        self.assertIn(f"{Path.cwd() / skipped} was skipped", str(error.exception))
+                        self.assertIn("PYPANDOC_PANDOC", str(error.exception))
             run.assert_not_called()
 
     def test_inaccessible_path_is_reported_only_if_no_eligible_pandoc_is_found(self):

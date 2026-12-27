@@ -2823,6 +2823,23 @@ class ImportMarkdownTests(unittest.TestCase):
             plan = convert._image_plan(page, [(0, len(page), "body", "")], assets, pdf=True)
             self.assertEqual(plan["markdown_images"], assets)
 
+    def test_absolute_image_paths_with_extra_slashes_stay_local(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            root = Path(tmp).resolve()
+            (root / "secret.png").write_bytes(b"private")
+            inside, outside = f"//{root}/parser_out/a.png", f"//{root}/secret.png"
+            self.assertTrue(inside.startswith("///"))
+            text = '![]({0})\n<img src="{0}">\n<img srcset="{0} 2x">\n'
+            remote = "![](//cdn.example/a.png?private)\n"
+            md = self._source(root, text.format(inside) + text.format(outside) + remote, [("a.png", PNG_BYTES)])
+            self.assertEqual(convert.import_markdown(str(md), str(root / "book_temp")),
+                             text.format("images/a.png") + text.format(outside) + remote)
+            self.assertEqual([p.name for p in (root / "book_temp/images").iterdir()], ["a.png"])
+            self.assertEqual(out.getvalue().count("Warning:"), 1)
+            self.assertIn(f"not copied, reference kept as-is: {outside}\n", out.getvalue())
+            with self.assertRaisesRegex(ValueError, "Missing local image"):
+                convert._image_plan(f"![]({outside})", [(0, len(outside) + 5, "cover", "")], {}, pdf=True)
+
     def test_remote_media_excludes_file_urls_data_and_local_names(self):
         for ref in (" file:///book/a.png", "FILE://host/b.png", "data://inline", " #anchor",
                     " draft:cover.png", "images/cover.png", "//", "///path", "//?query",
@@ -4927,6 +4944,16 @@ sys.exit(3)
         with mock.patch.object(convert, "find_on_path", return_value=None):
             result, out = self.run_parser("marker", ["x.md"])
         self.assert_failed_and_left_nothing(result, out, "marker_single not found")
+
+    def test_executable_in_a_skipped_place_is_named_instead_of_reported_missing(self):
+        with process_guard.library_processes("docling"):
+            Path("tools").mkdir()
+            Path("tools/docling").symlink_to(sys.executable)
+            skipped = Path.cwd() / "tools/docling"
+            os.environ["PATH"] = "tools"
+            message = convert._parser_not_found("docling")
+            self.assertIn(f"docling not used: {skipped} was skipped", message)
+            self.assertNotIn("install docling", message)
 
     def test_parser_that_cannot_start_leaves_no_directory(self):
         (self.bin / "docling").write_text("#!missing-interpreter\n", encoding="utf-8")
