@@ -32,8 +32,8 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
                       read_output_text, validate_for_merge)
 from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE,
                                   _move_into_place, calibre_timeout)
-from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, Terminated, TimedOut, find_calibre_convert,
-                            publisher_environment, run_pandoc, run_tree)
+from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocConfigurationError, Terminated,
+                            TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree)
 from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request,
                      srcset_url_spans)
 from markdown_code import code_lines
@@ -714,7 +714,7 @@ class _MathWarnings:
 
 
 def check_pandoc_available(*, raise_on_error=False):
-    """Allow ordinary HTML to fall back, but distinguish probe failures for bilingual builds."""
+    """Allow ordinary HTML to fall back unless the configured command was rejected."""
     try:
         run_pandoc(['--version'])
         return True
@@ -731,7 +731,7 @@ def check_pandoc_available(*, raise_on_error=False):
             said = ((e.stderr or '').strip() or (e.stdout or '').strip()).splitlines()
             if said:
                 why += f" {said[-1]}"
-        if raise_on_error:
+        if raise_on_error or isinstance(e, PandocConfigurationError):
             raise ValueError(why) from e
         print(why)
         return False
@@ -1159,7 +1159,13 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
 
     # The fallback renderers cannot preserve Pandoc figure blocks.
     success = False
-    if check_pandoc_available():
+    try:
+        available = check_pandoc_available()
+    except ValueError as e:
+        # Do not cache a degraded page that would outlive the bad setting.
+        print(f"Error: {e}")
+        return False
+    if available:
         success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
     if markdown_input is not None and not success:
         print("Error: a working Pandoc is required for figure labels.")
@@ -2119,7 +2125,8 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
         print(f"Cannot make {output_ext}: could not create a staging directory: {e}")
         return FORMAT_FAILED
     try:
-        cmd = ["python3", publish_script, html_file, "-o", os.path.join(stage.path, name),
+        # The filtered PATH may no longer contain the Python that started this build.
+        cmd = [sys.executable, publish_script, html_file, "-o", os.path.join(stage.path, name),
                "--lang", lang_attr, "--calibre", calibre_path, "--timeout", str(timeout)]
         if cover:
             cmd.extend(["--cover", cover])
@@ -2572,16 +2579,28 @@ class _ReaderMedia(HTMLParser):
     def __init__(self):
         super().__init__()
         self.refs = []
+        self.remote = False
+
+    def _record(self, src, *, copy_local):
+        url = urlsplit(src.strip())
+        if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
+            self.remote = True
+        elif copy_local and url.scheme != "data":
+            self.refs.append(src)
 
     def handle_starttag(self, tag, attrs):
-        if tag not in ("img", "source", "embed"):
+        if tag not in ("img", "source", "embed", "audio", "video", "track"):
             return
         attrs = dict(attrs)
-        if tag in ("img", "embed") and attrs.get("src"):
-            self.refs.append(attrs["src"])
+        # Keep audio and video references for the remote warning only.
+        if attrs.get("src"):
+            self._record(attrs["src"], copy_local=tag in ("img", "embed"))
+        if tag == "video" and attrs.get("poster"):
+            self._record(attrs["poster"], copy_local=False)
         if tag in ("img", "source") and attrs.get("srcset"):
             value = attrs["srcset"]
-            self.refs.extend(value[a:b] for a, b in srcset_url_spans(value))
+            for a, b in srcset_url_spans(value):
+                self._record(value[a:b], copy_local=True)
 
 
 def _page_images(root, page, copy_name):
@@ -2589,19 +2608,12 @@ def _page_images(root, page, copy_name):
     parser = _ReaderMedia()
     parser.feed(page.read_text(encoding="utf-8"))
     parser.close()
-    remote = False
     for src in parser.refs:
-        url = urlsplit(src.strip())
-        if url.scheme == "data":
-            continue
-        if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
-            remote = True
-            continue
         relative = resolve_ref(root, src)
         if not relative or not (root / relative).is_file():
             raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
         yield Path(relative)
-    if remote:
+    if parser.remote:
         print(f"Warning: {copy_name!r} references remote media. Opening it may contact external sites.")
 
 

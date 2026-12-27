@@ -124,6 +124,10 @@ class CalibreProblem(Exception):
     """ebook-convert is installed but does not run; the message says which one and why."""
 
 
+class PandocConfigurationError(OSError):
+    """An explicit Pandoc setting could not be resolved on the allowed search path."""
+
+
 class TimedOut(Exception):
     """The program was still running after the timeout; it and everything it started are gone."""
 
@@ -340,13 +344,23 @@ def run_tree(cmd, timeout, *, env=None, cwd=None, input_text=None, document=Fals
         return Result(proc.returncode, stdout, stderr)
 
 
-def _path_candidates(name, directories=None):
+def _path_candidates(name, directories=None, *, errors=None):
     """Include broken links for diagnostics, but skip links back to the working directory."""
     if os.path.dirname(name):
         return
     for directory in _tool_directories() if directories is None else directories:
         candidate = os.path.join(directory, name)
-        if os.path.lexists(candidate) and not _is_working_directory(os.path.dirname(os.path.realpath(candidate))):
+        try:
+            os.lstat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            # A directory we cannot search is not evidence that the tool is missing.
+            # Keep looking, but let the caller report the first error if nothing works.
+            if errors is not None and not errors:
+                errors.append(e)
+            continue
+        if not _is_working_directory(os.path.dirname(os.path.realpath(candidate))):
             yield candidate
 
 
@@ -361,7 +375,8 @@ def _pandoc_path(directories=None):
     if configured and os.path.dirname(configured):
         return configured if os.path.isabs(configured) else None
     broken = None
-    for candidate in _path_candidates(configured or "pandoc", directories):
+    errors = []
+    for candidate in _path_candidates(configured or "pandoc", directories, errors=errors):
         if shutil.which(candidate):
             return candidate
         # A broken installation should fail the probe if no other copy works.
@@ -375,6 +390,10 @@ def _pandoc_path(directories=None):
                     and not _is_working_directory(os.path.dirname(package))
                     and not _is_working_directory(os.path.dirname(os.path.realpath(bundled)))):
                 return bundled
+    if not broken and errors:
+        if configured:
+            raise PandocConfigurationError(f"PYPANDOC_PANDOC={configured!r}: {errors[0]}") from errors[0]
+        raise errors[0]
     return broken
 
 
@@ -387,8 +406,9 @@ def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
     configured = os.environ.get("PYPANDOC_PANDOC")
     if path is None:
         if configured:
-            raise OSError(f"PYPANDOC_PANDOC={configured!r}: use an absolute path or a command on PATH "
-                          "outside the working directory")
+            raise PandocConfigurationError(
+                f"PYPANDOC_PANDOC={configured!r}: use an absolute path or a command on PATH "
+                "outside the working directory")
         raise FileNotFoundError("pandoc not found")
     cmd = [path, *args]
     env = _environment(directories=directories)

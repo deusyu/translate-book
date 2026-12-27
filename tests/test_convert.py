@@ -2780,11 +2780,28 @@ class ImportMarkdownTests(unittest.TestCase):
     def test_protocol_relative_media_is_not_a_local_file_or_logged(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             text = ('![](//cdn.example/a.png?private)\n<img srcset="//cdn.example/b.png 2x">\n'
+                    '<img src=" //cdn.example/e.png?private">\n<embed src=" https://cdn.example/f.pdf">\n'
+                    '![](< //cdn.example/g.png?private>)\n![](< https://cdn.example/h.png?private>)\n'
                     '![](<//cdn.example/c.png>)\n![](<https://cdn.example/d.png?private>)\n')
             md = self._source(tmp, text)
             self.assertEqual(convert.import_markdown(str(md), tmp), text)
             self.assertNotIn("cdn.example", out.getvalue())
             self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_leading_space_in_a_markdown_image_filename_is_significant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cover = '![Cover](< draft:cover.png>)'
+            html = '<img src=" draft:cover.png">'
+            md = self._source(tmp, cover + "\n\n" + html, [(" draft:cover.png", PNG_BYTES)])
+            assets = {}
+            text = convert.import_markdown(str(md), tmp, assets=assets)
+            self.assertEqual(text, "![Cover](images/_draft_cover.png)\n\n" + html)
+            self.assertEqual(Path(tmp, "images/_draft_cover.png").read_bytes(), PNG_BYTES)
+            spans = [(0, len(text), "cover", "")]
+            plan = convert._image_plan(text, spans, assets, pdf=True)
+            self.assertEqual(plan["cover_image"]["name"], "_draft_cover.png")
+            with self.assertRaisesRegex(ValueError, "Missing local image"):
+                convert._image_plan(cover, [(0, len(cover), "cover", "")], {}, pdf=True)
 
     def test_copies_images_from_parser_output_layouts(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2418,8 +2418,10 @@ def _image_target(target):
 
 
 def _is_local_media_path(ref):
-    ref = ref.lstrip()
-    return not ref.startswith(("#", "//")) and not _URI_SCHEME_RE.match(ref)
+    if ref.startswith("#") or _URI_SCHEME_RE.match(ref):
+        return False
+    # Never report even a space-padded network URL as a missing local file.
+    return not ref.lstrip().lower().startswith(("//", "http://", "https://"))
 
 
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
@@ -2483,13 +2485,17 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
             stored[candidate] = digest
         return f"images/{candidate}"
 
-    def localize(target):
+    def localize(target, *, html=False):
         nonlocal embedded_count
-        raw = _image_target(target)
+        # HTML ignores leading whitespace in a URL. Inside Markdown's <...>
+        # it is part of the filename. Classify before sharing a cached copy.
+        raw = target if html else _image_target(target)
+        data_uri = _DATA_URI_RE.match(raw)
+        if not data_uri and not _is_local_media_path(raw.lstrip() if html else raw):
+            return target
         if raw in refs:
             return refs[raw]
         new_ref = target
-        data_uri = _DATA_URI_RE.match(raw)
         if data_uri:
             try:
                 data = base64.b64decode(data_uri.group(2))
@@ -2502,7 +2508,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
                 new_ref = store(f"embedded-{embedded_count:04d}{ext}", data)
             else:
                 print("Warning: could not decode an embedded data-URI image; left inline")
-        elif _is_local_media_path(raw):
+        else:
             path = os.path.normpath(os.path.join(md_dir, urllib.parse.unquote(raw)))
             src = os.path.realpath(path)
             if not _is_within(src, md_root):
@@ -2524,7 +2530,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
         pos = 0
         for start, end in srcset_url_spans(value):
             raw = value[start:end]
-            ref = localize(raw)
+            ref = localize(raw, html=True)
             # Spaces in a srcset URL would start a descriptor.
             parts.extend((value[pos:start], urllib.parse.quote(ref) if ref != raw else raw))
             pos = end
@@ -2532,7 +2538,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
 
     content = _MD_IMG_RE.sub(lambda m: m.group(1) + localize(m.group(2)), content)
     content = _HTML_MEDIA_RE.sub(
-        lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3))}{m.group(2)}", content
+        lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3), html=True)}{m.group(2)}", content
     )
     content = _HTML_SRCSET_RE.sub(localize_srcset, content)
 
@@ -3159,10 +3165,10 @@ def _image_plan(text, spans, assets, *, pdf):
     for start, end, category, _ in spans:
         piece = text[start:end]
         refs = [_image_target(m[2]) for m in _MD_IMG_RE.finditer(piece)]
-        refs.extend(m[3] for m in _HTML_MEDIA_RE.finditer(piece))
+        refs.extend(m[3].lstrip() for m in _HTML_MEDIA_RE.finditer(piece))
         for match in _HTML_SRCSET_RE.finditer(piece):
             value = match[3]
-            refs.extend(urllib.parse.unquote(value[a:b]) for a, b in srcset_url_spans(value))
+            refs.extend(urllib.parse.unquote(value[a:b]).lstrip() for a, b in srcset_url_spans(value))
         for ref in refs:
             name = ref.removeprefix("images/")
             if not ref.startswith("images/") or name not in assets:

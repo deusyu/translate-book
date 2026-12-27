@@ -151,6 +151,32 @@ class GenerateFormatTests(unittest.TestCase):
         Path(cmd[4]).write_bytes(b"new epub")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    @process_guard.needs("pandoc")
+    def test_publisher_keeps_the_build_interpreter_after_path_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            book = root / "book_temp"
+            book.mkdir()
+            (book / "config.txt").write_bytes(b"output_lang=zh\n")
+            for name in ("chunk0001.md", "output_chunk0001.md"):
+                (book / name).write_bytes(b"Body\n")
+            # Removing the relative venv leaves an incompatible python3 first on PATH.
+            venv = root / ".venv/bin"
+            venv.mkdir(parents=True)
+            (venv / "python3").symlink_to(sys.executable)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "python3").write_bytes(b"#!/bin/sh\nexit 42\n")
+            (tools / "ebook-convert").write_bytes(
+                b'#!/bin/sh\n[ "$1" = --version ] && exit 0\nprintf converted > "$2"\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            result = process_guard.run_script("merge_and_build.py", "--temp-dir", book,
+                                              cwd=root, path_dirs=[".venv/bin", tools])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for ext in merge_and_build.FORMAT_EXTS:
+                self.assertEqual((book / ("book" + ext)).read_bytes(), b"converted")
+
     def test_skips_when_output_is_up_to_date(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             html_file = os.path.join(temp_dir, "book_doc.html")
@@ -192,7 +218,7 @@ class GenerateFormatTests(unittest.TestCase):
             self.assertEqual(result, merge_and_build.FORMAT_OK)
             run_mock.assert_called_once()
             cmd = run_mock.call_args.args[0]
-            self.assertEqual(cmd[0], "python3")
+            self.assertEqual(cmd[0], sys.executable)
             self.assertEqual(cmd[2], html_file)
             staged = Path(cmd[4])
             self.assertEqual(staged.name, "book.epub")
@@ -532,6 +558,31 @@ class ExportFolderMediaTests(unittest.TestCase):
         self.assertNotIn("Warning: 'Alice.html'", out.getvalue())
         self.assertNotIn("example.org", out.getvalue())
 
+    def test_remote_audio_and_video_warn_once_per_page_without_urls(self):
+        # Pandoc emits audio and video for Markdown images ending in .mp3 and .mp4.
+        tags = ('<audio src="https://example.org/song.mp3?private" controls></audio>',
+                '<video src="//example.org/clip.mp4" controls></video>',
+                '<video poster="https://example.org/frame.png"></video>',
+                '<audio><source src="http://example.org/song.ogg"></audio>',
+                '<video><track src="//example.org/captions.vtt"></video>')
+        for html in (*tags, ''.join(tags) + '<img src="//example.org/map.png">'):
+            with self.subTest(html=html), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(html, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().count("Warning: 'book.html' references remote media"), 1)
+                self.assertNotIn("example.org", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    def test_local_and_inline_audio_and_video_do_not_add_export_dependencies(self):
+        (self.root / "images/frame.png").write_bytes(b"frame")
+        self.page.write_bytes(b'<video poster="images/frame.png" src="clip.mp4">'
+                              b'<source src="clip.webm"><track src="captions.vtt"></video>'
+                              b'<audio src="data:audio/ogg;base64,AAAA"></audio>')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertNotIn("remote media", out.getvalue())
+        self.assertFalse((folder / "images").exists())
+
     def test_missing_or_unsafe_media_prevents_publication(self):
         for tag in ('<embed src="images/%2e%2e/book.html">',
                     '<img src="https://example.org/a.png" srcset="images/missing.png 2x">',
@@ -784,6 +835,21 @@ class OutputsRecordTests(unittest.TestCase):
 
         run_mock.assert_not_called()
         self.assertIsNone(_recorded(self.temp_dir))
+
+    def test_rejected_pandoc_override_never_caches_fallback_html(self):
+        (self.temp_dir / "output.md").write_bytes(b"Math: $x^2$\n")
+        with process_guard.library_processes("pandoc"):
+            os.environ["PATH"] = ".:tools"
+            for value in ("./tools/pandoc", "pandoc"):
+                with self.subTest(value=value), contextlib.redirect_stdout(io.StringIO()) as out:
+                    os.environ["PYPANDOC_PANDOC"] = value
+                    made = merge_and_build.convert_md_to_html(
+                        str(self.temp_dir), "Test", merge_and_build.get_lang_config("en"))
+                    self.assertFalse(made, out.getvalue())
+                    self.assertIn("PYPANDOC_PANDOC", out.getvalue())
+                    self.assertIn("absolute path", out.getvalue())
+                    self.assertFalse(list(self.temp_dir.glob("*.html")))
+                    self.assertIsNone(_recorded(self.temp_dir))
 
     def test_html_is_recorded_once_it_is_made_and_not_when_the_step_fails(self):
         (self.temp_dir / "output.md").write_text("# One\n\nText.\n", encoding="utf-8")

@@ -1,5 +1,6 @@
 import process_guard  # noqa: F401  first, so it guards every process the tests below start
 import contextlib
+import errno
 import io
 import os
 from pathlib import Path
@@ -148,6 +149,42 @@ else:
             os.environ["PATH"] = ":."
             self.assertFalse(merge_and_build.check_pandoc_available(raise_on_error=True))
             run.assert_not_called()
+
+    def test_inaccessible_path_is_reported_only_if_no_eligible_pandoc_is_found(self):
+        # chmod cannot deny a search to a test runner with root privileges.
+        denied = self.root / "private" / "pandoc"
+        lstat = os.lstat
+
+        def deny_search(path, *args, **kwargs):
+            if path == str(denied):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+            return lstat(path, *args, **kwargs)
+
+        self.install("print('on PATH')")
+        package = self.root / "pypandoc"
+        (package / "files").mkdir(parents=True)
+        bundled = package / "files" / "pandoc"
+        bundled.symlink_to(self.binary)
+        with process_guard.library_processes("pandoc"), mock.patch.object(os, "lstat", deny_search), \
+                mock.patch.object(calibre_runner.importlib.util, "find_spec") as find, \
+                mock.patch.object(calibre_runner, "run_tree") as run:
+            find.return_value = None
+            os.environ["PATH"] = os.pathsep.join(("", ".", str(denied.parent)))
+            Path("pandoc").symlink_to(self.binary)
+            for override in ("", "pandoc"):
+                with self.subTest(override=override), mock.patch.dict(os.environ, {"PYPANDOC_PANDOC": override}):
+                    with self.assertRaises(ValueError) as error:
+                        merge_and_build.check_pandoc_available(raise_on_error=True)
+                    self.assertIn(str(denied), str(error.exception))
+                    self.assertIn(os.strerror(errno.EACCES), str(error.exception))
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            find.return_value = mock.Mock(origin=str(package / "__init__.py"))
+            calibre_runner.run_pandoc(["--version"])
+            self.assertEqual(run.call_args.args[0][0], str(bundled))
+            os.environ["PATH"] += os.pathsep + str(self.root)
+            calibre_runner.run_pandoc(["--version"])
+            self.assertEqual(run.call_args.args[0][0], str(self.binary))
 
     def test_only_an_installed_package_can_supply_the_bundled_fallback(self):
         with process_guard.library_processes("pandoc"), mock.patch.object(

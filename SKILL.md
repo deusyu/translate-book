@@ -236,7 +236,9 @@ The conversion calls Calibre (`ebook-convert`) and the `pandoc` binary directly.
 Use trusted tool installations. The scripts skip empty and relative entries
 in `PATH` and the current directory. A nonempty `PYPANDOC_PANDOC` must be an
 absolute path or a command name on that search path. A bad setting stops
-Pandoc without trying another copy. Report the error to the user.
+Pandoc without trying another copy. Report the error to the user. If HTML
+generation stops because the path is relative or the command name was not
+found, ask the user to set an absolute path to a trusted Pandoc and retry.
 Reading Calibre HTML requires Pandoc with `--sandbox`. If the installed
 version rejects that option, ask the user to update it. Never retry without it.
 If `convert.py` stops on a missing tool, tell the user which tool is missing
