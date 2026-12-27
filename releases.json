@@ -2,6 +2,19 @@
   "schema": 1,
   "releases": [
     {
+      "tag": "v2.7.0",
+      "date": "2026-12-27",
+      "zh": [
+        "按章阅读，图中文字也能翻译",
+        "普通版和双语版 HTML 识别出章节后，可在目录里切换到按章阅读，成品和图片默认另存到独立目录。需要翻译图中文字时，可以在图下对照原文和译文，也可以试用图内预览，文字位置可能有偏差。"
+      ],
+      "en": [
+        "Read by chapter and translate figure labels",
+        "When the HTML readers detect chapters, you can switch to chapter view from the contents menu. The skill saves finished books and images in a separate folder and can show translated labels below each figure or in an experimental overlay that may misalign some labels."
+      ],
+      "milestone": false
+    },
+    {
       "tag": "v2.6.0",
       "date": "2026-12-26",
       "zh": [
