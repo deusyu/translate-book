@@ -39,6 +39,7 @@
         region.style.backgroundColor = plan.bg;
         position(region, plan.rect, image.naturalWidth, image.naturalHeight);
         words.textContent = translation;
+        words.dir = 'auto';
         words.style[plan.vertical?'height':'width'] = (plan.vertical?b-t:r-l) + 'px';
         region.append(words);
         ink.append(region);
@@ -186,8 +187,8 @@
         view=here('.viewport');
         ink=here('.ink');
         image=here('img');
+        const art=here('.art');
         view.style.setProperty('--ratio', image.getAttribute('width') / image.getAttribute('height'));
-        image.loading='eager';
         current=0;
         rows=[...page.querySelectorAll('ol li')];
         points=rows.map(row=>JSON.parse(row.dataset.location));
@@ -214,8 +215,12 @@
         here('.zoom').onclick=()=>zoom(!view.classList.contains('big'));
         image.onclick=locate;
         image.onload=layout;
-        observer=new ResizeObserver(rescale);
+        observer=new ResizeObserver(()=>{
+            rescale();
+            art.style.setProperty('--art', art.offsetHeight+'px');
+        });
         observer.observe(image);
+        observer.observe(art);
         zoom(false);
         update();
         layout();

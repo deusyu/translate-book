@@ -41,15 +41,19 @@ h2 { margin-bottom: $tb-space-4$; }
 .enhanced .tools { display: flex; }
 .enhanced .hint { display: inline; }
 .spread { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: $tb-space-12$; align-items: start; }
-.art { position: sticky; top: $tb-space-3$; }
+/* Art taller than the window scrolls until its last row is visible, then
+   stays there. The script measures --art. Without it nothing sticks. */
+.art { position: sticky; top: min($tb-space-3$, calc(100svh - var(--art) - $tb-space-3$)); }
 .viewport { overflow: auto; overscroll-behavior: contain; }
 .sheet { position: relative; margin: auto; width: 100%; overflow: hidden; }
 .sheet img { display: block; width: 100%; height: auto; }
 .enhanced .sheet { cursor: crosshair; }
-.viewport.big { max-height: 68svh; }
-.viewport.reading:not(.big) { max-height: 75svh; }
-.reading:not(.big) .sheet { max-width: max(70%, calc(75svh * var(--ratio))); }
-.big .sheet { width: var(--zoom); }
+@media screen {
+    .viewport.big { max-height: 68svh; }
+    .viewport.reading:not(.big) { max-height: 75svh; }
+    .reading:not(.big) .sheet { max-width: max(70%, calc(75svh * var(--ratio))); }
+    .big .sheet { width: var(--zoom); }
+}
 .ink, .markers { position: absolute; inset: 0; pointer-events: none; }
 .ink { transform-origin: top left; }
 .ink i { position: absolute; inset: 0; }
@@ -60,7 +64,7 @@ h2 { margin-bottom: $tb-space-4$; }
 .inverse { color: $tb-paper$; }
 .label b {
     font-weight: inherit; text-align: center; line-break: strict; word-break: normal;
-    text-wrap: balance; overflow-wrap: break-word; white-space: normal;
+    text-wrap: balance; overflow-wrap: normal; white-space: normal;
 }
 .vertical b { writing-mode: vertical-rl; text-orientation: mixed; }
 .mark {
@@ -101,13 +105,15 @@ aside ul { padding-left: $tb-space-5$; }
 @media (max-width: $tb-stack$) {
     body { max-width: $tb-page$; padding: $tb-space-4$ $tb-space-6$ calc($tb-space-6$ + env(safe-area-inset-bottom)); }
     .spread { display: block; }
-    .viewport.reading { max-height: 62svh; }
-    .reading:not(.big) .sheet { max-width: max(70%, calc(62svh * var(--ratio))); }
     .art { position: static; margin-bottom: $tb-space-3$; }
     .source { font-size: $tb-type-base$; }
     header { padding-bottom: $tb-space-3$; margin-bottom: $tb-space-3$; }
     nav { flex-basis: 100%; }
     .modes { margin-bottom: $tb-space-3$; }
+}
+@media screen and (max-width: $tb-stack$) {
+    .viewport.reading { max-height: 62svh; }
+    .reading:not(.big) .sheet { max-width: max(70%, calc(62svh * var(--ratio))); }
 }
 @media (max-width: $tb-compact$) {
     body { padding: $tb-space-3$ max($tb-space-4$, env(safe-area-inset-left)) calc($tb-space-6$ + env(safe-area-inset-bottom)); }
@@ -127,8 +133,8 @@ header { container-type: inline-size; }
     header, .modes, .enhanced .tools, .line, .enhanced .hint, .markers, .ink, .placed .source::before { display: none; }
     .spread, .enhanced h2, article[hidden] { display: block !important; }
     .art { position: static; }
-    .viewport, .viewport.big { overflow: visible; max-height: none; }
-    .sheet, .big .sheet { width: 100%; max-width: 55%; }
+    .viewport { overflow: visible; }
+    .sheet { max-width: 55%; }
     .sheet, ol li { break-inside: avoid; }
     article + article { break-before: page; }
 }

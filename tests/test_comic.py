@@ -2,6 +2,7 @@ import process_guard  # noqa: F401  first, so it guards every process the tests 
 import base64
 import html
 import json
+import stat
 import sys
 import tempfile
 import unittest
@@ -120,6 +121,49 @@ class LayoutTests(unittest.TestCase):
         for l, t, r, b in [region["rect"]] + region["patches"]:
             self.assertFalse(t <= 31 < b and r > 25)
 
+    def test_glyph_touching_the_outline_keeps_the_original(self):
+        # The outline passes beside the letters and may cut a corner of the box.
+        self.ink.update((30, y) for y in range(60))
+        self.ink.update((x, 32) for x in range(26, 40))
+        a = [self.entries[0]]
+        self.assertIn(0, comic_layout.layout(IMAGE, a, "zh"))
+        # A stroke joined to it has the balloon's paper on both sides.
+        self.ink.update((24, y) for y in range(16, 24))
+        self.assertIn(0, comic_layout.layout(IMAGE, a, "zh"))
+        self.ink.update((x, 20) for x in range(24, 30))
+        self.assertEqual(comic_layout.layout(IMAGE, a, "zh"), {})
+
+    def test_small_balloon_inside_the_box_is_never_covered(self):
+        a = [self.entries[0]]
+        self.ink = {(x, y) for x in (18, 21) for y in range(16, 28)}
+        outline = {(x, y) for x in range(13, 27) for y in range(11, 33) if x in (13, 26) or y in (11, 32)}
+        self.ink |= outline
+        for joined in (False, True):
+            if joined:
+                self.ink.update((x, 20) for x in range(21, 26))
+            with self.subTest(joined=joined):
+                for plan in comic_layout.layout(IMAGE, a, "zh").values():
+                    for l, t, r, b in [plan["rect"]] + plan["patches"]:
+                        self.assertFalse(any(l <= x < r and t <= y < b for x, y in outline))
+        # A closed glyph is no larger than the type size.
+        self.ink = {(x, y) for x in range(14, 25) for y in range(16, 27) if x in (14, 24) or y in (16, 26)}
+        self.assertIn(0, comic_layout.layout(IMAGE, a, "zh"))
+
+    def test_line_in_an_empty_corner_is_not_a_glyph(self):
+        entry = dict(self.entries[0], boxes=[[12, 10, 42, 50, 12]])
+        self.ink = {(x, y) for x in (17, 20, 23) for y in range(14, 30)}
+        self.ink.update((x, 44) for x in range(35, 60))
+        self.assertIn(0, comic_layout.layout(IMAGE, [entry], "zh"))
+
+    def test_16_bit_greys_keep_the_paper_colour(self):
+        for mode in ("I;16", "I"):
+            image = mock.MagicMock(mode=mode, size=(80, 60))
+            image.__enter__.return_value = image
+            image.load.return_value.__getitem__.side_effect = lambda at: 0 if at in self.ink else 0xC8C8
+            with self.subTest(mode=mode), mock.patch.object(comic_layout, "_raster", return_value=image):
+                self.assertEqual(comic_layout.layout(IMAGE, self.entries[:1], "zh")[0]["bg"], "#c8c8c8")
+            image.convert.assert_not_called()
+
     def test_no_overlap_with_kept_text_or_another_expanded_margin(self):
         a, b = self.entries
         both = comic_layout.layout(IMAGE, [a, b], "zh")
@@ -144,7 +188,7 @@ def identity(data):
 class ComicTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
-        self.source = self.root / "pages"
+        self.source = self.root / "Pages 1.5"
         self.source.mkdir()
         (self.source / "1.png").write_bytes(IMAGE)
         self.request = dict(input=str(self.source), temp_root=str(self.root), target_lang="zh_TW")
@@ -171,6 +215,25 @@ class ComicTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"PIL": None}), self.assertRaisesRegex(ValueError, "Pillow"):
             comic.prepare(self.request)
         self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_folder_names_keep_their_dots_and_files_lose_their_extension(self):
+        for source, title, folder in ((self.source, "Pages 1.5", "Pages_1.5_comic_temp"),
+                                      (self.source / "1.png", "1", "1_comic_temp")):
+            with self.subTest(title=title), mock.patch.object(comic.comic_input, "prepare", return_value=[]):
+                plan = comic.prepare(dict(self.request, input=str(source)))
+            self.assertEqual((plan["title"], Path(plan["temp_dir"]).name), (title, folder))
+
+    def test_book_is_as_readable_as_any_new_file(self):
+        with mock.patch.object(comic.comic_input, "image_size", return_value=(80, 60)), \
+                mock.patch.object(comic, "render", side_effect=lambda title, target, pages, inline: str(list(pages))):
+            work = Path(comic.prepare(self.request)["temp_dir"])
+            write(work / "dialogue/0001.json", EMPTY)
+            reader = Path(comic.build(work)["reader"])
+        expected = stat.S_IMODE((work / "dialogue/0001.json").stat().st_mode)
+        for path in (work / "book.html", reader):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected)
+        self.assertEqual({path.name for path in work.iterdir()},
+                         {"book.html", "build_outputs.json", "comic.json", "dialogue", "images"})
 
     def test_prepare_never_reuses_a_previous_work_directory(self):
         plan = self.prepare()

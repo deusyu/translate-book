@@ -32,7 +32,7 @@ def _panel(item, data, target, inline):
 <h2>{title}</h2>
 <div class="spread">
 <div class="art">
-<div class="viewport"><div class="sheet"><img alt="{title}" loading="lazy"
+<div class="viewport"><div class="sheet"><img alt="{title}"
  width="{item['width']}" height="{item['height']}" src="{src}">
 <div class="ink" aria-hidden="true"></div><div class="markers" aria-hidden="true"></div></div></div>
 <div class="tools"><span class="status" aria-live="polite"></span>

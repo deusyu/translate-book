@@ -1,5 +1,6 @@
-"""Check the exported comic reader with two small, original test panels."""
+"""Check the exported comic reader with small, original test panels."""
 import json
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -38,6 +39,93 @@ def _fixture(folder):
         path = root / item['sidecar']
         path.write_text(json.dumps(dict(side, sha256=item['sha256'])), encoding='utf-8')
     return Path(comic.build(root)['reader']).as_uri(), (source / '1.png').read_bytes()
+
+
+def _portrait(folder):
+    """Portrait pages for a language written with spaces, with more lines than fit beside them."""
+    source = folder / 'Volume 1.5'
+    source.mkdir()
+    page = Image.new('L', (700, 1000), 'white')
+    draw = ImageDraw.Draw(page)
+    font = ImageFont.load_default(size=38)
+    draw.rectangle((8, 8, 692, 992), outline='black', width=4)
+    for top, text in ((420, 'STOP'), (620, 'HALT')):
+        draw.ellipse((180, top, 520, top + 140), outline='black', width=3)
+        draw.text((350, top + 70), text, font=font, anchor='mm', fill='black')
+    draw.ellipse((260, 60, 440, 370), outline='black', width=3)
+    for i, ch in enumerate('WAIT'):
+        draw.text((350, 140 + i * 50), ch, font=font, anchor='mm', fill='black')
+    page.save(source / '1.png')
+    # Distinct pictures, so that the PDF cannot share one between pages.
+    for n in (2, 3):
+        draw.rectangle((40, 40, 660, 300 * n), fill='black')
+        page.save(source / f'{n}.png')
+
+    plan = comic.prepare(dict(input=str(source), target_lang='en', temp_root=str(folder)))
+    assert plan['title'] == 'Volume 1.5'
+    root = Path(plan['temp_dir'])
+    # The long word is wider than its column. The last label checks punctuation.
+    more = [f'Line {n}' for n in range(4, 30)]
+    first = dict(blocks=['WAIT', 'STOP', 'HALT'] + more,
+                 translations=['Unbelievable!', 'Not one more step!', 'עצור!'] + more,
+                 boxes=[[1, 320, 118, 380, 312, 38], [2, 290, 470, 410, 510, 38], [3, 290, 670, 410, 710, 38]],
+                 bubbles=[1, 2, 3], vertical=[1])
+    empty = dict(blocks=[], translations=[], boxes=[])
+    for item, side in zip(plan['pages'], (first, empty, empty)):
+        (root / item['sidecar']).write_text(json.dumps(dict(side, sha256=item['sha256'])), encoding='utf-8')
+    return Path(comic.build(root)['reader']).as_uri()
+
+
+def _check_portrait(browser, folder, capture):
+    url = _portrait(folder)
+    page = browser.new_page(offline=True, viewport={'width': 1440, 'height': 844})
+    page.set_default_timeout(3500)
+    page.goto(url)
+    find = page.locator
+    page.wait_for_selector('.label')
+    # Keep the lettering when a word is too long. Never split it.
+    assert find('.label b').all_text_contents() == ['Not one more step!', 'עצור!']
+    assert page.evaluate("""() => [...document.querySelectorAll('.label b')].every(b => {
+        const text = b.firstChild, range = document.createRange();
+        return [...text.data.matchAll(/\\S+/g)].every(word => {
+            range.setStart(text, word.index);
+            range.setEnd(text, word.index + word[0].length);
+            return new Set([...range.getClientRects()].map(r => r.top)).size === 1;
+        });
+    })"""), 'split word'
+    directions = find('.label b').evaluate_all('all => all.map(b => getComputedStyle(b).direction)')
+    assert directions == ['ltr', 'rtl']
+    capture(page, folder / 'comic-portrait-1440.png')
+
+    # The art is taller than the window. Its last row and the controls stay
+    # visible while the reader scrolls through the lines beside it.
+    assert find('.art:visible').bounding_box()['height'] > 844
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight / 3)')
+    page.wait_for_function("""() => {
+        const bottom = selector => document.querySelector('article:not([hidden]) ' + selector)
+            .getBoundingClientRect().bottom;
+        return bottom('img') > 0 && bottom('.tools') <= innerHeight && bottom('.dialogue') > innerHeight;
+    }""")
+    capture(page, folder / 'comic-portrait-1440-scrolled.png')
+
+    # Screen size limits must not apply to paper, which may be narrow or wide.
+    find('#tap').press('Enter')
+    page.emulate_media(media='print')
+    for width in (700, 816):
+        page.set_viewport_size({'width': width, 'height': 1056})
+        assert page.evaluate("""() => {
+            const box = selector => document.querySelector('article ' + selector).getBoundingClientRect();
+            return box('img').height > 400 && box('img').bottom <= box('.dialogue').top;
+        }"""), (width, 'art covers the text in print')
+    capture(page, folder / 'comic-portrait-print.png')
+    page.emulate_media(media='screen')
+    page.close()
+
+    page = browser.new_page(offline=True, viewport={'width': 1440, 'height': 844})
+    page.goto(url)
+    page.wait_for_selector('.label')
+    assert len(re.findall(rb'/Subtype\s*/Image', page.pdf())) == 3, 'the PDF lacks pages the reader has not opened'
+    page.close()
 
 
 def _geometry(page, scale):
@@ -136,3 +224,4 @@ def check_comic(browser, folder, capture):
     assert not page.locator('button:visible, select:visible').count()
     capture(page, folder / 'comic-390-noscript.png')
     page.close()
+    _check_portrait(browser, folder, capture)

@@ -51,7 +51,9 @@ def prepare(request):
     if source.is_dir() and (source.resolve() == parent.resolve() or source.resolve() in parent.resolve().parents):
         raise ValueError('Use a working directory outside the source image directory')
     parent.mkdir(parents=True, exist_ok=True)
-    stem = convert.safe_temp_stem(source.stem)
+    # Only files have an extension. Keep "Chapter 1.5" whole for a folder.
+    title = source.name if source.is_dir() else source.stem
+    stem = convert.safe_temp_stem(title)
     with tempfile.TemporaryDirectory(dir=parent, prefix='.comic-') as tmp:
         stage = Path(tmp) / 'work'
         stage.mkdir(mode=0o700)
@@ -59,7 +61,7 @@ def prepare(request):
         (stage / 'dialogue').mkdir()
         for n, item in enumerate(pages, 1):
             item['sidecar'] = f'dialogue/{n:04}.json'
-        plan = dict(version=1, target_lang=target, title=source.stem or 'Comic', pages=pages)
+        plan = dict(version=1, target_lang=target, title=title or 'Comic', pages=pages)
         (stage / 'comic.json').write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding='utf-8')
         number = 1
         while True:
@@ -166,7 +168,12 @@ def build(root):
     if os.path.lexists(output) and ('book.html' not in recorded or
                                     books._identity_at(output) != recorded['book.html']):
         raise ValueError('Keep the edited book.html. Build in a fresh work directory.')
-    convert._write_atomically(str(output), page.encode('utf-8'))
+    # The export keeps this file's mode. Create it with the usual permissions,
+    # not the private ones of mkstemp, so that others can open a shared copy.
+    with tempfile.TemporaryDirectory(dir=root, prefix='.comic-') as tmp:
+        staged = Path(tmp) / 'book.html'
+        staged.write_bytes(page.encode('utf-8'))
+        os.replace(staged, output)
     books._record_outputs(root, 'book.html')
     edition = books.export_folder(root, None, {})
     return dict(reader=str(edition / 'book.html'), pages=len(pages),

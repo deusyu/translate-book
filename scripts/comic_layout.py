@@ -28,7 +28,65 @@ def _connected(ink, seeds, stride):
     return found
 
 
-def _margin(box, em, pixel, size, bubble):
+def _reach(clear, seeds, stride):
+    """Collect the clear pixels connected to seeds (4 neighbours)."""
+    found = set()
+    todo = list(seeds)
+    while todo:
+        v = todo.pop()
+        if v in clear and v not in found:
+            found.add(v)
+            todo.extend((v-1, v+1, v-stride, v+stride))
+    return found
+
+
+def _encloses(stroke, box, em, stride):
+    """Whether a stroke is a balloon outline that closes around the text."""
+    l, t, r, b = box
+    xs = [v % stride for v in stroke]
+    left, right, top, bottom = min(xs), max(xs), min(stroke)//stride, max(stroke)//stride
+    # Glyphs such as 口 are closed too, but no larger than their type size.
+    if (max(right-left, bottom-top) <= 1.25*em
+            or right-left < .8*(r-l) or bottom-top < .8*(b-t)):
+        return False
+    clear = {y*stride+x for y in range(top-1, bottom+2) for x in range(left-1, right+2)} - stroke
+    around = _reach(clear, [(top-1)*stride+left-1], stride)
+    return len(clear) - len(around) > .5*(r-l)*(b-t)
+
+
+def _glyph_on_outline(outline, letters, boxes, em, ink, window, stride):
+    """Find glyphs that touch the balloon outline and would stay uncovered.
+
+    One side of an outline faces out of the balloon. A glyph attached to it
+    has the balloon's paper on both sides, across or down. Ignore lines that
+    only enter an empty corner of a box, away from the other letters.
+    """
+    cell, inset, limit = max(1, em//2), em*.1, em*em*.025
+    near = {(v % stride // cell, v // stride // cell) for v in letters}
+    strokes = []
+    for v in outline:
+        y, x = divmod(v, stride)
+        if (any(l+inset <= x < r-inset and t+inset <= y < b-inset for l, t, r, b, _ in boxes)
+                and any((x//cell+i, y//cell+j) in near for i in (-1, 0, 1) for j in (-1, 0, 1))):
+            strokes.append(v)
+    if len(strokes) <= limit:
+        return False
+    x0, y0, x1, y1 = window
+    clear = {y*stride+x for y in range(y0, y1) for x in range(x0, x1)} - ink
+    paper = _reach(clear, letters, stride)
+
+    def between(v, step):
+        a = z = v
+        while a in outline:
+            a -= step
+        while z in outline:
+            z += step
+        return a in paper and z in paper
+
+    return sum(between(v, 1) or between(v, stride) for v in strokes) > limit
+
+
+def _margin(box, em, pixel, size, bubble, boxes):
     """Separate the letters from the balloon outline in a bounded patch.
 
     A rectangular model box can cut through a letter or include the corners
@@ -74,10 +132,11 @@ def _margin(box, em, pixel, size, bubble):
         if seed not in ink:
             continue
         stroke = _connected(ink, [seed], stride)
-        # Speech tails and gesture lines sometimes just enter the proposal.
-        # They are neither glyphs nor available space for translated words.
+        # Speech tails and gesture lines sometimes just enter the proposal,
+        # and a small balloon can fit in it whole. They are neither glyphs
+        # nor available space for translated words.
         inside = sum(l <= v % stride < r and t <= v // stride < b for v in stroke)
-        if len(stroke) > 2 and 2*inside < len(stroke):
+        if len(stroke) > 2 and (2*inside < len(stroke) or _encloses(stroke, box, em, stride)):
             outside.update(stroke)
         else:
             letters.update(stroke)
@@ -85,6 +144,8 @@ def _margin(box, em, pixel, size, bubble):
         return None
     # Never treat a frame crossing the dialogue as clean paper.
     ink.update(outside)
+    if _glyph_on_outline(outside, letters, boxes, em, ink, (x0, y0, x1, y1), stride):
+        return None
     left = min(v % stride for v in letters)
     right = max(v % stride for v in letters)+1
     top = min(letters)//stride
@@ -163,8 +224,15 @@ def layout(data, entries, target):
     with _raster(data) as raster:
         # Source dimensions, orientation, format and frame count were checked
         # on import. Pixel access also handles indexed scans and transparency.
-        image = raster if raster.mode in ('L', 'RGB', 'RGBA') else raster.convert('RGBA')
-        pixel = _read_pixels(image)
+        if raster.mode.startswith('I'):
+            # Pillow clips 16-bit greys when converting. Read the high byte.
+            image, deep = raster, raster.load()
+
+            def pixel(x, y):
+                return (deep[x, y] >> 8,) * 3
+        else:
+            image = raster if raster.mode in ('L', 'RGB', 'RGBA') else raster.convert('RGBA')
+            pixel = _read_pixels(image)
         for i, entry in enumerate(entries):
             boxes = entry['boxes']
             if not boxes or entry['keep'] or entry['source'] == entry['translation']:
@@ -175,7 +243,7 @@ def layout(data, entries, target):
             area = (box[2]-box[0]) * (box[3]-box[1])
             if area > 1.8 * sum((r-l)*(b-t) for l, t, r, b, _ in boxes):
                 continue
-            region = _margin(box, em, pixel, image.size, entry['bubble'])
+            region = _margin(box, em, pixel, image.size, entry['bubble'], boxes)
             if region is None:
                 continue
             rect, bg, white, core, patches = region

@@ -45,7 +45,10 @@ def image_size(data: bytes, suffix: str) -> tuple[int, int]:
             with Image.open(io.BytesIO(data), formats=[fmt]) as page:
                 page.verify()
         with Image.open(io.BytesIO(data), formats=[fmt]) as page:
-            if page.format != fmt or getattr(page, "is_animated", False):
+            # Phones store a gain or depth map as a second image in the JPEG
+            # (MPO). Pillow decodes the first one, as browsers do.
+            if (fmt, page.format) != ("JPEG", "MPO") and (
+                    page.format != fmt or getattr(page, "is_animated", False)):
                 raise ValueError("Expected a single still image")
             if page.width * page.height > MAX_PIXELS:
                 raise ValueError(f"Image exceeds {MAX_PIXELS} pixels")
@@ -85,7 +88,9 @@ def _pages(entries):
             raise ValueError(f"Comic exceeds the page or total byte limit at {name!r}")
         if directory or parts[-1].casefold() in {".ds_store", "thumbs.db", "comicinfo.xml"}:
             continue
-        if parts[0] == "__MACOSX" and parts[-1].startswith("._"):
+        # AppleDouble metadata. macOS writes it into __MACOSX in archives and
+        # beside each page on exFAT and network drives.
+        if parts[-1].startswith("._"):
             continue
         if Path(name).suffix.lower() not in FORMATS:
             raise ValueError(f"Unsupported comic entry {name!r}. Use PNG, JPEG or WebP pages")
@@ -144,22 +149,55 @@ class _Archive(io.FileIO):
         return super().read(size)
 
 
-def _members(book):
+def _names(book):
+    """Pair each entry with its name, recovering UTF-8 and Shift-JIS spellings.
+
+    zipfile reads names without the UTF-8 flag as cp437. The macOS tools omit
+    the flag, and Japanese tools may write Shift-JIS, where the second byte of
+    characters such as 表 and 十 is a backslash. One tool wrote the archive, so
+    choose one encoding for all of these names.
+    """
+    items = book.infolist()
+    # A name that differs from the original came from a Unicode path field,
+    # which newer versions of zipfile apply, or was cut at a NUL.
+    legacy = [item for item in items if not item.flag_bits & 0x800 and item.filename == item.orig_filename]
+    text = "\0".join(item.filename for item in legacy)
+    raw = text.encode("cp437")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        # Shift-JIS also accepts the bytes of names like Übung. It turns them
+        # into single characters between Latin letters. Look for Japanese ones
+        # side by side, or beside a number as in 第1話 and 1巻.
+        japanese, digit = "[\u3040-\u30ff\u4e00-\u9fff]", "[0-9０-９]"
+        if "\\" not in text:
+            japanese = f"{japanese}{digit}*{japanese}|{digit}{japanese}(?![A-Za-z])"
+        try:
+            decoded = raw.decode("cp932")
+        except UnicodeDecodeError:
+            decoded = ""
+        if re.search(japanese, decoded):
+            text = decoded
+    names = dict(zip(legacy, text.split("\0")))
+    return [(names.get(item, item.filename), item) for item in items]
+
+
+def _members(entries):
     packed = 0
-    for item in book.infolist():
-        directory = item.filename.endswith("/")
+    for name, item in entries:
+        directory = name.endswith("/")
         kind = stat.S_IFMT(item.external_attr >> 16)
-        if (item.orig_filename != item.filename
+        if ("\0" in item.orig_filename
                 or kind not in (0, stat.S_IFDIR if directory else stat.S_IFREG)
                 or (directory and item.file_size) or item.flag_bits & 1
                 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
-            raise ValueError(f"Unsafe or unsupported CBZ entry: {item.filename!r}")
+            raise ValueError(f"Unsafe or unsupported CBZ entry: {name!r}")
         # Bound work even for streams that consume input but produce little
         # data. Leave room for deflate overhead on already compressed pages.
         packed += item.compress_size
         if item.compress_size > MAX_BYTES + 65536 or packed > MAX_TOTAL_BYTES + 1024 * 1024:
             raise ValueError("CBZ exceeds the compressed byte limit")
-        yield item.filename.removesuffix("/"), item.file_size, directory
+        yield name.removesuffix("/"), item.file_size, directory
 
 
 def _copy(entries, open_page, dest):
@@ -203,6 +241,8 @@ def prepare(source: Path, dest: Path) -> list[dict]:
     try:
         with _Archive(os.open(source, _NO_FOLLOW), "rb") as stream, zipfile.ZipFile(stream) as book:
             stream.indexing = False
-            return _copy(_members(book), book.open, dest)
+            entries = _names(book)
+            items = dict(entries)  # _pages rejects duplicates before opening any
+            return _copy(_members(entries), lambda name: book.open(items[name]), dest)
     except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error, OverflowError, struct.error) as exc:
         raise ValueError(f"Cannot read CBZ: {exc}") from exc

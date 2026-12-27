@@ -100,8 +100,13 @@ order. On a wide screen the art takes three fifths of the available spread.
 Keep the tap selection and its translation visible together, including on
 tall pages. Overlay positions and type sizes use source pixels, measured with
 the browser font before scaling. Vertical CJK runs start on the right.
-If letters would cross a border, keep the original and its transcript.
-With scripting disabled or when printing, show all original pages and pairs.
+Never split a word to make it fit. If letters would cross a border or a glyph
+touches the balloon outline, keep the original and its transcript.
+Art taller than the window scrolls to its last row and stays there, so every
+part of the page and its controls can be reached beside a long list. Do not
+shrink it, which would make the lettering harder to read. With scripting
+disabled or when printing, show all original pages and pairs. Size limits for
+the screen never apply to paper.
 
 ## Every frontend change
 
