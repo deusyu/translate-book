@@ -658,7 +658,18 @@ class ExportFolderMediaTests(unittest.TestCase):
                      f'<style>@import "{url}";</style>',
                      f"<style>@import url({url});</style>",
                      f'<style>a > b {{ content: "</" }} p {{ background: url({url}) }}</style>',
-                     f"<style>p {{ background: url({url}) }}"):
+                     f"<style>p {{ background: url({url}) }}",
+                     f'<style>p {{ background: image-set("a.png" 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: -webkit-image-set("a(1).png" type("image/png"), \'{url}\' 2x) }}</style>',
+                     f'<p style="background: image-set(url(a.png) 1x, &quot;{url}&quot; 2x)">x</p>',
+                     f'<meta http-equiv="refresh" content="0; url={url}">',
+                     f'<META HTTP-EQUIV=" Refresh " CONTENT="3,URL = \'{url}\'">',
+                     f'<meta http-equiv="refresh" content="1.5 {url}">',
+                     f"<iframe srcdoc='<img src=\"{url}\">'></iframe>",
+                     f'<iframe srcdoc="&lt;p style=&quot;background: url({url})&quot;&gt;x"></iframe>',
+                     f"<iframe srcdoc='<iframe srcdoc=\"&lt;img src={url}&gt;\"></iframe>'></iframe>",
+                     f'<iframe srcdoc="<img src={url}><![x]>"></iframe>',
+                     f'<iframe srcdoc="<img src={url}>"></iframe><iframe srcdoc="<![x]>"></iframe>'):
             with self.subTest(html=html):
                 self.assertEqual(self.export(html), [
                     "Warning: 'book.html' references remote media. Opening it may contact external sites."])
@@ -673,6 +684,12 @@ class ExportFolderMediaTests(unittest.TestCase):
                      f'<style>p {{ color: red }}</style><p>url({url})</p>',
                      f'<style>@namespace svg url({url}); a::after {{ content: "{url}" }}</style>',
                      f'<script>const css = "url({url})";</script>',
+                     f'<style>p {{ background: image-set("a.png" 1x) }} a::after {{ content: "{url}" }}</style>',
+                     f'<meta name="source" content="0; url={url}"><meta http-equiv="refresh" content="30">',
+                     '<meta http-equiv="refresh"><meta http-equiv="refresh" content="0; url=#end">',
+                     f"<iframe srcdoc='<a href=\"{url}\">x</a><img src=\"missing.png\">'></iframe>",
+                     f'<p srcdoc="<img src={url}>">x</p><iframe srcdoc></iframe>',
+                     '<iframe srcdoc="<![x]>"></iframe>',
                      '<p style="background: url(missing.png)">x</p>',
                      "<p style=\"background: url(&quot;data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"
                      "&quot;)\">x</p>",

@@ -2587,8 +2587,13 @@ _CSS_ATTRIBUTES = frozenset((
     "style", "fill", "stroke", "filter", "mask", "clip-path", "cursor", "marker", "marker-start",
     "marker-mid", "marker-end"))
 _CSS_URL_RE = re.compile(r'''(?:\burl\(|@import\b)\s*(?:"([^"]*)"|'([^']*)')|\burl\(\s*([^\s"')]+)''', re.IGNORECASE)
+# image-set() also takes addresses as plain strings.
+_CSS_IMAGE_SET_RE = re.compile(r'''\bimage-set\(((?:"[^"]*"|'[^']*'|\([^()]*\)|[^()"']+)*)''', re.IGNORECASE)
+_CSS_STRING_RE = re.compile(r'''"([^"]*)"|'([^']*)\'''')
 # The address of a namespace is only a name.
 _CSS_NAMESPACE_RE = re.compile(r'@namespace\b[^;]*;?', re.IGNORECASE)
+# <meta http-equiv="refresh" content="0; url=...">, where "url=" and the quotes are optional.
+_REFRESH_RE = re.compile(r'''\s*[\d.]+(?:\s*[;,]|\s)\s*(?:url\s*=\s*)?["']?([^"']+)''', re.IGNORECASE)
 
 
 class _ReaderMedia(HTMLParser):
@@ -2602,6 +2607,7 @@ class _ReaderMedia(HTMLParser):
         super().__init__()
         self.refs = []
         self.remote = False
+        self.frames = []
         self._css = None
 
     def _record(self, src, *, copy_local=False):
@@ -2611,13 +2617,22 @@ class _ReaderMedia(HTMLParser):
             self.refs.append(src)
 
     def _record_css(self, css):
-        for match in _CSS_URL_RE.finditer(_CSS_NAMESPACE_RE.sub("", css)):
+        css = _CSS_NAMESPACE_RE.sub("", css)
+        for match in _CSS_URL_RE.finditer(css):
             self._record(match[1] or match[2] or match[3] or "")
+        for images in _CSS_IMAGE_SET_RE.finditer(css):
+            for match in _CSS_STRING_RE.finditer(images[1]):
+                self._record(match[1] or match[2] or "")
 
     def handle_starttag(self, tag, attrs):
         if tag == "style":
             self._css = []
-        for name, value in dict(attrs).items():
+        attrs = dict(attrs)
+        if tag == "meta" and (attrs.get("http-equiv") or "").strip().lower() == "refresh":
+            target = _REFRESH_RE.match(attrs.get("content") or "")
+            if target:
+                self._record(target[1])
+        for name, value in attrs.items():
             if not value:
                 continue
             if name == "src":
@@ -2628,6 +2643,8 @@ class _ReaderMedia(HTMLParser):
             elif (name in ("poster", "background") or name == "data" and tag == "object"
                     or name in ("href", "xlink:href") and tag in _LOADING_HREF_TAGS):
                 self._record(value)
+            elif name == "srcdoc" and tag == "iframe":
+                self.frames.append(value)
             elif name in _CSS_ATTRIBUTES:
                 self._record_css(value)
 
@@ -2658,7 +2675,19 @@ def _page_images(root, page, copy_name):
         if not relative or not (root / relative).is_file():
             raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
         yield Path(relative)
-    if parser.remote:
+    # An iframe can hold a whole page in an attribute, with more iframes inside.
+    remote, frames = parser.remote, parser.frames
+    while frames and not remote:
+        parser = _ReaderMedia()
+        try:
+            parser.feed(frames.pop())
+            parser.close()
+        except (AssertionError, NotImplementedError):
+            # Older Pythons raise these at a malformed <![...]. It must not stop the export.
+            pass
+        remote = parser.remote
+        frames += parser.frames
+    if remote:
         print(f"Warning: {copy_name!r} references remote media. Opening it may contact external sites.")
 
 
