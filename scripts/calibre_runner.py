@@ -125,7 +125,7 @@ class CalibreProblem(Exception):
 
 
 class PandocConfigurationError(OSError):
-    """An explicit Pandoc setting could not be resolved on the allowed search path."""
+    """The explicitly configured Pandoc could not be found or used."""
 
 
 class TimedOut(Exception):

@@ -548,6 +548,21 @@ class ExportFolderMediaTests(unittest.TestCase):
             self.assertFalse(merge_and_build.delete_outputs(folder))
         self.assertTrue((folder / "book.html").is_file())
 
+    @process_guard.needs("pandoc")
+    def test_pandoc_encoded_padding_does_not_turn_remote_images_into_missing_files(self):
+        for prefix in ("https://", "//", "ftp://"):
+            with self.subTest(prefix=prefix):
+                md = f"![Cover](<  {prefix}cdn.example/image.png?private>)\n"
+                result = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=md)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.page.write_text(result.stdout, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertIn("references remote media", out.getvalue())
+                self.assertNotIn("cdn.example", out.getvalue())
+                self.assertNotIn("private", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
     def test_remote_media_warning_identifies_only_the_affected_page(self):
         self.page.write_bytes(b'<img src="data:image/png;base64,AAAA"><img src="images/map.png">')
         (self.root / "images/map.png").write_bytes(b"map")
@@ -573,6 +588,18 @@ class ExportFolderMediaTests(unittest.TestCase):
                 self.assertNotIn("example.org", out.getvalue())
                 self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
 
+    def test_malformed_media_in_warning_only_attributes_never_blocks_export(self):
+        tags = ('<audio src="https://[cdn.invalid/one.mp3?private"></audio>',
+                '<video src="https://[HOST]/movie.mp4"></video>',
+                '<video poster="//[cdn.invalid/poster.png"><source src="//[cdn.invalid/clip"></video>')
+        for tag in tags:
+            with self.subTest(tag=tag), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(tag, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, "Read", {})
+                self.assertEqual(out.getvalue().splitlines(),
+                                 ["Warning: 'Read.html' references remote media. Opening it may contact external sites."])
+                self.assertEqual((folder / "Read.html").read_bytes(), self.page.read_bytes())
+
     def test_local_and_inline_audio_and_video_do_not_add_export_dependencies(self):
         (self.root / "images/frame.png").write_bytes(b"frame")
         self.page.write_bytes(b'<video poster="images/frame.png" src="clip.mp4">'
@@ -585,6 +612,10 @@ class ExportFolderMediaTests(unittest.TestCase):
 
     def test_missing_or_unsafe_media_prevents_publication(self):
         for tag in ('<embed src="images/%2e%2e/book.html">',
+                    '<img src="file:///tmp/image.png">',
+                    '<img src="///tmp/image.png">',
+                    '<img src="%20file:///tmp/image.png">',
+                    '<img src="images/%20https://example.org/local.png">',
                     '<img src="https://example.org/a.png" srcset="images/missing.png 2x">',
                     '<picture><source srcset="images/../book.html"><img src="data:,ok"></picture>'):
             with self.subTest(tag=tag):
@@ -3306,8 +3337,9 @@ class NameFilesTests(unittest.TestCase):
     def build(self, *args, out=None):
         calls = {}
 
-        def html(temp_dir, title, lang_cfg, author, overlay=None):
+        def html(temp_dir, title, lang_cfg, author, overlay=None, *, raise_on_pandoc_error=False):
             self.assertIsNone(overlay)
+            self.assertFalse(raise_on_pandoc_error)
             calls.update(title=title, author=author)
             return True
 

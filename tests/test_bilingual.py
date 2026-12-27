@@ -1294,7 +1294,11 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("pandoc is not installed", out)
         for message in messages:
             self.assertIn(message, out)
-        self.assertTrue((self.temp / "book.html").is_file())
+        if env and env.get("PYPANDOC_PANDOC"):
+            for name in ("output.html", "book.html", "book_doc.html"):
+                self.assertFalse((self.temp / name).exists(), out)
+        else:
+            self.assertTrue((self.temp / "book.html").is_file())
         self.assertEqual(earlier.read_bytes(), b"earlier")
 
     def test_bad_explicit_pandoc_fails_even_with_a_working_program_on_path(self):
@@ -1310,6 +1314,42 @@ class BuildTests(unittest.TestCase):
         configured.chmod(0o644)
         self.assertProbeFailed(env, "PYPANDOC_PANDOC", str(configured), os.strerror(errno.EACCES))
         self.assertFalse(other.with_suffix(".ran").exists())
+
+    def assertSingleLanguageRetry(self, env):
+        write_temp(self.temp, "Math: $x^2$\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", numbered=False)
+        code, out = self.main(pandoc_env=env)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("PYPANDOC_PANDOC", out)
+        self.assertFalse(list(self.temp.glob("*.html")))
+        self.assertFalse(any(name.endswith(".html") for name in merge_and_build._read_outputs_record(self.temp)))
+
+        # Clear the override and rerun in place without deleting any outputs.
+        code, out = self.main()
+        self.assertEqual(code, 0, out)
+        for name in ("book.html", "book_doc.html"):
+            page = (self.temp / name).read_text(encoding="utf-8")
+            self.assertIn("<math", page)
+            self.assertIn("<table", page)
+
+    @process_guard.needs("pandoc")
+    def test_single_language_retry_after_a_bad_absolute_pandoc_path(self):
+        program = self.temp.parent / "pandoc"
+        for case in ("missing", "not_executable"):
+            with self.subTest(case=case):
+                if case == "not_executable":
+                    program.write_bytes(b"not executable")
+                    program.chmod(0o644)
+                self.temp = program.parent / f"{case}_temp"
+                self.assertSingleLanguageRetry({"PYPANDOC_PANDOC": str(program)})
+
+    @process_guard.needs("pandoc")
+    def test_single_language_retry_when_pandoc_disappears_after_the_probe(self):
+        program = self.temp.parent / "pandoc"
+        program.write_text(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+                           "if sys.argv[1:] == ['--version']:\n    Path(__file__).unlink()\n", encoding="utf-8")
+        program.chmod(0o755)
+        self.assertSingleLanguageRetry({"PATH": str(program.parent), "PYPANDOC_PANDOC": "pandoc"})
+        self.assertFalse(program.exists())
 
     def test_pandoc_on_path_with_missing_interpreter_is_not_absent(self):
         write_temp(self.temp, TRICKY)
@@ -1333,7 +1373,23 @@ class BuildTests(unittest.TestCase):
         program.chmod(0o755)
         self.assertProbeFailed({"PATH": str(program.parent)}, "status 17", "broken install")
 
-    def test_zero_exit_without_html_uses_the_fallback_and_fails_the_bilingual_page(self):
+    def test_empty_output_from_explicit_pandoc_leaves_previous_html_intact(self):
+        write_temp(self.temp, "Fresh body text.\n")
+        tool = self.temp.parent / "pandoc"
+        tool.write_bytes(b"#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        for name in ("output.html", "book.html", "book_bilingual.html"):
+            (self.temp / name).write_bytes(b"previous")
+        code, out = self.main("--export-folder", pandoc_env={"PYPANDOC_PANDOC": str(tool)})
+        self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
+        self.assertIn("book_bilingual.html: FAILED", out)
+        self.assertFalse((self.temp / "book_doc.html").exists())
+        self.assertFalse((self.temp.parent / "book_translated").exists())
+        for name in ("output.html", "book.html", "book_bilingual.html"):
+            self.assertEqual((self.temp / name).read_bytes(), b"previous")
+        self.assertFalse(list(self.temp.glob(".pandoc-*")))
+
+    def test_zero_exit_without_html_from_auto_discovery_uses_the_fallback_and_fails_the_bilingual_page(self):
         tool = self.temp.parent / "pandoc"
         tool.write_text(f"""#!{sys.executable}
 import sys
@@ -1350,7 +1406,7 @@ elif '-o' in sys.argv and 'blank_temp' in sys.argv[1]:
                 write_temp(self.temp, "Fresh body text.\n", translation=lambda text: text)
                 if case != "new":
                     (self.temp / "output.html").write_text("<p>Stale body text.</p>")
-                code, out = self.main(pandoc_env={"PYPANDOC_PANDOC": str(tool)})
+                code, out = self.main(pandoc_env={"PATH": str(tool.parent)})
                 self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED, out)
                 self.assertIn("book_bilingual.html: FAILED", out)
                 for name in ("output.html", "book.html", "book_doc.html"):

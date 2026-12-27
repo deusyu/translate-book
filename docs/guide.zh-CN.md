@@ -82,7 +82,7 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
   - `beautifulsoup4` — 可选，用于更好的目录生成（`pip install beautifulsoup4`）
 - **版面感知 PDF 解析器** — 可选，可用于从公式、表格密集的 PDF 或扫描件中提取 Markdown。支持的解析器见[第一步](#convert)中的表格。
 
-请使用来源可信的 Pandoc、Calibre 和 PDF 解析器。脚本查找程序时会跳过 `PATH` 中的空项、相对路径和当前工作目录。要指定 Pandoc，请将 `PYPANDOC_PANDOC` 设为绝对路径或能在上述范围内找到的命令名。只要该变量非空，脚本就只尝试指定的程序。如果填了相对路径或找不到指定的命令名，脚本会停止生成 HTML，避免缓存丢失排版的页面。修正配置后重新构建即可。
+请使用来源可信的 Pandoc、Calibre 和 PDF 解析器。脚本查找程序时会跳过 `PATH` 中的空项、相对路径和当前工作目录。要指定 Pandoc，请将 `PYPANDOC_PANDOC` 设为绝对路径或能在上述范围内找到的命令名。只要该变量非空，脚本就只尝试指定的程序。找不到该程序、版本检查失败或转换失败时，构建会停止，避免缓存丢失排版的页面。修正配置后重新构建即可。
 
 未指定 Pandoc 时，脚本先查找 `PATH`，再查找部分 pypandoc 安装包自带的程序。需要生成对照页时，只有未安装 Pandoc 才会跳过。命令无法启动或版本检查失败时，对照页会标为 FAILED。
 

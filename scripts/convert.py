@@ -2417,11 +2417,27 @@ def _image_target(target):
     return target[1:-1] if target.startswith("<") and target.endswith(">") else target
 
 
-def _is_local_media_path(ref):
-    if ref.startswith("#") or _URI_SCHEME_RE.match(ref):
+def is_remote_media_url(ref):
+    """Recognize network references without parsing or validating the host."""
+    # Pandoc percent-encodes whitespace inside Markdown's <...>. Only skip
+    # leading padding for this check. Local file resolution uses the original.
+    ref = re.sub(r"^(?:\s|%20|%0[9aAdD])+", "", ref)
+    match = _URI_SCHEME_RE.match(ref)
+    if not match:
+        # Without a host, e.g. ///path, the reader must still check the path.
+        return bool(re.match(r"//[^/?#\s]", ref))
+    scheme = match.group().lower()
+    if scheme in ("file:", "data:"):
         return False
-    # Never report even a space-padded network URL as a missing local file.
-    return not ref.lstrip().lower().startswith(("//", "http://", "https://"))
+    return scheme in ("http:", "https:") or ref.startswith("//", match.end())
+
+
+def _is_local_media_path(ref):
+    # A space before "draft:cover.png" makes it a filename, but a padded
+    # network URL must never appear in missing-file diagnostics.
+    if _URI_SCHEME_RE.match(ref) or is_remote_media_url(ref):
+        return False
+    return not ref.lstrip().lower().startswith(("#", "//", "data:", "file:"))
 
 
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):

@@ -2788,6 +2788,26 @@ class ImportMarkdownTests(unittest.TestCase):
             self.assertNotIn("cdn.example", out.getvalue())
             self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
 
+    def test_space_padded_urls_are_not_missing_local_images(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('![](< ftp://cdn.example/a.png?private>)\n![](<  S3://cdn.example/b.png>)\n'
+                    '![](%20%20https://cdn.example/a.png?private)\n![](%20//cdn.example/b.png)\n'
+                    '<img src="%20ftp://cdn.example/a.png?private">\n'
+                    '![](< git+ssh://cdn.example/c.png>)\n![](< HtTp:cdn.example/d.png>)\n'
+                    '![](< https:cdn.example/e.png>)\n![](< #anchor>)\n'
+                    '![](< FILE:///book/f.png>)\n![](< data:image/png;base64,AAAA>)\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_remote_media_excludes_file_urls_data_and_local_names(self):
+        for ref in (" file:///book/a.png", "FILE://host/b.png", "data://inline", " #anchor",
+                    " draft:cover.png", "images/cover.png", "//", "///path", "//?query",
+                    "//#anchor", "// "):
+            with self.subTest(ref=ref):
+                self.assertFalse(convert.is_remote_media_url(ref))
+
     def test_leading_space_in_a_markdown_image_filename_is_significant(self):
         with tempfile.TemporaryDirectory() as tmp:
             cover = '![Cover](< draft:cover.png>)'

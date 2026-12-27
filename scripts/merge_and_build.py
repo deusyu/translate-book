@@ -22,7 +22,7 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from bilingual import load_record, pair_book, strip_book
 from figure_text import figure_block_ranges, figure_blocks, figure_text_error, resolve_ref, without_figure_blocks
@@ -34,8 +34,8 @@ from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NO
                                   _move_into_place, calibre_timeout)
 from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocConfigurationError, Terminated,
                             TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree)
-from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request,
-                     srcset_url_spans)
+from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, is_remote_media_url,
+                     load_stored_request, srcset_url_spans)
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -1112,7 +1112,7 @@ def _figure_manuscript(temp_dir, merged, tables):
     return manuscript(prepared)
 
 
-def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
+def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None, *, raise_on_pandoc_error=False):
     """Convert output.md to HTML with templates"""
     print("=== Converting markdown to HTML ===")
 
@@ -1157,16 +1157,21 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
         print(f"Cannot prepare figure labels: {e}")
         return False
 
-    # The fallback renderers cannot preserve Pandoc figure blocks.
+    # Only automatic discovery allows a fallback renderer. A failed override
+    # must not leave lower-fidelity HTML that a corrected build would reuse.
+    configured = bool(os.environ.get("PYPANDOC_PANDOC"))
     success = False
     try:
-        available = check_pandoc_available()
-    except ValueError as e:
-        # Do not cache a degraded page that would outlive the bad setting.
+        if check_pandoc_available(raise_on_error=configured):
+            success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
+        if configured and not success:
+            raise ValueError("PYPANDOC_PANDOC did not produce HTML. Check the configured command and retry.")
+    except (TimedOut, ValueError) as e:
+        if raise_on_pandoc_error:
+            raise PandocConfigurationError(str(e)) from e
         print(f"Error: {e}")
         return False
-    if available:
-        success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
+    # The fallback renderers cannot preserve Pandoc figure blocks.
     if markdown_input is not None and not success:
         print("Error: a working Pandoc is required for figure labels.")
         return False
@@ -2582,10 +2587,9 @@ class _ReaderMedia(HTMLParser):
         self.remote = False
 
     def _record(self, src, *, copy_local):
-        url = urlsplit(src.strip())
-        if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
+        if is_remote_media_url(src):
             self.remote = True
-        elif copy_local and url.scheme != "data":
+        elif copy_local and src.lstrip()[:5].lower() != "data:":
             self.refs.append(src)
 
     def handle_starttag(self, tag, attrs):
@@ -2956,7 +2960,13 @@ def main():
         sys.exit(1)
 
     # Step 5: Convert to HTML
-    if not convert_md_to_html(temp_dir, title, lang_cfg, author, overlay=overlay):
+    try:
+        made = convert_md_to_html(temp_dir, title, lang_cfg, author, overlay=overlay,
+                                  raise_on_pandoc_error=bilingual)
+    except PandocConfigurationError as e:
+        print(f"{BILINGUAL_PAGE}: FAILED ({e})")
+        sys.exit(EXIT_FORMATS_FAILED)
+    if not made:
         sys.exit(1)
 
     # Step 6: Add TOC

@@ -85,9 +85,9 @@ If you need a navigable table of contents, check the headings in `input.md` befo
 Use trusted installations of Pandoc, Calibre and any PDF parsers. The scripts skip
 empty and relative entries in `PATH` and the current directory. To select a particular
 Pandoc, set `PYPANDOC_PANDOC` to an absolute path or a command name on that search path.
-With this setting, the scripts never try another Pandoc. A relative path or a command
-name missing from the filtered `PATH` stops HTML generation before a fallback renderer
-can save a lower-fidelity page. Correct the setting and rerun the build.
+With this setting, the scripts only use the specified Pandoc. If the version check
+or conversion fails, the build stops before a fallback renderer can cache a page
+with missing formatting. Correct the setting and rerun the build.
 Without this setting the scripts search `PATH`, then check for a bundled copy in pypandoc.
 A broken command or failed version check makes the bilingual page fail. Only a missing
 installation lets the build skip the page when it has chunks to process.
