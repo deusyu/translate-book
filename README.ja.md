@@ -46,6 +46,8 @@ translate-book を使って alice-ch01.epub を日本語に訳してください
 
 このスキルを使うには、複数のサブエージェントを並列に起動できるエージェントが必要です。macOS、Linux、または Windows 上の WSL に [Python 3.9 以上、Pandoc、Calibre をインストール](docs/guide.ja.md#requirements)してください。翻訳にはお使いのエージェントで設定したモデルを使うため、利用料がかかる場合があります。
 
+画像 1 枚、画像フォルダー、または CBZ ファイルから[漫画を翻訳](docs/guide.ja.md#comics)して対話型 HTML に出力するには、Pillow と画像を読めるサブエージェントが必要です。
+
 [その他のインストール方法](docs/guide.ja.md#install) · [呼び出し方と最小テスト](docs/guide.ja.md#compatibility) · [出力ファイル](docs/guide.ja.md#outputs) · [トラブルシューティング](docs/guide.ja.md#troubleshooting)
 
 ## 自作エージェントで使う

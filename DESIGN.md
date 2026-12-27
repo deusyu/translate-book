@@ -93,6 +93,16 @@ of tightly set labels inside a measured image region. Positions, font size and
 background follow the original pixels. Keep ordinary reading controls and the
 complete label table outside that coordinate system.
 
+### Comics
+
+The comic reader displays the original page and a list of dialogue in reading
+order. On a wide screen the art takes three fifths of the available spread.
+Keep the tap selection and its translation visible together, including on
+tall pages. Overlay positions and type sizes use source pixels, measured with
+the browser font before scaling. Vertical CJK runs start on the right.
+If letters would cross a border, keep the original and its transcript.
+With scripting disabled or when printing, show all original pages and pairs.
+
 ## Every frontend change
 
 1. Read this file and the [reader design skill](.agents/skills/translate-book-design/SKILL.md)

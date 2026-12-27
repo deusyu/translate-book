@@ -46,6 +46,8 @@ Ask for bilingual output on the first run so the converter can mark paragraph bo
 
 Your agent must be able to run subagents in parallel. [Install Python 3.9 or later, Pandoc and Calibre](docs/guide.md#requirements) on macOS, Linux or Windows with WSL. Your agent’s model provider may charge for the translation.
 
+To [translate comics](docs/guide.md#comics) from an image, a folder of pages or a CBZ file into interactive HTML, use Pillow and subagents that can read images.
+
 [Other installation options](docs/guide.md#install) · [Agent commands and minimal test](docs/guide.md#compatibility) · [Output files](docs/guide.md#outputs) · [Troubleshooting](docs/guide.md#troubleshooting)
 
 ## Bring your own agent

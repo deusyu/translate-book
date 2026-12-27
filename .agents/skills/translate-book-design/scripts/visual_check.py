@@ -27,6 +27,7 @@ from check_chapter_figures import check_chapter_figures
 from check_chapter_layout import check_chapter_layout
 from check_chapter_links import check_chapter_links
 from check_chapter_position import check_chapter_position
+from check_comic import check_comic
 
 
 def render_books(folder):
@@ -513,6 +514,7 @@ def main():
         check_chapter_layout(browser, folder)
         check_chapter_links(browser, folder)
         check_chapter_position(browser, folder)
+        check_comic(browser, folder, capture_page)
         browser.close()
     if failures:
         sys.exit("\n".join(failures))

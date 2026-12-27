@@ -3,7 +3,7 @@
 [← 返回项目首页](../README.zh-CN.md) · [English](guide.md) · **简体中文** · [日本語](guide.ja.md)
 
 - [工作原理](#overview) · [功能特性](#features) · [输入格式](#input-formats) · [前置要求](#requirements) · [安装](#install)
-- [翻译一本书](#usage) · [选择性翻译](#sections) · [输出文件](#outputs) · [兼容性](#compatibility) · [测试](#testing)
+- [翻译一本书](#usage) · [翻译漫画](#comics) · [选择性翻译](#sections) · [输出文件](#outputs) · [兼容性](#compatibility) · [测试](#testing)
 - [流程详解](#pipeline) · [项目结构](#structure) · [常见问题](#troubleshooting) · [后续规划](#roadmap)
 
 <a id="overview"></a>
@@ -69,6 +69,20 @@ Calibre ebook-convert → HTMLZ → HTML → Markdown
 如果需要可跳转的目录，翻译前请检查 `input.md` 中的标题层级。部分旧版 MOBI 转换后会保留书里的目录页，但章标题可能变成普通段落。
 
 > 把 `book.mobi` 翻译成中文，同时生成双语 HTML 对照页。
+
+<a id="comics"></a>
+
+## 翻译漫画
+
+> 用 translate-book 把 `chapter-1.cbz` 里的漫画翻译成中文。
+
+可以传入单张 JPEG、PNG 或 WebP 静态图片、存放漫画页的文件夹或 CBZ 压缩包。如果图片依赖 EXIF 方向信息才能正向显示，请先把旋转应用到图片上。文件夹和压缩包里的页面按路径自然排序，`2.png` 排在 `10.png` 前面。
+
+请在 Python 3.9 及以上环境中安装 Pillow（`python3 -m pip install Pillow`）。子代理需要能直接查看本地图片，结合上下文逐页翻译，看不清的地方会标出，全程不用 OCR。[漫画翻译](../SKILL.md#comics)由 `comic.py` 单独处理，跳过书籍的[图内文字预览](#figure-text)，也不调用 Calibre 或 Pandoc。
+
+漫画只导出 HTML。打开导出目录里的 `book.html` 即可阅读，例如 `chapter-1_comic_translated/book.html`。如需移动，请连同图片一起保留整个目录。
+
+启用 JavaScript 后可切换原图、图内译文和点读模式，也能在对照列表里逐条查看原文和译文。只有背景为纯色且空间足够的文字才适合在原位显示译文。放不下或可能遮挡画面时，原图文字会保留，译文仍可在列表里查看。译成中文、日文或韩文时支持竖排。
 
 <a id="requirements"></a>
 
@@ -518,6 +532,7 @@ Skill 默认启用 `--export-folder`，并用译后书名作为导出名。agent
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | 在 DOCX 临时副本中标记区块边界，供 Calibre 转换 |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | 在导入的 Markdown 中识别封面、扉页、章节边界和目录链接 |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | 根据 Calibre HTMLZ 中的标题和页首锚点识别 PDF 区段 |
+| [`scripts/comic.py`](../scripts/comic.py) | 导入漫画页，根据逐页译文生成 HTML 阅读器 |
 | [`scripts/figure_text.py`](../scripts/figure_text.py) | 按需列出图片，校验 `figure_text/<sha256>.json` 中的识别结果，在术语采样前把图内原文插入分块。 |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | 双语对照页的段落标记，以及按标记配对原文和译文 |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | 合并 chunks → HTML → DOCX/EPUB/PDF |

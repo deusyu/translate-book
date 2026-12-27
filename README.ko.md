@@ -46,6 +46,8 @@ translate-book으로 alice-ch01.epub을 한국어로 번역해 주세요.
 
 이 스킬을 사용하려면 에이전트가 여러 하위 에이전트를 병렬로 실행할 수 있어야 합니다. macOS, Linux 또는 Windows의 WSL 환경에 [Python 3.9 이상, Pandoc, Calibre를 설치](docs/guide.md#requirements)하세요. 번역에는 에이전트에 설정된 모델을 사용하므로 사용료가 발생할 수 있습니다.
 
+이미지 한 장, 이미지 폴더 또는 CBZ 파일의 [만화를 번역](docs/guide.md#comics)해 대화형 HTML로 읽으려면 Pillow와 이미지를 읽을 수 있는 하위 에이전트가 필요합니다.
+
 [다른 설치 방법](docs/guide.md#install) · [에이전트별 실행 명령과 최소 테스트](docs/guide.md#compatibility) · [출력 파일](docs/guide.md#outputs) · [문제 해결](docs/guide.md#troubleshooting)
 
 ## 직접 만든 에이전트에서 사용하기

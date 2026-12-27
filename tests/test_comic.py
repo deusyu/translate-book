@@ -1,0 +1,264 @@
+import process_guard  # noqa: F401  first, so it guards every process the tests below start
+import base64
+import html
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from compat import enter_context
+from test_figure_text import png, sha256
+
+import comic
+import comic_layout
+
+
+IMAGE = png(80, 60)
+PAGE = dict(source_name="page.png", width=80, height=60, sha256=sha256(IMAGE))
+EMPTY = dict(sha256=PAGE["sha256"], blocks=[], translations=[], boxes=[])
+FIRST = [1, 12, 10, 28, 34, 12]
+SECOND = [2, 40, 10, 56, 34, 12]
+
+
+def sidecar(**changes):
+    data = dict(EMPTY, blocks=["Yes", "Yes"], translations=["对", "是"], boxes=[FIRST, SECOND])
+    data.update(changes)
+    return data
+
+
+class DialogueTests(unittest.TestCase):
+    def test_blank_page_requires_explicit_recognition(self):
+        self.assertEqual(comic.dialogue(EMPTY, PAGE)["entries"], [])
+        for field in EMPTY:
+            incomplete = EMPTY.copy()
+            del incomplete[field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                comic.dialogue(incomplete, PAGE)
+
+    def test_repeated_and_unlocated_lines_keep_reading_order(self):
+        columns = [[1, 24, 10, 34, 35, 10], [1, 10, 10, 20, 35, 10]]
+        data = sidecar(boxes=columns, vertical=[1], bubbles=[1], keep=[2])
+        a, b = comic.dialogue(data, PAGE)["entries"]
+        self.assertEqual([a["source"], b["source"]], ["Yes", "Yes"])
+        self.assertEqual([a["translation"], b["translation"]], ["对", "是"])
+        self.assertEqual(a["boxes"], [box[1:] for box in columns])
+        self.assertTrue(a["vertical"] and a["bubble"] and not a["keep"])
+        self.assertEqual(b["boxes"], [])
+        self.assertTrue(b["keep"] and not b["vertical"] and not b["bubble"])
+
+    def test_reject_stale_or_malformed_recognition(self):
+        for change in (dict(sha256="0"*64), dict(unknown=True), dict(blocks="Yes"),
+                       dict(translations=["对"]), dict(translations=[" ", "是"]),
+                       dict(credit="bad\0text"), dict(unreadable=[4]), dict(title="a"*4001),
+                       dict(vertical=[True]), dict(keep=[0]), dict(bubbles=[3]),
+                       dict(boxes=[FIRST]*513)):
+            with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
+                comic.dialogue(sidecar(**change), PAGE)
+
+    def test_boxes_require_six_integers_inside_page(self):
+        for box in (FIRST[:-1], [True, *FIRST[1:]], [1, 1.0, 2, 10, 15, 8],
+                    [3, 1, 2, 10, 15, 8], [1, -1, 2, 10, 15, 8], [1, 5, 2, 5, 15, 8],
+                    [1, 1, 2, 81, 15, 8], [1, 1, 2, 10, 61, 8], [1, 1, 2, 10, 15, 14]):
+            with self.subTest(box=box), self.assertRaises(ValueError):
+                comic.dialogue(sidecar(boxes=[box]), PAGE)
+
+
+class LayoutTests(unittest.TestCase):
+    def setUp(self):
+        # Test the margins even without Pillow. The build tests decode actual PNGs.
+        self.ink = {(x, y) for x in (17, 20, 45, 48) for y in range(14, 30)}
+        self.paper = (255, 255, 255)
+        image = mock.MagicMock(mode="RGB", size=(80, 60))
+        image.__enter__.return_value = image
+        enter_context(self, mock.patch.object(comic_layout, "_raster", return_value=image))
+        enter_context(self, mock.patch.object(comic_layout, "_read_pixels", return_value=self.pixel))
+        self.entries = comic.dialogue(sidecar(bubbles=[1, 2], vertical=[1]), PAGE)["entries"]
+
+    def pixel(self, x, y):
+        return (0, 0, 0) if (x, y) in self.ink else self.paper
+
+    def test_vertical_only_for_cjk_and_no_overlay_for_keep_or_unchanged(self):
+        a, b = self.entries
+        self.assertTrue(comic_layout.layout(IMAGE, [a], "zh-TW")[0]["vertical"])
+        self.assertFalse(comic_layout.layout(IMAGE, [a], "fr")[0]["vertical"])
+        self.assertEqual(comic_layout.layout(IMAGE, [dict(a, keep=True)], "zh"), {})
+        self.assertEqual(comic_layout.layout(IMAGE, [dict(b, translation=b["source"])], "zh"), {})
+
+    def test_light_grey_scan_keeps_dark_ink(self):
+        self.paper = (200, 200, 200)
+        self.assertTrue(comic_layout.layout(IMAGE, self.entries[:1], "zh")[0]["light"])
+
+    def test_expansion_includes_corner_punctuation_but_stops_before_frame(self):
+        a = [self.entries[0]]
+        self.ink.update((8, y) for y in range(60))
+        self.ink.add((12, 10))
+        left, top, _, _ = comic_layout.layout(IMAGE, a, "zh")[0]["rect"]
+        self.assertTrue(8 < left < 12)
+        self.assertLess(top, 10)
+
+    def test_no_overlay_on_blank_paper_or_when_ink_crosses_every_possible_edge(self):
+        a = [self.entries[0]]
+        self.ink.clear()
+        self.assertEqual(comic_layout.layout(IMAGE, a, "zh"), {})
+        self.ink.update((x, 20) for x in range(80))
+        self.assertEqual(comic_layout.layout(IMAGE, a, "zh"), {})
+
+    def test_isolated_tail_mostly_outside_the_bubble_remains_visible(self):
+        self.ink.update((x, 25) for x in range(26, 37))
+        region = comic_layout.layout(IMAGE, [self.entries[0]], "zh")[0]
+        self.assertLessEqual(region["rect"][2], 26)
+        self.assertFalse(region["patches"])
+
+    def test_rounded_corner_is_not_part_of_the_translation(self):
+        self.ink.update((17, y) for y in range(11, 33))
+        self.ink.update((x, 15) for x in range(17, 28))
+        self.ink.update((x, 31) for x in range(25, 38))
+        region = comic_layout.layout(IMAGE, [self.entries[0]], "zh")[0]
+        self.assertTrue(region["patches"])
+        for l, t, r, b in [region["rect"]] + region["patches"]:
+            self.assertFalse(t <= 31 < b and r > 25)
+
+    def test_no_overlap_with_kept_text_or_another_expanded_margin(self):
+        a, b = self.entries
+        both = comic_layout.layout(IMAGE, [a, b], "zh")
+        self.assertLessEqual(both[0]["rect"][2], both[1]["rect"][0])
+        neighbour = dict(b, keep=True, boxes=[[30, 16, 38, 28, 8]])
+        self.assertLessEqual(comic_layout.layout(IMAGE, [a, neighbour], "zh")[0]["rect"][2], 30)
+        self.assertEqual(comic_layout.layout(IMAGE, [a, dict(a, keep=True)], "zh"), {})
+
+
+def write(path, obj):
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def identity(data):
+    return dict(size=len(data), sha256=sha256(data))
+
+
+class ComicTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        self.source = self.root / "pages"
+        self.source.mkdir()
+        (self.source / "1.png").write_bytes(IMAGE)
+        self.request = dict(input=str(self.source), temp_root=str(self.root), target_lang="zh_TW")
+
+    def prepare(self):
+        # Some Pillow versions import NumPy for typing, which would load ctypes.
+        enter_context(self, mock.patch.dict(sys.modules, {"numpy": None}))
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        plan = comic.prepare(self.request)
+        self.work = Path(plan.pop("temp_dir"))
+        self.manifest = self.work / "comic.json"
+        self.dialogue = self.work / "dialogue/0001.json"
+        self.book = self.work / "book.html"
+        self.assertEqual(plan, read(self.manifest))
+        return plan
+
+    def test_prepare_invalid_request_or_missing_pillow_leaves_no_work(self):
+        for change in (dict(unknown=True), dict(target_lang="!"), dict(temp_root=str(self.source))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                comic.prepare(dict(self.request, **change))
+        with mock.patch.dict(sys.modules, {"PIL": None}), self.assertRaisesRegex(ValueError, "Pillow"):
+            comic.prepare(self.request)
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_prepare_never_reuses_a_previous_work_directory(self):
+        plan = self.prepare()
+        self.assertEqual((plan["version"], plan["target_lang"]), (1, "zh-TW"))
+        self.assertEqual(plan["pages"], [dict(PAGE, source_name="1.png", file="images/0001.png",
+                                              sidecar="dialogue/0001.json")])
+        write(self.dialogue, EMPTY)
+        other = Path(comic.prepare(self.request)["temp_dir"])
+        self.assertNotEqual(self.work, other)
+        self.assertFalse((other / "dialogue/0001.json").exists())
+        self.assertEqual(read(self.dialogue), EMPTY)
+
+    def test_build_rejects_wrong_manifest_version_paths_and_dimensions(self):
+        plan = self.prepare()
+        write(self.dialogue, sidecar())
+        for version in (2, True, 1.0):
+            write(self.manifest, dict(plan, version=version))
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "manifest"):
+                comic.build(self.work)
+        for change in (dict(file="../1.png"), dict(sidecar="dialogue/0002.json"),
+                       dict(width="80"), dict(height=59)):
+            write(self.manifest, dict(plan, pages=[dict(plan["pages"][0], **change)]))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "paths|dimensions"):
+                comic.build(self.work)
+        self.assertFalse(self.book.exists())
+
+    def test_build_requires_each_sidecar_and_checks_last_page_hash_before_writing(self):
+        (self.source / "2.png").write_bytes(IMAGE)
+        self.prepare()
+        write(self.dialogue, sidecar())
+        last = self.work / "dialogue/0002.json"
+        with self.assertRaisesRegex(ValueError, "0002.json"):
+            comic.build(self.work)
+        last.write_text('{"blocks":[],"blocks":[]}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            comic.build(self.work)
+        write(last, EMPTY)
+        (self.work / "images/0002.png").write_bytes(png(80, 60, salt=b"edited"))
+        with self.assertRaisesRegex(ValueError, "Image changed"):
+            comic.build(self.work)
+        self.assertFalse(self.book.exists())
+        self.assertFalse((self.work / "build_outputs.json").exists())
+
+    def test_build_escapes_text_and_exports_blank_and_recognized_pages(self):
+        (self.source / "2.png").write_bytes(IMAGE)
+        plan = self.prepare()
+        write(self.manifest, dict(plan, title="Book <one>"))
+        write(self.dialogue, sidecar(title='Page "A" <x>', credit="A & B", unreadable=["<blur>"],
+                                      blocks=["<b>Yes</b>"]*2, translations=["$title$ <i>", "是"],
+                                      boxes=[FIRST], keep=[1]))
+        write(self.work / "dialogue/0002.json", EMPTY)
+        result = comic.build(self.work)
+        self.assertEqual((result["pages"], result["entries"]), (2, 2))
+        reader = Path(result["reader"])
+        self.assertEqual(reader.read_bytes(), self.book.read_bytes())
+        output = reader.read_text(encoding="utf-8")
+        for text in ("Book <one>", 'Page "A" <x>', "A & B", "<blur>", "$title$ <i>"):
+            self.assertIn(html.escape(text), output)
+            self.assertNotIn(text, output)
+        self.assertEqual(output.count("&lt;b&gt;Yes&lt;/b&gt;"), 2)
+        self.assertNotIn("<b>Yes</b>", output)
+        self.assertEqual(output.count("data:image/png;base64," + base64.b64encode(IMAGE).decode()), 2)
+        files = {"book.html": identity(self.book.read_bytes())}
+        self.assertEqual(read(self.work / "build_outputs.json")["files"], files)
+        self.assertEqual(read(reader.parent / "build_outputs.json"), dict(version=1, files=files, assets={}))
+
+    def test_external_images_are_recorded_and_edited_books_never_overwritten(self):
+        self.prepare()
+        write(self.dialogue, EMPTY)
+        self.book.write_bytes(b"untracked")
+        with self.assertRaisesRegex(ValueError, "book.html"):
+            comic.build(self.work)
+        self.assertEqual(self.book.read_bytes(), b"untracked")
+        self.book.unlink()
+        with mock.patch.object(comic, "DOWNLOAD_BUDGET", 0):
+            reader = Path(comic.build(self.work)["reader"])
+        asset = "images/0001.png"
+        self.assertIn(asset, reader.read_text(encoding="utf-8"))
+        self.assertEqual((reader.parent / asset).read_bytes(), IMAGE)
+        self.assertEqual(read(reader.parent / "build_outputs.json")["assets"], {asset: identity(IMAGE)})
+        reader.write_bytes(b"edited export")
+        self.assertNotEqual(Path(comic.build(self.work)["reader"]), reader)
+        self.assertEqual(reader.read_bytes(), b"edited export")
+        self.book.write_bytes(b"edited original")
+        with self.assertRaisesRegex(ValueError, "book.html"):
+            comic.build(self.work)
+        self.assertEqual(self.book.read_bytes(), b"edited original")
+
+
+if __name__ == "__main__":
+    unittest.main()

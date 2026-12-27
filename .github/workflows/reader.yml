@@ -7,6 +7,7 @@ on:
       - '**/*.css'
       - '**/*.js'
       - 'scripts/bilingual.py'
+      - 'scripts/comic*.py'
       - 'scripts/convert.py'
       - 'scripts/design_tokens.py'
       - 'scripts/figure_text.py'

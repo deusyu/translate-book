@@ -46,6 +46,8 @@ Peça a versão bilíngue já na primeira execução para que o conversor possa 
 
 A skill requer um agente que consiga executar vários subagentes em paralelo. [Instale o Python 3.9 ou superior, o Pandoc e o Calibre](docs/guide.md#requirements) no macOS, no Linux ou, se usar Windows, no WSL. Seu agente faz a tradução. O uso do modelo pode gerar cobranças.
 
+Para [traduzir quadrinhos](docs/guide.md#comics) a partir de uma imagem, de uma pasta de páginas ou de um arquivo CBZ e gerar um HTML interativo, use o Pillow e subagentes que consigam ler imagens.
+
 [Outras formas de instalação](docs/guide.md#install) · [Comandos por agente e teste mínimo](docs/guide.md#compatibility) · [Arquivos de saída](docs/guide.md#outputs) · [Solução de problemas](docs/guide.md#troubleshooting)
 
 ## Usar a CLI com seu próprio agente
