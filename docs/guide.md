@@ -3,7 +3,7 @@
 [← README](../README.md) · **English** · [简体中文](guide.zh-CN.md) · [日本語](guide.ja.md)
 
 - [How it works](#overview) · [Features](#features) · [Input formats](#input-formats) · [Requirements](#requirements) · [Installation](#install)
-- [Translating a book](#usage) · [Keeping sections in the original language](#sections) · [Outputs](#outputs) · [Compatibility](#compatibility) · [Testing](#testing)
+- [Translating a book](#usage) · [Comics](#comics) · [Keeping sections in the original language](#sections) · [Outputs](#outputs) · [Compatibility](#compatibility) · [Testing](#testing)
 - [Pipeline](#pipeline) · [Project structure](#structure) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
 <a id="overview"></a>
@@ -69,6 +69,20 @@ For illustrated RTF files, save the original document as DOCX and import that co
 If you need a navigable table of contents, check the headings in `input.md` before translating. Some older MOBI books retain the printed contents page but lose chapter heading levels during conversion.
 
 > Translate `book.mobi` into Chinese and include a bilingual HTML page.
+
+<a id="comics"></a>
+
+## Translate a comic or manga
+
+> Use translate-book to translate the comic in `chapter-1.cbz` into English.
+
+Use a single JPEG, PNG or WebP, a folder of pages or a CBZ archive. Supply upright still images with any EXIF rotation already applied. Folder and archive entries sort by path in natural order, so `2.png` precedes `10.png`.
+
+Install Pillow for Python 3.9+ (`python3 -m pip install Pillow`). Your subagents must be able to view local images directly. They read each page in context without OCR and flag illegible text. [The comic workflow](../SKILL.md#comics) uses `comic.py` independently of the [figure preview](#figure-text). It runs without calling Calibre or Pandoc.
+
+Open `book.html` in the exported folder, for example `chapter-1_comic_translated/`. Keep the folder together with any images. Comics export to HTML only.
+
+Enable JavaScript to switch between the original, translated lettering and tap-to-read mode. You can also compare each line with its translation in the list. Only text with a clear, flat background and enough space can be overlaid. If placement fails, the original stays visible and you can read the translation in the list. Vertical lettering is supported for translations into Chinese, Japanese and Korean.
 
 <a id="requirements"></a>
 
@@ -544,6 +558,7 @@ Intermediate files stay in the temp dir after the build, so a few bad passages c
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | Mark section boundaries in a temporary DOCX copy for Calibre |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | Detect covers, titles, section boundaries and contents links in imported Markdown |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | Identify PDF sections from headings and page anchors in Calibre HTMLZ |
+| [`scripts/comic.py`](../scripts/comic.py) | Prepare comic pages and build an HTML reader from per-page translations |
 | [`scripts/figure_text.py`](../scripts/figure_text.py) | On request, lists images, checks transcriptions in `figure_text/<sha256>.json` and inserts source labels into chunks before glossary sampling. |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | Paragraph markers for the bilingual page, and pairing source and translation by them |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | Merge chunks → HTML → DOCX/EPUB/PDF |

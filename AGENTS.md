@@ -31,6 +31,7 @@ the checks. This development workflow is separate from translating a book.
 - `scripts/merge_meta.py` — Batch-boundary merge of sub-agent observations into the canonical glossary
 - `scripts/run_state.py` — Selective re-translation planner and run_state.json recorder
 - `scripts/figure_text.py` — Text inside figures: lists images awaiting recognition, validates the recognition sidecars, injects their text into chunks so it is translated with the body
+- `scripts/comic.py`, `comic_input.py`, `comic_layout.py`, `comic_reader.py` — Import images or CBZ, validate per-page dialogue and build the standalone comic reader from `comic.html`, `comic.css` and `comic.js`. Keep the original bytes and each occurrence in reading order.
 - `scripts/bilingual.py` — Paragraph markers (`<!-- tb:NNNN.KKK -->`) that `convert.py --bilingual` puts between the top-level blocks of chunks and records in `<temp_dir>/bilingual.json`, and pairing source and translation by them
 - `scripts/merge_and_build.py` — Merge translated chunks → HTML/DOCX/EPUB/PDF; also `book_bilingual.html` when the temp dir has `bilingual.json`; without it the merge removes nothing from the chunks
 - `scripts/calibre_html_publish.py` — Calibre format conversion wrapper

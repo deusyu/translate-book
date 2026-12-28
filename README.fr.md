@@ -47,6 +47,8 @@ Demandez la version bilingue dès la première conversion pour que l’outil rep
 
 Votre agent doit pouvoir lancer plusieurs sous-agents en parallèle. [Installez Python 3.9 ou une version ultérieure, Pandoc et Calibre](docs/guide.md#requirements) sous macOS, Linux ou WSL sous Windows. La traduction utilise le modèle de votre agent, ce qui peut entraîner des frais.
 
+Pour [traduire une BD](docs/guide.md#comics) à partir d’une image, d’un dossier de pages ou d’un fichier CBZ et obtenir un fichier HTML interactif, utilisez Pillow et des sous-agents capables de lire les images.
+
 [Autres méthodes d’installation](docs/guide.md#install) · [Commandes par agent et test rapide](docs/guide.md#compatibility) · [Fichiers produits](docs/guide.md#outputs) · [Dépannage](docs/guide.md#troubleshooting)
 
 ## Utiliser son propre agent

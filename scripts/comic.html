@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="$lang$">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>$title$</title>
+<style>$styles$</style>
+</head>
+<body>
+<header hidden>
+<div class="heading"><span>translate-book</span><h1>$title$</h1></div>
+<nav>
+<button id="back" data-ui="back"></button>
+<select id="index" aria-label="Pages"></select>
+<button id="forward" data-ui="forward"></button>
+</nav>
+</header>
+<main>
+<div class="modes" role="group" hidden>
+<button id="original" data-ui="original"></button>
+<button id="overlay" data-ui="overlay"></button>
+<button id="tap" data-ui="tap"></button>
+</div>
+$pages$
+</main>
+<script>$script$</script>
+</body>
+</html>

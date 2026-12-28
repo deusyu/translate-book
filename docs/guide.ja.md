@@ -3,7 +3,7 @@
 [← プロジェクトに戻る](../README.ja.md) · [English](guide.md) · [简体中文](guide.zh-CN.md) · **日本語**
 
 - [仕組み](#overview) · [特長](#features) · [入力形式](#input-formats) · [前提条件](#requirements) · [インストール](#install)
-- [書籍の翻訳](#usage) · [選択翻訳](#sections) · [出力](#outputs) · [互換性](#compatibility) · [テスト](#testing)
+- [書籍の翻訳](#usage) · [漫画の翻訳](#comics) · [選択翻訳](#sections) · [出力](#outputs) · [互換性](#compatibility) · [テスト](#testing)
 - [パイプライン](#pipeline) · [プロジェクト構成](#structure) · [トラブルシューティング](#troubleshooting) · [ロードマップ](#roadmap)
 
 <a id="overview"></a>
@@ -69,6 +69,20 @@ DRM のかかっていないファイルを使ってください。KFX には対
 各章に移動できる目次が必要な場合は、翻訳前に `input.md` の見出しの階層を確認してください。古い MOBI では、変換後に目次ページが残っていても、章の見出しが通常の段落になることがあります。
 
 > `book.mobi` を日本語に翻訳して、対訳 HTML も作成してください。
+
+<a id="comics"></a>
+
+## 漫画を翻訳する
+
+> translate-book を使って `chapter-1.cbz` の漫画を日本語に訳してください。
+
+JPEG、PNG、WebP の静止画 1 枚、各ページの画像をまとめたフォルダー、または CBZ ファイルを指定します。EXIF の情報に従って回転表示される画像は、あらかじめ正しい向きに回転して保存してください。フォルダーと CBZ 内のページはパスの自然順で並び、`2.png` が `10.png` より先になります。
+
+Python 3.9 以上の環境に Pillow をインストールしてください（`python3 -m pip install Pillow`）。ローカル画像を直接見られるサブエージェントが必要です。OCR は使わず、前後の文脈を踏まえてページごとに訳し、判読できない箇所を報告します。[漫画の翻訳](../SKILL.md#comics)には専用の `comic.py` を使います。書籍の[図中の文字のプレビュー](#figure-text)は省略し、Calibre や Pandoc も呼び出しません。
+
+漫画の出力は HTML のみです。出力フォルダーの `book.html` を開いてください（例：`chapter-1_comic_translated/book.html`）。移動するときは画像を含めてフォルダーごと移します。
+
+JavaScript を有効にすると、原画、画像上の訳文、タップして訳を読むモードを切り替えられます。対訳一覧でも原文と訳文を確認できます。背景が単色で余白が十分な箇所に限って画像上に訳文を表示します。配置できない場合は原画を残し、訳文は一覧に表示します。日本語、中国語、韓国語への翻訳では縦書きにも対応します。
 
 <a id="requirements"></a>
 
@@ -526,6 +540,7 @@ python3 scripts/merge_and_build.py --temp-dir book_temp --title "翻訳後の書
 | [`scripts/docx_input.py`](../scripts/docx_input.py) | Calibre での変換用に DOCX の一時コピーに区画の境界を記入 |
 | [`scripts/markdown_sections.py`](../scripts/markdown_sections.py) | 取り込んだ Markdown から表紙、扉、章の境界、目次リンクを検出 |
 | [`scripts/pdf_sections.py`](../scripts/pdf_sections.py) | Calibre の HTMLZ に残る見出しとページ先頭のアンカーから PDF の区画を識別 |
+| [`scripts/comic.py`](../scripts/comic.py) | 漫画の各ページを取り込み、ページごとの訳文から HTML リーダーを生成 |
 | [`scripts/figure_text.py`](../scripts/figure_text.py) | 依頼に応じて画像を一覧にし、`figure_text/<sha256>.json` の認識結果を検証し、用語の抽出前に図中の原文をチャンクに挿入します。 |
 | [`scripts/bilingual.py`](../scripts/bilingual.py) | 対訳ページ用の段落マーカーと、それによる原文と訳文の組み合わせ |
 | [`scripts/merge_and_build.py`](../scripts/merge_and_build.py) | チャンクのマージ → HTML → DOCX/EPUB/PDF |
