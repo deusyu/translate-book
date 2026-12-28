@@ -2,6 +2,19 @@
   "schema": 1,
   "releases": [
     {
+      "tag": "v2.8.0",
+      "date": "2026-12-29",
+      "zh": [
+        "漫画也能点读了",
+        "把单张图片、图片文件夹或 CBZ 翻成离线网页。点一下气泡看译文，再点一下回到原文，遇到放不下的长句会显示临时译文框。"
+      ],
+      "en": [
+        "Tap a speech balloon to read its translation",
+        "Turn a comic image, a folder of pages or a CBZ archive into an offline HTML reader. Tap to switch between the translation and the original, with a temporary note for text that won’t fit."
+      ],
+      "milestone": true
+    },
+    {
       "tag": "v2.7.0",
       "date": "2026-12-27",
       "zh": [
