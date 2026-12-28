@@ -1,5 +1,6 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
+html { --dock: $tb-rail$; scroll-padding-bottom: var(--dock); }
 body {
     --gutter: $tb-space-9$;
     --edge: $tb-space-5$;
@@ -7,7 +8,6 @@ body {
     --ink: $tb-folio-ink$;
     --accent: $tb-folio-accent$;
     --rule: $tb-hairline$ solid $tb-folio-line$;
-    --dock: $tb-rail$;
     max-width: $tb-folio-width$; margin: auto;
     padding-inline: max(var(--gutter), env(safe-area-inset-left), env(safe-area-inset-right));
     padding-top: env(safe-area-inset-top);
@@ -85,6 +85,7 @@ article + article { margin-top: $tb-space-8$; }
     inset: auto; border: $tb-hairline$ solid currentColor; border-radius: $tb-radius-inline$;
 }
 .focus-line {
+    flex: none;
     font-size: $tb-type-small$; gap: $tb-space-1$; color: var(--accent);
     padding-inline: $tb-space-1$; border-radius: $tb-radius-inline$;
 }
@@ -140,14 +141,25 @@ ol li { counter-increment: phrase; border-bottom: var(--rule); }
     .source[lang=ja] { font-size: $tb-type-section$; letter-spacing: $tb-hairline$; }
     .translated { letter-spacing: $tb-hairline$; font-weight: 500; }
 }
+/* Extra tracking breaks cursive joins in WebKit. Drop its balancing inset too. */
+html:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(sd), :lang(ug), :lang(ckb), :lang(syr), [lang*="-Arab" i])
+    :is(h1, h2, .translated) { letter-spacing: normal; padding-inline-start: 0; }
 .credit:not(:empty), aside { margin-top: $tb-space-4$; }
 aside ul { padding-left: $tb-space-5$; }
 footer {
     container-type: inline-size;
+    display: flex; align-items: center; justify-content: center;
     position: sticky; bottom: 0; background: var(--paper);
     padding: calc(var(--edge) + $tb-space-1$) 0 calc(var(--edge) + env(safe-area-inset-bottom));
 }
-.modes { gap: $tb-space-10$; }
+.modes { flex: auto; gap: $tb-space-10$; }
+/* Center the modes independently only when there is room on both sides. */
+@container (min-width: $tb-folio-actions$) {
+    .focus-line { position: absolute; right: 0; }
+}
+@container (width < $tb-compact$) {
+    .focus-line span { display: none; }
+}
 .modes button {
     position: relative; min-height: $tb-bar$; padding: 0 $tb-space-3$;
     font-size: $tb-type-subhead$; font-weight: 400; border-radius: $tb-radius-block$;
@@ -195,14 +207,17 @@ button:enabled:active, .save:active, .picker:active {
     .tall .spread {
         grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: $tb-space-8$;
     }
-    .tall .art {
-        position: sticky; top: min($tb-space-2$, calc(100svh - var(--art) - var(--dock) - $tb-space-2$));
-    }
+    .tall .art { position: sticky; }
     .tall .viewport.big { max-height: calc(100svh - var(--dock) - $tb-space-8$); }
 }
 @media screen and (min-width: $tb-columns$) and (max-height: $tb-compact$) {
     body { max-width: $tb-spread$; }
     .wide .spread { grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: $tb-space-6$; }
+    .wide .art { position: sticky; }
+    .wide .viewport.big { max-height: calc(100svh - var(--dock) - $tb-space-8$); }
+}
+@media screen and (min-width: $tb-columns$) {
+    .art { top: min($tb-space-2$, calc(100svh - var(--art) - var(--dock) - $tb-space-2$)); }
 }
 /* Even with doubled text keep the active mark below a wrapped label. */
 @container (width < $tb-chapter-reflow$) {

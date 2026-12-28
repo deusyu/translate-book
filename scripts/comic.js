@@ -27,14 +27,15 @@
     // the rim of a balloon whose lettering is entirely off screen.
     let tap = null;
     const footer = find('footer');
+    const focus = find('.focus-line');
     const here = selector => page.querySelector(selector);
     function position(node, box, width, height) {
         const [l,t,r,b] = box;
         Object.assign(node.style, {left:l/width*100+'%', top:t/height*100+'%',
             width:(r-l)/width*100+'%', height:(b-t)/height*100+'%'});
     }
-    // Two-digit numbers occupy one upright cell in vertical Japanese and
-    // Chinese. Preserve the plain text for selection and accessibility.
+    // Standalone two-digit numbers occupy one upright cell in vertical CJK.
+    // Preserve the plain text for selection and accessibility.
     const segmenter = /^zh/.test(lang) && typeof Intl.Segmenter==='function'
         ? new Intl.Segmenter('zh',{granularity:'word'}) : null;
     function lettering(node, value, vertical) {
@@ -43,7 +44,9 @@
             node.textContent = value;
             return;
         }
-        const runs = segmenter ? Array.from(segmenter.segment(value),part=>part.segment) : value.split(/(\d+)/);
+        // Keep Latin codes, amounts and decimals together (B29, 12,000, 3.14).
+        const runs = segmenter ? Array.from(segmenter.segment(value),part=>part.segment)
+                               : value.split(/([\p{Script=Latin}\d]+(?:[.,]\d+)*)/u);
         for (const run of runs) {
             const digits = /^\d{2}$/.test(run);
             if (digits || (segmenter && /^[\u3400-\u9fff]{2,4}$/.test(run))) {
@@ -177,12 +180,12 @@
         }
         here('.tap-note')?.remove();
         here('.trace')?.remove();
-        const focus = here('.focus-line');
-        if (active<0 || !points[active].boxes.length) {
-            focus.hidden = true;
+        const point = points[active];
+        const big = view.classList.contains('big');
+        if (!point?.boxes.length) {
+            showZoom(big, false);
             return;
         }
-        const point = points[active];
         const area = view.getBoundingClientRect();
         const clip = {
             left:Math.max(area.left,0), right:Math.min(area.left+view.clientWidth,innerWidth),
@@ -197,22 +200,28 @@
             if (box.top<clip.top-1 || box.bottom>clip.bottom+1 || box.left<clip.left-1 || box.right>clip.right+1) {
                 point.print.region.hidden = true;
                 if (point.print.mask) point.print.mask.hidden = true;
+            } else {
+                // Once the lettering fits, it belongs to the page. Reflow
+                // while scrolling past it must not simulate a new edge tap.
+                tap = null;
             }
         }
         if (!point.print || point.print.region.hidden) {
-            focus.hidden = true;
+            showZoom(big, false);
             showNote(point,rows[active].querySelector('.translated').textContent,clip);
             return;
         }
         trace(point);
-        // A small page needs a closer view, not a larger white rectangle
-        // pasted over the drawing. Magnify the whole panel on request.
-        const big = view.classList.contains('big');
+        showZoom(big, point.print.size*scale < minimum);
+    }
+    function showZoom(big, small) {
         // Temporarily hiding a focused button during a repaint loses keyboard
         // focus even if the button reappears in the same frame.
-        focus.hidden = !big && point.print.size*scale>=minimum;
+        focus.hidden = !big && !small;
         if (!focus.hidden) {
-            focus.querySelector('span').textContent = big ? ui.reset : ui.enlarge;
+            focus.title = big ? ui.reset : ui.enlarge;
+            focus.setAttribute('aria-label',focus.title);
+            focus.querySelector('span').textContent = focus.title;
             focus.querySelector('use').setAttribute('href', big ? '#shrink' : '#magnify');
         }
     }
@@ -450,7 +459,6 @@
         });
         here('.prev').onclick=()=>read(current-1);
         here('.next').onclick=()=>read(current+1);
-        find('.zoom').onclick=here('.focus-line').onclick=()=>zoom(!view.classList.contains('big'));
         image.onclick=locate;
         image.onpointermove=locate;
         image.onload=layout;
@@ -478,6 +486,7 @@
     });
     find('#back').onclick=()=>turn(index-1);
     find('#forward').onclick=()=>turn(index+1);
+    find('.zoom').onclick=focus.onclick=()=>zoom(!view.classList.contains('big'));
     select.onchange=()=>turn(select.selectedIndex);
     function setMode(next) {
         tap=null;
@@ -496,17 +505,22 @@
         const step=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
         if (!step || (event.target===view && view.classList.contains('big'))) return;
         event.preventDefault();
-        if (mode==='tap' && rows.length) read(current+step);
+        const next = current+step;
+        if (mode==='tap' && next>=0 && next<rows.length) read(next);
         else turn(index+step);
     });
     find('header').hidden=false;
     footer.hidden=false;
     const resize = new ResizeObserver(()=>{
-        document.body.style.setProperty('--dock',footer.offsetHeight+'px');
+        document.documentElement.style.setProperty('--dock',footer.offsetHeight+'px');
     });
     resize.observe(footer);
+    let width = innerWidth;
     window.addEventListener('resize',()=>{
-        if (view.classList.contains('big') && mode==='tap' && current>=0) zoom(true);
+        // Mobile toolbars can resize the window while the reader is panning.
+        const reflow = width!==innerWidth;
+        width = innerWidth;
+        if (reflow && view.classList.contains('big') && mode==='tap' && current>=0) zoom(true);
         else rescale();
     });
     document.body.classList.add('enhanced');

@@ -102,6 +102,8 @@ and vermilion accent. The 900 px width cap, 36 px inset (space-9), 0.22 em
 title tracking and 8 px active dot leave the illustration visually dominant.
 A short landscape screen and a portrait comic in a wide window can put art
 and dialogue side by side. Reserve three fifths of that spread for the art.
+Keep the art in view while the dialogue scrolls. Skip tracking and the
+balancing title inset for scripts with joined letters.
 
 Use an equal source and translation column when the dialogue has at least
 700 px. Otherwise stack the two within one selectable row, source first.
@@ -113,12 +115,15 @@ closed balloon from its paper pixels so tapping its margins also works.
 Otherwise use the measured text as the tap target. Preserve the original
 line art. In tap mode, trace the selected balloon in vermilion. Use a thin
 rectangle for a caption without a closed outline. Clear both on deselection.
+Arrow keys step through dialogue in tap mode and turn the page at either
+end. Reserve the measured height of the mode bar for keyboard focus.
 
 Overlay positions and type sizes use source pixels, measured with
 the browser font before scaling. Start at the original estimated em. Reduce
 it only if the browser cannot fit the wrapped text in the safe area.
-Vertical CJK runs start on the right. A two-digit number occupies one upright
-cell. When space permits, use 1.28 leading (leading-balloon) and 0.04 em
+Vertical CJK runs start on the right. Only standalone two-digit numbers
+occupy one upright cell. Keep amounts, decimals and Latin codes in one
+orientation. When space permits, use 1.28 leading (leading-balloon) and 0.04 em
 tracking (balloon-tracking) to give vertical strokes more separation.
 Do not add a column or shrink type to make room for extra tracking.
 Never split a word to make it fit. If letters would cross a border or a glyph
@@ -127,7 +132,11 @@ tap mode, show a temporary translation centered over the source text when
 the lettering cannot fit safely or the tapped text is clipped by the viewport.
 If the page scale makes a placed translation smaller than the secondary
 caption (type-small), offer a closer view centered on that line. Keep the
-whole panel and its typography at the same scale.
+whole panel and its typography at the same scale. Keep the action in the
+sticky mode bar. At 48 rem (folio-actions) the bar has room for the three
+centered modes and a separate action on the right. When space is tight use
+a labelled magnifier icon. Changing just the height of the window must
+preserve the reading position and pan.
 Keep the complete transcript available, including lines without coordinates.
 Art taller than the window scrolls to its last row and stays there, so every
 part of the page and its controls can be reached beside a long list. Do not

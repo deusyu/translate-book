@@ -1,0 +1,68 @@
+"""Exercise the exported comic typography with real language tags."""
+from io import BytesIO
+
+from PIL import Image, ImageDraw, ImageFont
+
+import comic_reader
+
+
+def check_comic_type(browser, folder, capture):
+    image = Image.new('L', (800, 360), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((8, 8, 792, 352), outline='black', width=3)
+    draw.ellipse((215, 20, 585, 340), outline='black', width=3)
+    source = 'EPISODE\n23\n12,000 YEN\n3.14 C\nB29'
+    draw.multiline_text((400, 180), source, anchor='mm', align='center',
+                        font=ImageFont.load_default(size=26), fill='black', spacing=14)
+    data = BytesIO()
+    image.save(data, 'PNG')
+    page = browser.new_page(offline=True, viewport={'width': 1000, 'height': 844})
+    page.set_default_timeout(3500)
+
+    def show(lang, title, translation, vertical=False):
+        entry = dict(source=source.replace('\n', ' '), translation=translation, vertical=vertical, keep=False,
+                     boxes=[[310, 72, 490, 288, 26]], bubble=True)
+        dialogue = dict(title=title, entries=[entry], unreadable=[], credit='')
+        item = dict(file='sample.png', width=800, height=360, dialogue=dialogue)
+        html = comic_reader.render(title, lang, [(item, data.getvalue())], True)
+        path = folder / f'comic-type-{lang}.html'
+        path.write_text(html, encoding='utf-8')
+        page.goto(path.as_uri() + '#overlay')
+        page.evaluate('document.fonts.ready')
+
+    # Chromium suppresses the visual effect on joining scripts. Check the
+    # declared spacing as well so the same export stays connected in WebKit.
+    for lang, text in [('ar', 'الحلقة 23، 12,000 ين، 3.14 درجة، B29'),
+                       ('fa', 'قسمت 23، 12,000 ین، 3.14 درجه، B29'),
+                       ('ur', 'قسط 23، 12,000 ین، 3.14 ڈگری، B29')]:
+        show(lang, 'السلام عليكم', text)
+        for selector in ('h1', 'h2', '.translated'):
+            assert page.locator(selector).evaluate("""el => {
+                const style = getComputedStyle(el);
+                return style.letterSpacing === 'normal' && style.paddingInlineStart === '0px';
+            }"""), (lang, selector)
+        if lang == 'ar':
+            capture(page, folder / 'comic-type-ar.png')
+
+    for lang, text in [('ja', '第23話、12,000円、3.14度、B29'),
+                       ('zh', '第23话，12,000日元，3.14度，B29'),
+                       ('ko', '제23화 12,000엔 3.14도 B29')]:
+        show(lang, 'B29', text, vertical=True)
+        for selector in ('h1', '.translated'):
+            assert page.locator(selector).evaluate("el => getComputedStyle(el).letterSpacing !== 'normal'")
+        label = page.locator('.label.vertical:visible')
+        assert label.text_content() == text
+        assert label.locator('.digits').all_text_contents() == ['23'], lang
+        assert label.locator('.digits').evaluate('e => getComputedStyle(e).textCombineUpright') == 'all'
+        if lang in ('ja', 'zh'):
+            capture(page, folder / f'comic-type-{lang}.png')
+        # At twice the normal type size, even a wide window may not have
+        # enough space for the reset control beside the three modes.
+        page.evaluate("document.documentElement.style.fontSize = '200%'")
+        page.locator('.zoom').click()
+        assert page.locator('.focus-line').evaluate("""el => {
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.right <= innerWidth &&
+                   box.left >= document.querySelector('#tap').getBoundingClientRect().right;
+        }"""), (lang, 'zoom control overlaps reading modes')
+    page.close()

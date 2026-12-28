@@ -46,7 +46,6 @@ def _panel(item, data, target, inline):
 <div class="caption">
 <h3 class="sr-only" data-ui="pairs"></h3>
 <span class="status" aria-live="polite"></span>
-<button class="focus-line" hidden><svg aria-hidden="true"><use href="#magnify"/></svg><span></span></button>
 <div class="step" hidden>
 <button class="prev" data-label="prev"><svg aria-hidden="true"><use href="#left"/></svg></button>
 <span class="number"></span>

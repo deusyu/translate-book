@@ -6,6 +6,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 import comic
+from check_comic_spread import check_comic_spread
+from check_comic_type import check_comic_type
 from design_tokens import STACK_LIMIT, TOKENS
 
 
@@ -130,8 +132,9 @@ def _portrait(folder):
                  translations=['Unbelievable!', 'Not one more step!', 'עצור!'] + more,
                  boxes=[[1, 320, 118, 380, 312, 38], [2, 290, 470, 410, 510, 38], [3, 290, 870, 410, 910, 38]],
                  bubbles=[1, 2, 3], vertical=[1])
+    second = dict(blocks=['HALT'], translations=['Stop!'], boxes=[[1, 290, 870, 410, 910, 38]])
     empty = dict(blocks=[], translations=[], boxes=[])
-    for item, side in zip(plan['pages'], (first, empty, empty)):
+    for item, side in zip(plan['pages'], (first, second, empty)):
         (root / item['sidecar']).write_text(json.dumps(dict(side, sha256=item['sha256'])), encoding='utf-8')
     return Path(comic.build(root)['reader']).as_uri()
 
@@ -251,6 +254,11 @@ def _check_small_type(browser, folder, capture):
     _selection_in_view(page)
     assert size * img.bounding_box()['width']/1200 >= 15
     capture(page, folder / 'comic-small-type-zoom.png')
+    # A height-only change must leave the reader's horizontal pan intact.
+    find('.viewport').evaluate('el => el.scrollLeft = 0')
+    page.set_viewport_size({'width': 390, 'height': 760})
+    _settle(page)
+    assert find('.viewport').evaluate('el => el.scrollLeft') == 0
     page.set_viewport_size({'width': 844, 'height': 390})
     page.wait_for_function("() => innerWidth === 844 && document.querySelector('img').width >= 900")
     _selection_in_view(page)
@@ -261,6 +269,21 @@ def _check_small_type(browser, folder, capture):
     assert img.bounding_box() == box
     img.tap(position=point)
     assert not find('.trace:visible, .label:visible, .focus-line:visible').count()
+    # A fitted line that scrolls past the edge is still typeset in the
+    # balloon on return. Resizing while it is clipped is not another tap.
+    page.set_viewport_size({'width': 390, 'height': 400})
+    _settle(page)
+    img.tap(position=point)
+    assert find('.label:visible').count() == 1
+    page.evaluate('y => scrollTo(0,y)', box['y'] + point['y'])
+    assert find('.label:visible').bounding_box()['y'] < 0
+    page.set_viewport_size({'width': 390, 'height': 380})
+    _settle(page)
+    page.evaluate('scrollTo(0,0)')
+    _settle(page)
+    assert find('.label:visible').count() == 1 and not find('.tap-note').count()
+    _selection_in_view(page)
+    page.keyboard.press('Escape')
     # A clipped vertical translation groups Chinese words and upright digits.
     # The finished note must still cover the tapped column after reflow.
     page.set_viewport_size({'width': 390, 'height': 400})
@@ -271,8 +294,7 @@ def _check_small_type(browser, folder, capture):
     for width in (390, 391):
         if width != 390:
             page.set_viewport_size({'width': width, 'height': 400})
-            page.evaluate("""() => new Promise(done =>
-                requestAnimationFrame(() => requestAnimationFrame(done)))""")
+            _settle(page)
         note = find('.tap-note.upright')
         assert note.count() == 1 and note.evaluate("""(n,x) => {
             const r = n.getBoundingClientRect();
@@ -283,8 +305,62 @@ def _check_small_type(browser, folder, capture):
     page.close()
 
 
-def _check_portrait(browser, folder, capture):
-    url = _portrait(folder)
+def _settle(page):
+    page.evaluate("""() => new Promise(done =>
+        requestAnimationFrame(() => requestAnimationFrame(done)))""")
+
+
+def _check_navigation(browser, url, portrait):
+    page = browser.new_page(offline=True, viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(3500)
+    page.goto(url)
+    for i in range(3):
+        page.keyboard.press('ArrowRight')
+        assert page.locator('.number:visible').inner_text() == f'{i+1} / 3'
+    page.keyboard.press('ArrowRight')
+    assert page.locator('#count').inner_text() == '2 / 2'
+    page.keyboard.press('ArrowLeft')
+    assert page.locator('#count').inner_text() == '1 / 2'
+    page.goto(portrait)
+    for selected in (False, True):
+        page.locator('#forward').click()
+        if selected:
+            page.keyboard.press('ArrowRight')
+            assert page.locator('.active .source').inner_text() == 'HALT'
+        page.keyboard.press('ArrowLeft')
+        assert page.locator('#count').inner_text() == '1 / 3'
+
+    # Reading the transcript after enlarging a balloon. A height change
+    # may move both the image and text, but should never return to the top.
+    page.locator('.pair:visible').nth(1).press('Enter')
+    page.locator('.zoom').click()
+    page.evaluate('scrollTo(0,900)')
+    _settle(page)
+    page.set_viewport_size({'width': 390, 'height': 760})
+    _settle(page)
+    assert page.evaluate('scrollY') >= 800
+    page.close()
+
+    for width in (390, 1440):
+        page = browser.new_page(offline=True, viewport={'width': width, 'height': 844})
+        page.goto(portrait)
+        page.locator('img:visible').evaluate('el => el.decode()')
+        _settle(page)
+        # Follow the browser's own Tab order without scrolling the target.
+        pairs = page.locator('.pair:visible')
+        pairs.first.focus()
+        for i in range(pairs.count()):
+            if i:
+                page.keyboard.press('Tab')
+            assert pairs.nth(i).evaluate("""el => {
+                const rect = el.getBoundingClientRect();
+                return el === document.activeElement && rect.top >= -1 &&
+                       rect.bottom <= document.querySelector('footer').getBoundingClientRect().top+1;
+            }"""), (width, i, 'focus behind footer')
+        page.close()
+
+
+def _check_portrait(browser, folder, capture, url):
     # Unlocated lines have only a transcript. Follow explicit navigation
     # past the sticky footer, then return to an in-image translation.
     page = browser.new_page(offline=True, viewport={'width': 390, 'height': 844})
@@ -406,6 +482,10 @@ def _geometry(page, scale):
 
 def check_comic(browser, folder, capture):
     url, single, original, opened = _fixture(folder)
+    portrait = _portrait(folder)
+    _check_navigation(browser, url, portrait)
+    check_comic_type(browser, folder, capture)
+    check_comic_spread(browser, folder, capture)
     _check_single(browser, folder, capture, single, opened)
     _check_tap_edges(browser, folder, capture, url)
     _check_small_type(browser, folder, capture)
@@ -517,4 +597,4 @@ def check_comic(browser, folder, capture):
     assert not page.locator('button:visible, select:visible').count()
     capture(page, folder / 'comic-390-noscript.png')
     page.close()
-    _check_portrait(browser, folder, capture)
+    _check_portrait(browser, folder, capture, portrait)

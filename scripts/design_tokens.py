@@ -49,6 +49,7 @@ TOKENS = {
     "folio-line": "#d3c5b8",
     "folio-accent": "#b23719",
     "folio-width": "900px",
+    "folio-actions": "48rem",
     "folio-tracking": "0.22em",
     "folio-dot": "8px",
     "page": "700px",
