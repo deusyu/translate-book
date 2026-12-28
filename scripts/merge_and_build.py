@@ -33,7 +33,8 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
 from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE,
                                   _move_into_place, calibre_timeout)
 from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocConfigurationError, Terminated,
-                            TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree)
+                            TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree,
+                            skipped_pandoc_message)
 from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, is_remote_media_url,
                      load_stored_request, srcset_url_spans)
 from markdown_code import code_lines
@@ -1164,8 +1165,14 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None, *, 
     try:
         if check_pandoc_available(raise_on_error=configured):
             success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
-        if configured and not success:
-            raise ValueError("PYPANDOC_PANDOC did not produce HTML. Check the configured command and retry.")
+        if not success:
+            if configured:
+                raise ValueError("PYPANDOC_PANDOC did not produce HTML. Check the configured command and retry.")
+            # A candidate can pass the PATH check but fail to start or convert.
+            # Do not cache fallback HTML if another copy was skipped.
+            skipped = skipped_pandoc_message()
+            if skipped:
+                raise ValueError(skipped)
     except (TimedOut, ValueError) as e:
         if raise_on_pandoc_error:
             raise PandocConfigurationError(str(e)) from e

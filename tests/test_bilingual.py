@@ -1353,15 +1353,23 @@ class BuildTests(unittest.TestCase):
         program = root / "tools" / "pandoc"
         program.parent.mkdir()
         program.symlink_to(shutil.which("pandoc"))
-        for kind in ("link", "directory", "file"):
+        scripts = {
+            "missing_interpreter": "#!/no/such/interpreter\n",
+            "failed_probe": "#!/bin/sh\nexit 17\n",
+            "failed_conversion": '#!/bin/sh\n[ "$1" = "--version" ] || exit 17\n',
+        }
+        for kind in ("link", "directory", "file", *scripts):
             broken = root / kind / "pandoc"
             broken.parent.mkdir()
             if kind == "link":
                 broken.symlink_to("missing")
             elif kind == "directory":
                 broken.mkdir()
-            else:
+            elif kind == "file":
                 broken.write_bytes(b"not executable")
+            else:
+                broken.write_text(scripts[kind], encoding="utf-8")
+                broken.chmod(0o755)
             path = os.pathsep.join(("tools", str(broken.parent)))
             for bilingual_page in (False, True):
                 with self.subTest(kind=kind, bilingual=bilingual_page):

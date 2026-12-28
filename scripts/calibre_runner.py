@@ -385,6 +385,14 @@ def skipped_on_path(name):
     return None
 
 
+def skipped_pandoc_message():
+    """Explain how to select a skipped copy without ever running it automatically."""
+    skipped = skipped_on_path("pandoc")
+    if skipped:
+        return f"{skipped}. If you trust it, set PYPANDOC_PANDOC to that path"
+    return None
+
+
 def _pandoc_path(directories=None, *, raise_on_skipped=False):
     # Calling the binary ourselves also covers installations that bundle it
     # with pypandoc, without letting a wrapper launch unsupervised processes.
@@ -411,11 +419,10 @@ def _pandoc_path(directories=None, *, raise_on_skipped=False):
                 broken = broken or bundled
         # A broken installation must not hide a skipped executable. An ordinary
         # probe failure lets the build cache fallback HTML without formulas.
-        skipped = skipped_on_path("pandoc") if raise_on_skipped else None
+        skipped = skipped_pandoc_message() if raise_on_skipped else None
         if skipped:
             detail = f"{errors[0]}. " if errors else ""
-            raise PandocConfigurationError(
-                f"{detail}{skipped}. If you trust it, set PYPANDOC_PANDOC to that path")
+            raise PandocConfigurationError(detail + skipped)
     if not broken and errors:
         if configured:
             raise PandocConfigurationError(f"PYPANDOC_PANDOC={configured!r}: {errors[0]}") from errors[0]
