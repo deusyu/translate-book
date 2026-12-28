@@ -2,12 +2,12 @@
   "name": "translate-book",
   "owner": { "name": "deusyu" },
   "metadata": {
-    "description": "Translate whole books in EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown and other formats with parallel sub-agents"
+    "description": "Translate books in EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown and other formats with parallel subagents. Turn comics and manga from images or CBZ files into interactive HTML."
   },
   "plugins": [
     {
       "name": "translate-book",
-      "description": "Translate DRM-free books in EPUB, MOBI, AZW, AZW3, PRC, KEPUB, FB2, FBZ, LIT, LRF, PDF, DOCX, ODT, RTF, TXT or Markdown into any language using parallel sub-agents.",
+      "description": "Translate DRM-free books in EPUB, MOBI, AZW, AZW3, PRC, KEPUB, FB2, FBZ, LIT, LRF, PDF, DOCX, ODT, RTF, TXT or Markdown into any language using parallel subagents. Translate comics and manga from images, folders or CBZ files into an offline HTML reader. Tap a speech balloon to read its translation. Comics require Pillow and subagents that can read images.",
       "source": "./",
       "strict": false,
       "skills": ["./"],

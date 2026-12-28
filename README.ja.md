@@ -48,9 +48,29 @@ translate-book を使って cat.md を日本語に訳してください。
 
 このスキルを使うには、複数のサブエージェントを並列に起動できるエージェントが必要です。macOS、Linux、または Windows 上の WSL に [Python 3.9 以上、Pandoc、Calibre をインストール](docs/guide.ja.md#requirements)してください。翻訳にはお使いのエージェントで設定したモデルを使うため、利用料がかかる場合があります。
 
-画像 1 枚、画像フォルダー、または CBZ ファイルから[漫画を翻訳](docs/guide.ja.md#comics)して対話型 HTML に出力するには、Pillow と画像を読めるサブエージェントが必要です。
-
 [その他のインストール方法](docs/guide.ja.md#install) · [呼び出し方と最小テスト](docs/guide.ja.md#compatibility) · [出力ファイル](docs/guide.ja.md#outputs) · [トラブルシューティング](docs/guide.ja.md#troubleshooting)
+
+## 漫画を翻訳する
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="赤い傘の下で交わす二人の日本語のせりふが、吹き出しの中で縦書きの中国語に変わります。">
+  </picture>
+</a>
+</p>
+
+**[試し読み · 日本語から中国語へ](https://translate.dyu.sh/demo/comics/)**
+
+吹き出しをタップすると、その場に訳文が表示されます。もう一度タップすると原文に戻ります。
+
+[漫画の翻訳](docs/guide.ja.md#comics)には Pillow と画像を読み取れるサブエージェントが必要です。画像 1 枚、画像フォルダー、CBZ ファイルのいずれかを指定できます。
+
+> translate-book で chapter-1.cbz の漫画を日本語に翻訳してください。
+
+翻訳後はブラウザーで `book.html` を開くとオフラインで読めます。吹き出しをタップして訳文を見るには JavaScript を有効にしてください。
 
 ## 自作エージェントで使う
 

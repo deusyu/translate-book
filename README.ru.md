@@ -53,10 +53,30 @@ npx skills add deusyu/translate-book
 
 Для работы с навыком агент должен уметь запускать несколько субагентов параллельно. В macOS, Linux или WSL под Windows [установите Python 3.9 или новее, Pandoc и Calibre](docs/guide.md#requirements). Перевод выполняет ваш агент. За использование модели может взиматься плата.
 
-Чтобы [перевести комикс](docs/guide.md#comics) из одного изображения, папки со страницами или файла CBZ и получить интерактивный HTML, нужны Pillow и субагенты, умеющие читать изображения.
-
 Разделы руководства на английском языке<br>
 [Другие способы установки](docs/guide.md#install) · [Команды для разных агентов и минимальный тест](docs/guide.md#compatibility) · [Выходные файлы](docs/guide.md#outputs) · [Устранение неполадок](docs/guide.md#troubleshooting)
+
+## Перевод комиксов и манги
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="Двое под красным зонтом. На месте японских реплик появляется вертикальный текст на китайском.">
+  </picture>
+</a>
+</p>
+
+**[Открыть комикс · с японского на китайский](https://translate.dyu.sh/demo/comics/)**
+
+Нажмите на реплику, чтобы увидеть перевод на её месте. Нажмите ещё раз, чтобы вернуть оригинал.
+
+Чтобы [перевести комикс](docs/guide.md#comics) из одного изображения, папки со страницами или файла CBZ и получить интерактивный HTML, нужны Pillow и субагенты, умеющие читать изображения.
+
+> Переведи комикс chapter-1.cbz на русский с помощью translate-book.
+
+Откройте `book.html` в браузере, чтобы читать без интернета. Для переключения между оригиналом и переводом включите JavaScript.
 
 ## Как подключить своего агента через CLI
 

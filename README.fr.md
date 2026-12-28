@@ -53,9 +53,29 @@ Demandez la version bilingue dès la première conversion pour que l’outil rep
 
 Votre agent doit pouvoir lancer plusieurs sous-agents en parallèle. [Installez Python 3.9 ou une version ultérieure, Pandoc et Calibre](docs/guide.md#requirements) sous macOS, Linux ou WSL sous Windows. La traduction utilise le modèle de votre agent, ce qui peut entraîner des frais.
 
+[Autres méthodes d’installation](docs/guide.md#install) · [Commandes par agent et test rapide](docs/guide.md#compatibility) · [Fichiers produits](docs/guide.md#outputs) · [Dépannage](docs/guide.md#troubleshooting)
+
+## Traduire des BD et des mangas
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="Sous un parapluie rouge, deux répliques en japonais laissent place à leur traduction en chinois, écrite à la verticale.">
+  </picture>
+</a>
+</p>
+
+**[Essayer la liseuse de BD · du japonais vers le chinois](https://translate.dyu.sh/demo/comics/)**
+
+Touchez une bulle pour y lire la traduction. Touchez-la à nouveau pour retrouver le texte original.
+
 Pour [traduire une BD](docs/guide.md#comics) à partir d’une image, d’un dossier de pages ou d’un fichier CBZ et obtenir un fichier HTML interactif, utilisez Pillow et des sous-agents capables de lire les images.
 
-[Autres méthodes d’installation](docs/guide.md#install) · [Commandes par agent et test rapide](docs/guide.md#compatibility) · [Fichiers produits](docs/guide.md#outputs) · [Dépannage](docs/guide.md#troubleshooting)
+> Traduis la BD chapter-1.cbz en français avec translate-book.
+
+Ouvrez `book.html` dans votre navigateur pour lire hors ligne. Activez JavaScript pour passer de l’original à la traduction.
 
 ## Utiliser son propre agent
 

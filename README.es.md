@@ -53,9 +53,29 @@ Pide la versión bilingüe desde el primer momento para que el conversor pueda m
 
 La skill necesita un agente que pueda ejecutar varios subagentes en paralelo. [Instala Python 3.9 o posterior, Pandoc y Calibre](docs/guide.md#requirements) en macOS, Linux o, si usas Windows, en WSL. Tu agente se encarga de la traducción. El uso del modelo puede generar cargos.
 
+[Otras formas de instalación](docs/guide.md#install) · [Comandos por agente y prueba mínima](docs/guide.md#compatibility) · [Archivos de salida](docs/guide.md#outputs) · [Solución de problemas](docs/guide.md#troubleshooting)
+
+## Traducir cómics y manga
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="Dos personajes bajo un paraguas rojo. El diálogo en japonés se sustituye por la traducción al chino en vertical.">
+  </picture>
+</a>
+</p>
+
+**[Probar el lector de cómics · del japonés al chino](https://translate.dyu.sh/demo/comics/)**
+
+Toca un bocadillo para ver la traducción en su sitio. Vuelve a tocarlo para recuperar el original.
+
 Para [traducir cómics](docs/guide.md#comics) a partir de una imagen, una carpeta de páginas o un archivo CBZ y generar un HTML interactivo, necesitas Pillow y subagentes que puedan leer imágenes.
 
-[Otras formas de instalación](docs/guide.md#install) · [Comandos por agente y prueba mínima](docs/guide.md#compatibility) · [Archivos de salida](docs/guide.md#outputs) · [Solución de problemas](docs/guide.md#troubleshooting)
+> Traduce el cómic chapter-1.cbz al español con translate-book.
+
+Abre `book.html` en el navegador para leer sin conexión. Activa JavaScript para alternar entre el original y la traducción.
 
 ## Usar la CLI desde tu propio agente
 

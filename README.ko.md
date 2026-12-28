@@ -53,9 +53,29 @@ translate-book으로 watson.md를 영어에서 한국어로 번역해 주세요.
 
 이 스킬을 사용하려면 에이전트가 여러 하위 에이전트를 병렬로 실행할 수 있어야 합니다. macOS, Linux 또는 Windows의 WSL 환경에 [Python 3.9 이상, Pandoc, Calibre를 설치](docs/guide.md#requirements)하세요. 번역에는 에이전트에 설정된 모델을 사용하므로 사용료가 발생할 수 있습니다.
 
+[다른 설치 방법](docs/guide.md#install) · [에이전트별 실행 명령과 최소 테스트](docs/guide.md#compatibility) · [출력 파일](docs/guide.md#outputs) · [문제 해결](docs/guide.md#troubleshooting)
+
+## 만화 번역하기
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="빨간 우산 아래 두 사람의 일본어 대사가 말풍선 안에서 세로쓰기 중국어로 바뀝니다.">
+  </picture>
+</a>
+</p>
+
+**[만화 미리 읽기 · 일본어에서 중국어로](https://translate.dyu.sh/demo/comics/)**
+
+말풍선을 누르면 그 자리에 번역문이 나타납니다. 다시 누르면 원문으로 돌아갑니다.
+
 이미지 한 장, 이미지 폴더 또는 CBZ 파일의 [만화를 번역](docs/guide.md#comics)해 대화형 HTML로 읽으려면 Pillow와 이미지를 읽을 수 있는 하위 에이전트가 필요합니다.
 
-[다른 설치 방법](docs/guide.md#install) · [에이전트별 실행 명령과 최소 테스트](docs/guide.md#compatibility) · [출력 파일](docs/guide.md#outputs) · [문제 해결](docs/guide.md#troubleshooting)
+> translate-book으로 chapter-1.cbz에 있는 만화를 한국어로 번역해 줘.
+
+브라우저에서 `book.html`을 열면 오프라인에서도 읽을 수 있습니다. 말풍선을 눌러 번역을 보려면 JavaScript를 켜세요.
 
 ## 직접 만든 에이전트에서 사용하기
 
