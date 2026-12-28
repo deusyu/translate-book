@@ -29,6 +29,7 @@ import stat
 import unicodedata
 import urllib.parse
 from collections import Counter, namedtuple
+from html import unescape
 from html.parser import HTMLParser
 
 from manifest import (DOCX_SELECTION, EPUB_SELECTION, MARKDOWN_SELECTION, PDF_SELECTION, SELECTION_FORMATS, chunk_file_name,
@@ -43,8 +44,8 @@ if os.name == "nt":
              "On Windows, run it in WSL (Windows Subsystem for Linux).")
 
 
-from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert,
-                            parser_environment, run_pandoc, run_tree)
+from calibre_runner import (CalibreProblem, TimedOut, find_calibre_convert, find_on_path,
+                            parser_environment, run_pandoc, run_tree, skipped_on_path)
 
 
 PARSER_TIMEOUT = 3600
@@ -1801,8 +1802,8 @@ def prepare_calibre_html(html, *, protect_pre=False):
 
 
 def _pandoc_html_to_json(html):
-    """Read HTML text into a pandoc JSON AST string."""
-    return run_pandoc(["-f", "html", "-t", "json"], input_text=html, document=True).stdout
+    """Give the HTML reader only the document on stdin, without access to linked resources."""
+    return run_pandoc(["--sandbox", "-f", "html", "-t", "json"], input_text=html, document=True).stdout
 
 
 def _pandoc_json_to_markdown(json_text):
@@ -2413,6 +2414,59 @@ def srcset_url_spans(value):
             pos = comma + 1
 
 
+def _html_srcset_spans(value):
+    # HTMLParser has already decoded the reader's attributes. For raw Markdown
+    # HTML, keep offsets into the original attribute when a separator is escaped.
+    def separator(match):
+        raw = match[0]
+        return " " * len(raw) if unescape(raw) in (" ", "\t", "\n", "\r", "\f") else raw
+
+    spaced = re.sub(r"&(?:Tab;|NewLine;|#(?:[0-9]+|[xX][0-9a-fA-F]+);?)", separator, value)
+    return srcset_url_spans(spaced)
+
+
+def _image_target(target):
+    return target[1:-1] if target.startswith("<") and target.endswith(">") else target
+
+
+def _html_media_ref(value):
+    # Match HTMLParser's character reference decoding for attributes read by regex.
+    return unescape(value).lstrip()
+
+
+def is_remote_media_url(ref):
+    """Recognize network references without parsing or validating the host."""
+    # URL readers ignore ASCII tabs and line breaks even within a scheme.
+    # Strip them only for classification, never from a local filename.
+    ref = ref.replace("\t", "").replace("\n", "").replace("\r", "")
+    # Pandoc percent-encodes whitespace inside Markdown's <...>. Only skip
+    # leading padding for this check. Local file resolution uses the original.
+    ref = re.sub(r"^(?:\s|%20|%0[9aAdD])+", "", ref)
+    # Pandoc expands tabs in raw HTML to spaces. Only join those spaces
+    # for a network-style address, not a filename such as "ht tp:cover.png".
+    if " " in ref:
+        joined = ref.replace(" ", "")
+        if joined.startswith("//") or "://" in joined:
+            ref = joined
+    match = _URI_SCHEME_RE.match(ref)
+    if not match:
+        # Without a host, e.g. ///path, the reader must still check the path.
+        return bool(re.match(r"//[^/?#\s]", ref))
+    scheme = match.group().lower()
+    if scheme in ("file:", "data:"):
+        return False
+    return scheme in ("http:", "https:") or ref.startswith("//", match.end())
+
+
+def _is_local_media_path(ref):
+    # A space before "draft:cover.png" makes it a filename, but a padded
+    # network URL must never appear in missing-file diagnostics.
+    if _URI_SCHEME_RE.match(ref) or is_remote_media_url(ref):
+        return False
+    # ///path names no host, so it is an absolute path like /path.
+    return not ref.lstrip().lower().startswith(("#", "data:", "file:"))
+
+
 def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
     r"""Return Markdown content ready for chunking, with images moved under temp_dir/images/.
 
@@ -2474,13 +2528,24 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
             stored[candidate] = digest
         return f"images/{candidate}"
 
-    def localize(target):
+    def localize(target, *, html=False):
         nonlocal embedded_count
-        raw = target[1:-1] if target.startswith('<') and target.endswith('>') else target
+        # HTML ignores leading whitespace in a URL. Inside Markdown's <...>
+        # it is part of the filename. Classify before sharing a cached copy.
+        raw = target if html else _image_target(target)
+        data_uri = _DATA_URI_RE.match(raw)
+        if not data_uri:
+            url_like = not _is_local_media_path(_html_media_ref(raw) if html else raw)
+            if url_like and html:
+                return target
+            name = urllib.parse.unquote(raw)
+            # A Markdown basename like " file:cover.png" can look like a URL.
+            # Only try a space-prefixed filename beside the source, without a query.
+            if url_like and (not name[:1].isspace() or re.search(r"[/\\?\x00]", name)):
+                return target
         if raw in refs:
             return refs[raw]
         new_ref = target
-        data_uri = _DATA_URI_RE.match(raw)
         if data_uri:
             try:
                 data = base64.b64decode(data_uri.group(2))
@@ -2493,16 +2558,22 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
                 new_ref = store(f"embedded-{embedded_count:04d}{ext}", data)
             else:
                 print("Warning: could not decode an embedded data-URI image; left inline")
-        elif not _URI_SCHEME_RE.match(raw) and not raw.startswith('#'):
-            path = os.path.normpath(os.path.join(md_dir, urllib.parse.unquote(raw)))
+        else:
+            path = os.path.normpath(os.path.join(md_dir, name))
             src = os.path.realpath(path)
-            if not _is_within(src, md_root):
+            inside = _is_within(src, md_root)
+            if inside and os.path.isfile(src):
+                with open(src, 'rb') as f:
+                    new_ref = store(os.path.basename(path), f.read())
+                if url_like and assets is None:
+                    # The stored name is literal. In a URL, '#' starts a fragment.
+                    new_ref = urllib.parse.quote(new_ref, safe="/:")
+            elif url_like:
+                return target
+            elif not inside:
                 unresolved.add(raw)
                 print("Warning: image outside the Markdown file's directory, not copied, "
                       f"reference kept as-is: {raw}")
-            elif os.path.isfile(src):
-                with open(src, 'rb') as f:
-                    new_ref = store(os.path.basename(path), f.read())
             else:
                 unresolved.add(raw)
                 print(f"Warning: image not found next to the Markdown file, reference kept as-is: {raw}")
@@ -2513,9 +2584,9 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
         prefix, quote, value = match.groups()
         parts = [prefix, quote]
         pos = 0
-        for start, end in srcset_url_spans(value):
+        for start, end in _html_srcset_spans(value):
             raw = value[start:end]
-            ref = localize(raw)
+            ref = localize(raw, html=True)
             # Spaces in a srcset URL would start a descriptor.
             parts.extend((value[pos:start], urllib.parse.quote(ref) if ref != raw else raw))
             pos = end
@@ -2523,7 +2594,7 @@ def import_markdown(md_path, temp_dir, base_dir=None, *, assets=None):
 
     content = _MD_IMG_RE.sub(lambda m: m.group(1) + localize(m.group(2)), content)
     content = _HTML_MEDIA_RE.sub(
-        lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3))}{m.group(2)}", content
+        lambda m: f"{m.group(1)}{m.group(2)}{localize(m.group(3), html=True)}{m.group(2)}", content
     )
     content = _HTML_SRCSET_RE.sub(localize_srcset, content)
 
@@ -3149,15 +3220,16 @@ def _image_plan(text, spans, assets, *, pdf):
     kept = {}
     for start, end, category, _ in spans:
         piece = text[start:end]
-        refs = [m[2] for m in _MD_IMG_RE.finditer(piece)]
-        refs.extend(m[3] for m in _HTML_MEDIA_RE.finditer(piece))
+        refs = [_image_target(m[2]) for m in _MD_IMG_RE.finditer(piece)]
+        refs.extend(_html_media_ref(m[3]) for m in _HTML_MEDIA_RE.finditer(piece))
         for match in _HTML_SRCSET_RE.finditer(piece):
             value = match[3]
-            refs.extend(urllib.parse.unquote(value[a:b]) for a, b in srcset_url_spans(value))
+            refs.extend(urllib.parse.unquote(_html_media_ref(value[a:b])).lstrip()
+                        for a, b in _html_srcset_spans(value))
         for ref in refs:
             name = ref.removeprefix("images/")
             if not ref.startswith("images/") or name not in assets:
-                if pdf and not (_URI_SCHEME_RE.match(ref) or ref.startswith("#")):
+                if pdf and _is_local_media_path(ref):
                     raise ValueError(f"Missing local image in preserved PDF section: {ref}")
                 continue
             if category == "cover":
@@ -3911,6 +3983,15 @@ def _output_tail(result, lines=20):
     return "\n".join(parts)
 
 
+def _parser_not_found(parser):
+    program = PARSERS[parser]
+    skipped = skipped_on_path(program)
+    if skipped:
+        return (f"{program} not used: {skipped}. Put the absolute path of its directory on PATH and run "
+                "from another directory, or set parser to null")
+    return f"{program} not found; install {parser} or set parser to null"
+
+
 def run_parser(parser, input_pdf, temp_dir):
     """Run a layout-aware parser on the PDF; return (Markdown file, parsed dir) or (None, None).
 
@@ -3921,9 +4002,9 @@ def run_parser(parser, input_pdf, temp_dir):
     nor changed. On failure the directory is removed here. Exactly one
     Markdown file must come out, a regular file inside parsed/.
     """
-    executable = shutil.which(PARSERS[parser])
+    executable = find_on_path(PARSERS[parser])
     if not executable:
-        print(f"Error: {PARSERS[parser]} not found; install {parser} or set parser to null")
+        print(f"Error: {_parser_not_found(parser)}")
         return None, None
     path = os.path.join(temp_dir, PARSED_DIR)
     try:
@@ -4064,9 +4145,9 @@ def main():
         print(f"Error: {flag} only cleans Calibre output; it does not apply to Markdown input "
               f"or parser output.")
         sys.exit(1)
-    if parser_name and not selective_pdf and not shutil.which(PARSERS[parser_name]) and not os.path.exists(
+    if parser_name and not selective_pdf and not find_on_path(PARSERS[parser_name]) and not os.path.exists(
             os.path.join(build_temp_dir(input_file, request["temp_root"]), "input.md")):
-        print(f"Error: {PARSERS[parser_name]} not found; install {parser_name} or set parser to null")
+        print(f"Error: {_parser_not_found(parser_name)}")
         sys.exit(1)
     # Outside PDF a standalone number may well be a chapter or verse.
     detect_page_numbers = args.detect_page_numbers or file_ext == '.pdf'

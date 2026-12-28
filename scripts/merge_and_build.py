@@ -22,7 +22,7 @@ import html as _html_lib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from bilingual import load_record, pair_book, strip_book
 from figure_text import figure_block_ranges, figure_blocks, figure_text_error, resolve_ref, without_figure_blocks
@@ -32,10 +32,11 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
                       read_output_text, validate_for_merge)
 from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE,
                                   _move_into_place, calibre_timeout)
-from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, Terminated, TimedOut, find_calibre_convert,
-                            publisher_environment, run_pandoc, run_tree)
-from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, load_stored_request,
-                     srcset_url_spans)
+from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocAttempt, PandocConfigurationError, Terminated,
+                            TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree,
+                            skipped_pandoc_message)
+from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, is_remote_media_url,
+                     load_stored_request, srcset_url_spans)
 from markdown_code import code_lines
 
 if os.name == "nt":
@@ -713,10 +714,10 @@ class _MathWarnings:
             pos = found + len(marker)
 
 
-def check_pandoc_available(*, raise_on_error=False):
-    """Allow ordinary HTML to fall back, but distinguish probe failures for bilingual builds."""
+def check_pandoc_available(*, raise_on_error=False, attempt=None):
+    """Allow ordinary HTML to fall back unless the configured command was rejected."""
     try:
-        run_pandoc(['--version'])
+        run_pandoc(['--version'], attempt=attempt)
         return True
     except FileNotFoundError:
         return False
@@ -731,7 +732,7 @@ def check_pandoc_available(*, raise_on_error=False):
             said = ((e.stderr or '').strip() or (e.stdout or '').strip()).splitlines()
             if said:
                 why += f" {said[-1]}"
-        if raise_on_error:
+        if raise_on_error or isinstance(e, PandocConfigurationError):
             raise ValueError(why) from e
         print(why)
         return False
@@ -750,7 +751,7 @@ def _publish_staged(stage, name, output_file):
     _move_into_place(stage, name, output_file)
 
 
-def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=None):
+def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=None, *, attempt=None):
     """Convert markdown to HTML using pandoc"""
     options = [
         '--standalone',
@@ -774,7 +775,7 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=Non
             name = os.path.basename(html_file)
             source = md_file if markdown_input is None else '-'
             cmd = [source, '-o', os.path.join(stage.path, name), *options]
-            run_pandoc(cmd, input_text=markdown_input, on_stderr=warnings.feed)
+            run_pandoc(cmd, input_text=markdown_input, on_stderr=warnings.feed, attempt=attempt)
             _publish_staged(stage, name, html_file)
         finally:
             stage.remove()
@@ -1112,7 +1113,7 @@ def _figure_manuscript(temp_dir, merged, tables):
     return manuscript(prepared)
 
 
-def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
+def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None, *, raise_on_pandoc_error=False):
     """Convert output.md to HTML with templates"""
     print("=== Converting markdown to HTML ===")
 
@@ -1157,10 +1158,29 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None):
         print(f"Cannot prepare figure labels: {e}")
         return False
 
-    # The fallback renderers cannot preserve Pandoc figure blocks.
+    # Only automatic discovery allows a fallback renderer. A failed override
+    # must not leave lower-fidelity HTML that a corrected build would reuse.
+    configured = bool(os.environ.get("PYPANDOC_PANDOC"))
     success = False
-    if check_pandoc_available():
-        success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
+    try:
+        attempt = PandocAttempt()
+        if check_pandoc_available(raise_on_error=configured, attempt=attempt):
+            success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'],
+                                          markdown_input, attempt=attempt)
+        if not success:
+            if configured:
+                raise ValueError("PYPANDOC_PANDOC did not produce HTML. Check the configured command and retry.")
+            # A candidate can pass the PATH check but fail to start or convert.
+            # Do not cache fallback HTML if another copy was skipped.
+            skipped = skipped_pandoc_message(attempt)
+            if skipped:
+                raise ValueError(skipped)
+    except (TimedOut, ValueError) as e:
+        if raise_on_pandoc_error:
+            raise PandocConfigurationError(str(e)) from e
+        print(f"Error: {e}")
+        return False
+    # The fallback renderers cannot preserve Pandoc figure blocks.
     if markdown_input is not None and not success:
         print("Error: a working Pandoc is required for figure labels.")
         return False
@@ -2119,7 +2139,8 @@ def generate_format(html_file, temp_dir, output_ext, lang_attr, cover=None, cali
         print(f"Cannot make {output_ext}: could not create a staging directory: {e}")
         return FORMAT_FAILED
     try:
-        cmd = ["python3", publish_script, html_file, "-o", os.path.join(stage.path, name),
+        # The filtered PATH may no longer contain the Python that started this build.
+        cmd = [sys.executable, publish_script, html_file, "-o", os.path.join(stage.path, name),
                "--lang", lang_attr, "--calibre", calibre_path, "--timeout", str(timeout)]
         if cover:
             cmd.extend(["--cover", cover])
@@ -2566,37 +2587,152 @@ def export_named_aliases(temp_dir, export_name, bilingual=False):
     return copied
 
 
+# href loads a resource on these tags. On <a> and in MathML it only names a page to visit.
+_LOADING_HREF_TAGS = frozenset((
+    "base", "link", "script", "image", "use", "feimage", "pattern", "lineargradient", "radialgradient",
+    "textpath", "mpath"))
+# SVG accepts these CSS properties as attributes.
+_CSS_ATTRIBUTES = frozenset((
+    "style", "fill", "stroke", "filter", "mask", "clip-path", "cursor", "marker", "marker-start",
+    "marker-mid", "marker-end"))
+# Consume comments and strings whole so their contents cannot start a URL or close a function.
+# Match runs of ordinary characters together, even for large inline images.
+_CSS_TOKEN_RE = re.compile(
+    r'''/\*.*?(?:\*/|\Z)|'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*"'''
+    r'''|\burl\(\s*([^\s"')\\]*(?:\\.[^\s"')\\]*)*)'''  # Escaped quotes and ')' belong to the URL.
+    r'''|\bimage-set\(|\bvar\(|@import\b|@namespace\b|[(),;]''',
+    re.IGNORECASE | re.DOTALL)
+# <meta http-equiv="refresh" content="0; url=...">, where "url=" and the quotes are optional.
+_REFRESH_RE = re.compile(r'''\s*[\d.]+(?:\s*[;,]|\s)\s*(?:url\s*=\s*)?["']?([^"']+)''', re.IGNORECASE)
+
+
 class _ReaderMedia(HTMLParser):
-    """Collect reader dependencies without changing the bilingual image pairing rules."""
+    """Collect reader dependencies without changing the bilingual image pairing rules.
+
+    Only images and embeds are copied. Other resources that HTML or CSS loads
+    count for the remote warning only. Requests made by scripts are not visible here.
+    """
 
     def __init__(self):
         super().__init__()
         self.refs = []
+        self.remote = False
+        self.frames = []
+        self._css = None
+
+    def _record(self, src, *, copy_local=False):
+        if is_remote_media_url(src):
+            self.remote = True
+        elif copy_local and src.lstrip()[:5].lower() != "data:":
+            self.refs.append(src)
+
+    def _record_css(self, css):
+        # Track whether a comma at each depth can introduce an image-set
+        # candidate. Only var() in a candidate position inherits this rule.
+        image_lists = [False]
+        namespace = False
+        expect_url = False
+        for match in _CSS_TOKEN_RE.finditer(css):
+            token = match[0]
+            if token.startswith("/*"):
+                continue
+            if token.startswith(('"', "'")):
+                if expect_url:
+                    self._record(token[1:-1])
+                expect_url = False
+                continue
+            token = "url(" if match[1] else token.rstrip().lower()
+            # A namespace URL is only a name.
+            if namespace or token == "@namespace":
+                namespace = token != ";"
+                continue
+            if match[1]:  # Unquoted url(...)
+                self._record(match[1])
+            if token.endswith("("):
+                image_lists.append(token == "image-set("
+                                   or token == "var(" and expect_url and image_lists[-1])
+            elif token == ")" and len(image_lists) > 1:
+                image_lists.pop()
+            expect_url = (token in ("@import", "url(", "image-set(")
+                          or token == "," and image_lists[-1])
 
     def handle_starttag(self, tag, attrs):
-        if tag not in ("img", "source", "embed"):
-            return
+        if tag == "style":
+            self._css = []
         attrs = dict(attrs)
-        if tag in ("img", "embed") and attrs.get("src"):
-            self.refs.append(attrs["src"])
-        if tag in ("img", "source") and attrs.get("srcset"):
-            value = attrs["srcset"]
-            self.refs.extend(value[a:b] for a, b in srcset_url_spans(value))
+        # A canonical URL identifies the page. A mixed rel can still load a resource.
+        canonical = tag == "link" and (attrs.get("rel") or "").strip().lower() == "canonical"
+        if tag == "meta" and (attrs.get("http-equiv") or "").strip().lower() == "refresh":
+            target = _REFRESH_RE.match(attrs.get("content") or "")
+            if target:
+                self._record(target[1])
+        for name, value in attrs.items():
+            if not value:
+                continue
+            if name == "src":
+                self._record(value, copy_local=tag in ("img", "embed"))
+            elif name in ("srcset", "imagesrcset"):
+                for a, b in srcset_url_spans(value):
+                    self._record(value[a:b], copy_local=name == "srcset" and tag in ("img", "source"))
+            elif (name in ("poster", "background") or name == "data" and tag == "object"
+                    or name in ("href", "xlink:href") and tag in _LOADING_HREF_TAGS and not canonical):
+                self._record(value)
+            elif name == "srcdoc" and tag == "iframe":
+                self.frames.append(value)
+            elif name in _CSS_ATTRIBUTES:
+                self._record_css(value)
+
+    def handle_data(self, data):
+        # The text of one <style> can arrive in pieces.
+        if self._css is not None:
+            self._css.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "style" and self._css is not None:
+            self._record_css("".join(self._css))
+            self._css = None
+
+    def close(self):
+        super().close()
+        # Python 3.9 keeps the text of an unclosed <style> here instead of passing it on.
+        self.handle_data(self.rawdata)
+        self.handle_endtag("style")
 
 
-def _page_images(root, page):
+class _FrameMedia(_ReaderMedia):
+    def parse_marked_section(self, i, report=1):
+        # Older HTMLParser versions raise on unknown <![...]> declarations.
+        # Treat just that declaration as a comment and scan the rest of srcdoc.
+        try:
+            return super().parse_marked_section(i, report)
+        except (AssertionError, NotImplementedError):
+            return self.parse_bogus_comment(i)
+
+
+def _page_images(root, page, copy_name):
     """Find the local media used by this reader, including the bilingual source."""
     parser = _ReaderMedia()
     parser.feed(page.read_text(encoding="utf-8"))
     parser.close()
     for src in parser.refs:
-        url = urlsplit(src.strip())
-        if url.scheme in ("data", "http", "https") or (not url.scheme and url.netloc):
-            continue
         relative = resolve_ref(root, src)
         if not relative or not (root / relative).is_file():
             raise ValueError(f"missing or unsafe local media {src!r} in {page.name}")
         yield Path(relative)
+    # An iframe can hold a whole page in an attribute, with more iframes inside.
+    remote, frames = parser.remote, parser.frames
+    while frames and not remote:
+        parser = _FrameMedia()
+        try:
+            parser.feed(frames.pop())
+            parser.close()
+        except (AssertionError, NotImplementedError):
+            # Older Pythons raise these at a malformed <![...]. It must not stop the export.
+            pass
+        remote = parser.remote
+        frames += parser.frames
+    if remote:
+        print(f"Warning: {copy_name!r} references remote media. Opening it may contact external sites.")
 
 
 def export_folder(temp_dir, export_name, results):
@@ -2611,7 +2747,7 @@ def export_folder(temp_dir, export_name, results):
         source = root / name
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"missing or unsafe export source: {source}")
-    images = {path for page in pages for path in _page_images(root, root / page)}
+    images = {path for page in pages for path in _page_images(root, root / page, names[page])}
 
     # Stage on the same filesystem. A failed copy or interrupt only leaves the
     # temporary directory to clean up, and never consumes an edition number.
@@ -2938,7 +3074,13 @@ def main():
         sys.exit(1)
 
     # Step 5: Convert to HTML
-    if not convert_md_to_html(temp_dir, title, lang_cfg, author, overlay=overlay):
+    try:
+        made = convert_md_to_html(temp_dir, title, lang_cfg, author, overlay=overlay,
+                                  raise_on_pandoc_error=bilingual)
+    except PandocConfigurationError as e:
+        print(f"{BILINGUAL_PAGE}: FAILED ({e})")
+        sys.exit(EXIT_FORMATS_FAILED)
+    if not made:
         sys.exit(1)
 
     # Step 6: Add TOC

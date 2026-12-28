@@ -33,7 +33,7 @@ import merge_and_build  # noqa: E402
 
 class ConvertWithPandocTests(unittest.TestCase):
     @staticmethod
-    def make_html(cmd, *, on_stderr, input_text=None):
+    def make_html(cmd, *, on_stderr, input_text=None, attempt=None):
         Path(cmd[cmd.index("-o") + 1]).write_text("<p>test</p>")
 
     def test_renders_tex_math_as_mathml(self):
@@ -54,7 +54,7 @@ class ConvertWithPandocTests(unittest.TestCase):
             "[WARNING] Could not convert TeX math a & b, rendering as TeX:\n  a & b\n    ^\n  unexpected '&'\n"
             "[WARNING] Could not convert TeX math x \\quad \\\\, rendering as TeX:\n  unexpected control sequence \\\\\n"
         )
-        def emit(cmd, *, on_stderr, input_text=None):
+        def emit(cmd, *, on_stderr, input_text=None, attempt=None):
             self.make_html(cmd, on_stderr=on_stderr)
             for byte in stderr.encode("utf-8"):
                 on_stderr(bytes([byte]))
@@ -151,6 +151,32 @@ class GenerateFormatTests(unittest.TestCase):
         Path(cmd[4]).write_bytes(b"new epub")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    @process_guard.needs("pandoc")
+    def test_publisher_keeps_the_build_interpreter_after_path_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            book = root / "book_temp"
+            book.mkdir()
+            (book / "config.txt").write_bytes(b"output_lang=zh\n")
+            for name in ("chunk0001.md", "output_chunk0001.md"):
+                (book / name).write_bytes(b"Body\n")
+            # Removing the relative venv leaves an incompatible python3 first on PATH.
+            venv = root / ".venv/bin"
+            venv.mkdir(parents=True)
+            (venv / "python3").symlink_to(sys.executable)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "python3").write_bytes(b"#!/bin/sh\nexit 42\n")
+            (tools / "ebook-convert").write_bytes(
+                b'#!/bin/sh\n[ "$1" = --version ] && exit 0\nprintf converted > "$2"\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            result = process_guard.run_script("merge_and_build.py", "--temp-dir", book,
+                                              cwd=root, path_dirs=[".venv/bin", tools])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for ext in merge_and_build.FORMAT_EXTS:
+                self.assertEqual((book / ("book" + ext)).read_bytes(), b"converted")
+
     def test_skips_when_output_is_up_to_date(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             html_file = os.path.join(temp_dir, "book_doc.html")
@@ -192,7 +218,7 @@ class GenerateFormatTests(unittest.TestCase):
             self.assertEqual(result, merge_and_build.FORMAT_OK)
             run_mock.assert_called_once()
             cmd = run_mock.call_args.args[0]
-            self.assertEqual(cmd[0], "python3")
+            self.assertEqual(cmd[0], sys.executable)
             self.assertEqual(cmd[2], html_file)
             staged = Path(cmd[4])
             self.assertEqual(staged.name, "book.epub")
@@ -512,15 +538,203 @@ class ExportFolderMediaTests(unittest.TestCase):
 
     def test_remote_srcset_without_src_needs_no_local_image(self):
         self.page.write_bytes(b'<img srcset="https://example.org/a.png 1x, //example.org/b.png 2x">')
-        folder = merge_and_build.export_folder(self.root, None, {})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual(out.getvalue().count("Warning: 'book.html' references remote media"), 1)
+        self.assertNotIn("example.org", out.getvalue())
         self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
         self.assertFalse((folder / "images").exists())
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(merge_and_build.delete_outputs(folder))
         self.assertTrue((folder / "book.html").is_file())
 
+    @process_guard.needs("pandoc")
+    def test_pandoc_encoded_padding_does_not_turn_remote_images_into_missing_files(self):
+        for prefix in ("https://", "//", "ftp://"):
+            with self.subTest(prefix=prefix):
+                md = f"![Cover](<  {prefix}cdn.example/image.png?private>)\n"
+                result = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=md)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.page.write_text(result.stdout, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertIn("references remote media", out.getvalue())
+                self.assertNotIn("cdn.example", out.getvalue())
+                self.assertNotIn("private", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    @process_guard.needs("pandoc")
+    def test_remote_media_still_warns_when_pandoc_expands_raw_html_tabs(self):
+        for tag in ('<img src="ht\ttps://cdn.example/image.png?private">',
+                    '<audio src="//\tcdn.example/song.mp3?private"></audio>'):
+            with self.subTest(tag=tag):
+                page = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=tag)
+                self.assertEqual(page.returncode, 0, page.stderr)
+                self.page.write_text(page.stdout, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().count("references remote media"), 1)
+                self.assertNotIn("cdn.example", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    def test_remote_media_warning_identifies_only_the_affected_page(self):
+        self.page.write_bytes(b'<img src="data:image/png;base64,AAAA"><img src="images/map.png">')
+        (self.root / "images/map.png").write_bytes(b"map")
+        (self.root / "book_bilingual.html").write_bytes(b'<embed src="//example.org/doc.pdf?private">')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            merge_and_build.export_folder(self.root, "Alice", {"book_bilingual.html": merge_and_build.FORMAT_OK})
+        self.assertIn("Warning: 'Alice_bilingual.html' references remote media", out.getvalue())
+        self.assertNotIn("Warning: 'Alice.html'", out.getvalue())
+        self.assertNotIn("example.org", out.getvalue())
+
+    def test_remote_audio_and_video_warn_once_per_page_without_urls(self):
+        # Pandoc emits audio and video for Markdown images ending in .mp3 and .mp4.
+        tags = ('<audio src="https://example.org/song.mp3?private" controls></audio>',
+                '<video src="//example.org/clip.mp4" controls></video>',
+                '<video poster="https://example.org/frame.png"></video>',
+                '<audio><source src="http://example.org/song.ogg"></audio>',
+                '<video><track src="//example.org/captions.vtt"></video>')
+        for html in (*tags, ''.join(tags) + '<img src="//example.org/map.png">'):
+            with self.subTest(html=html), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(html, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().count("Warning: 'book.html' references remote media"), 1)
+                self.assertNotIn("example.org", out.getvalue())
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    def test_tabs_and_line_breaks_in_remote_urls_kept_in_the_page_only(self):
+        tags = ('<img src="//\ncdn.example/image.png?private">',
+                '<img srcset="&#13;ftp://cdn.example/image.png?private 2x">',
+                '<embed src="ht\ttps://cdn.example/doc.pdf?private">',
+                '<audio src="ht&#9;tps://cdn.example/song.mp3?private"></audio>',
+                '<video><track src="https&#13;://cdn.example/text.vtt?private"></video>')
+        for tag in (*tags, ''.join(tags)):
+            with self.subTest(tag=tag), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(tag, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, None, {})
+                self.assertEqual(out.getvalue().splitlines(),
+                                 ["Warning: 'book.html' references remote media. Opening it may contact external sites."])
+                self.assertEqual((folder / "book.html").read_bytes(), self.page.read_bytes())
+
+    def test_malformed_media_in_warning_only_attributes_never_blocks_export(self):
+        tags = ('<audio src="https://[cdn.invalid/one.mp3?private"></audio>',
+                '<video src="https://[HOST]/movie.mp4"></video>',
+                '<video poster="//[cdn.invalid/poster.png"><source src="//[cdn.invalid/clip"></video>')
+        for tag in tags:
+            with self.subTest(tag=tag), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.page.write_text(tag, encoding="utf-8")
+                folder = merge_and_build.export_folder(self.root, "Read", {})
+                self.assertEqual(out.getvalue().splitlines(),
+                                 ["Warning: 'Read.html' references remote media. Opening it may contact external sites."])
+                self.assertEqual((folder / "Read.html").read_bytes(), self.page.read_bytes())
+
+    def export(self, html):
+        self.page.write_text(html, encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertEqual((folder / "book.html").read_text(encoding="utf-8"), html)
+        self.assertFalse((folder / "images").exists())
+        return out.getvalue().splitlines()
+
+    def test_everything_html_and_css_load_from_elsewhere_warns(self):
+        url = "https://cdn.example/x?private"
+        for html in (f'<iframe src="{url}"></iframe>',
+                     f'<object data="{url}"></object>',
+                     f'<script src="{url}"></script>',
+                     f'<link rel="stylesheet" href="{url}">',
+                     f'<link rel="canonical stylesheet" href="{url}">',
+                     f'<link rel="preload" as="image" imagesrcset="{url} 2x">',
+                     '<base href="//cdn.example/">',
+                     f'<input type="image" src="{url}">',
+                     f'<table background="{url}"></table>',
+                     f'<svg><image href="{url}"/></svg>',
+                     f'<svg><image xlink:href="{url}"/></svg>',
+                     f'<svg><use href="{url}#mark"/></svg>',
+                     f'<svg><filter id="f"><feImage href="{url}"/></filter></svg>',
+                     f'<svg><rect fill="url({url}#paint)"/></svg>',
+                     f'<p style="background: URL( {url} )">x</p>',
+                     f'<p style="background: url(&quot;{url}&quot;)">x</p>',
+                     f"<p style=\"color: red; background: none, url('{url}')\">x</p>",
+                     f'<style>p {{ background: url("//cdn.example/x") }}</style>',
+                     f'<style>@import "{url}";</style>',
+                     f'<style>@import /* screen */ "{url}";</style>',
+                     f'<style>/* @namespace */ p {{ background: url({url}) }}</style>',
+                     f"<style>@import url({url});</style>",
+                     f'<style>a > b {{ content: "</" }} p {{ background: url({url}) }}</style>',
+                     f"<style>p {{ background: url({url}) }}",
+                     f'<style>p {{ background: image-set("a.png" 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: image-set(var(--cover, "{url}") 1x) }}</style>',
+                     f'<style>p {{ background: image-set("a.png", var(--b, var(--c, /* cover */ "{url}")) 2x) }}</style>',
+                     f'<style>p {{ background: image-set(url("a(1).png") 1x, "{url}" 2x) }}</style>',
+                     fr"<style>p {{ background-image: url(kid\'s.png), url('{url}') }}</style>",
+                     fr'<style>p {{ background: image-set(url(a\).png) 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: image-set(linear-gradient(rgb(0,0,0),white) 1x, "{url}" 2x) }}</style>',
+                     f'<style>p {{ background: -webkit-image-set("a(1).png" type("image/png"), \'{url}\' 2x) }}</style>',
+                     f'<p style="background: image-set(url(a.png) 1x, &quot;{url}&quot; 2x)">x</p>',
+                     f'<meta http-equiv="refresh" content="0; url={url}">',
+                     f'<META HTTP-EQUIV=" Refresh " CONTENT="3,URL = \'{url}\'">',
+                     f'<meta http-equiv="refresh" content="1.5 {url}">',
+                     f"<iframe srcdoc='<img src=\"{url}\">'></iframe>",
+                     f'<iframe srcdoc="&lt;p style=&quot;background: url({url})&quot;&gt;x"></iframe>',
+                     f"<iframe srcdoc='<iframe srcdoc=\"&lt;img src={url}&gt;\"></iframe>'></iframe>",
+                     f'<iframe srcdoc="<img src={url}><![x]>"></iframe>',
+                     f'<iframe srcdoc="&lt;![x]&gt;&lt;img src=&quot;{url}&quot;&gt;"></iframe>',
+                     f'<iframe srcdoc="<img src={url}>"></iframe><iframe srcdoc="<![x]>"></iframe>'):
+            with self.subTest(html=html):
+                self.assertEqual(self.export(html), [
+                    "Warning: 'book.html' references remote media. Opening it may contact external sites."])
+
+    def test_links_names_text_and_local_resources_do_not_warn_or_block(self):
+        url = "https://cdn.example/x"
+        for html in (f'<a href="{url}" title="url({url})">url({url})</a><area href="{url}">',
+                     f'<link rel=" Canonical " href="{url}">',
+                     f'<svg><a xlink:href="{url}"><text>x</text></a></svg>',
+                     f'<html xmlns="http://www.w3.org/1999/xhtml"><blockquote cite="{url}">x</blockquote>',
+                     f'<math xmlns="http://www.w3.org/1998/Math/MathML"><mi href="{url}">x</mi></math>',
+                     f'<pre><code>&lt;iframe src="{url}"&gt; @import "{url}"; url({url})</code></pre>',
+                     f'<style>p {{ color: red }}</style><p>url({url})</p>',
+                     f'<style>/* p {{ background: url({url}) }} */</style>',
+                     f'<style>/* image-set("{url}" 1x) */</style>',
+                     f'<style>/* image-set(var(--cover, "{url}") 1x) */</style>',
+                     f'<style>p::after {{ content: var(--label, "{url}") }}</style>',
+                     f'<style>p {{ background: image-set(var(--cover, "a.png") type(var(--mime, "{url}"))) }}</style>',
+                     f'<style>p::after {{ content: "url({url})" }}</style>',
+                     fr'<style>p::after {{ content: "\"url({url})\"" }}</style>',
+                     f'<style>p::after {{ content: \'image-set("{url}" 1x)\' }}</style>',
+                     f'<style>@namespace svg url({url}); a::after {{ content: "{url}" }}</style>',
+                     f'<script>const css = "url({url})";</script>',
+                     f'<style>p {{ background: image-set("a.png" 1x) }} a::after {{ content: "{url}" }}</style>',
+                     fr"<style>p {{ background: url(kid\'s.png) }} a::after {{ content: '{url}' }}</style>",
+                     f'<meta name="source" content="0; url={url}"><meta http-equiv="refresh" content="30">',
+                     '<meta http-equiv="refresh"><meta http-equiv="refresh" content="0; url=#end">',
+                     f"<iframe srcdoc='<a href=\"{url}\">x</a><img src=\"missing.png\">'></iframe>",
+                     f'<p srcdoc="<img src={url}>">x</p><iframe srcdoc></iframe>',
+                     '<iframe srcdoc="<![x]>"></iframe>',
+                     '<p style="background: url(missing.png)">x</p>',
+                     "<p style=\"background: url(&quot;data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"
+                     "&quot;)\">x</p>",
+                     '<svg><use href="#mark"/><rect fill="url(#paint)"/></svg>',
+                     '<iframe src="missing.html"></iframe><object data="../missing.pdf"></object>'
+                     '<link rel="stylesheet" href="missing.css"><script src="missing.js"></script>'):
+            with self.subTest(html=html):
+                self.assertEqual(self.export(html), [])
+
+    def test_local_and_inline_audio_and_video_do_not_add_export_dependencies(self):
+        (self.root / "images/frame.png").write_bytes(b"frame")
+        self.page.write_bytes(b'<video poster="images/frame.png" src="clip.mp4">'
+                              b'<source src="clip.webm"><track src="captions.vtt"></video>'
+                              b'<audio src="data:audio/ogg;base64,AAAA"></audio>')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            folder = merge_and_build.export_folder(self.root, None, {})
+        self.assertNotIn("remote media", out.getvalue())
+        self.assertFalse((folder / "images").exists())
+
     def test_missing_or_unsafe_media_prevents_publication(self):
         for tag in ('<embed src="images/%2e%2e/book.html">',
+                    '<img src="file:///tmp/image.png">',
+                    '<img src="///tmp/image.png">',
+                    '<img src="%20file:///tmp/image.png">',
+                    '<img src="images/%20https://example.org/local.png">',
                     '<img src="https://example.org/a.png" srcset="images/missing.png 2x">',
                     '<picture><source srcset="images/../book.html"><img src="data:,ok"></picture>'):
             with self.subTest(tag=tag):
@@ -771,6 +985,42 @@ class OutputsRecordTests(unittest.TestCase):
 
         run_mock.assert_not_called()
         self.assertIsNone(_recorded(self.temp_dir))
+
+    def test_rejected_pandoc_override_never_caches_fallback_html(self):
+        (self.temp_dir / "output.md").write_bytes(b"Math: $x^2$\n")
+        with process_guard.library_processes("pandoc"):
+            os.environ["PATH"] = ".:tools"
+            for value in ("./tools/pandoc", "pandoc"):
+                with self.subTest(value=value), contextlib.redirect_stdout(io.StringIO()) as out:
+                    os.environ["PYPANDOC_PANDOC"] = value
+                    made = merge_and_build.convert_md_to_html(
+                        str(self.temp_dir), "Test", merge_and_build.get_lang_config("en"))
+                    self.assertFalse(made, out.getvalue())
+                    self.assertIn("PYPANDOC_PANDOC", out.getvalue())
+                    self.assertIn("absolute path", out.getvalue())
+                    self.assertFalse(list(self.temp_dir.glob("*.html")))
+                    self.assertIsNone(_recorded(self.temp_dir))
+
+    @process_guard.needs("pandoc")
+    def test_pandoc_in_a_skipped_place_stops_the_build_until_it_is_configured(self):
+        (self.temp_dir / "output.md").write_bytes(b"Math: $x^2$\n")
+        pandoc = shutil.which("pandoc")
+        with process_guard.library_processes("pandoc"), mock.patch.dict(sys.modules, {"pypandoc": None}):
+            Path("tools").mkdir()
+            Path("tools/pandoc").symlink_to(pandoc)
+            skipped = str(Path.cwd() / "tools/pandoc")
+            os.environ["PATH"] = "tools"
+            for configured in ("", skipped):
+                os.environ["PYPANDOC_PANDOC"] = configured
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    made = merge_and_build.convert_md_to_html(
+                        str(self.temp_dir), "Test", merge_and_build.get_lang_config("en"))
+                self.assertEqual(made, bool(configured), out.getvalue())
+                if not configured:
+                    self.assertIn(f"{skipped} was skipped", out.getvalue())
+                    self.assertFalse(list(self.temp_dir.glob("*.html")))
+                    self.assertIsNone(_recorded(self.temp_dir))
+        self.assertIn("<math", (self.temp_dir / "book.html").read_text(encoding="utf-8"))
 
     def test_html_is_recorded_once_it_is_made_and_not_when_the_step_fails(self):
         (self.temp_dir / "output.md").write_text("# One\n\nText.\n", encoding="utf-8")
@@ -3227,8 +3477,9 @@ class NameFilesTests(unittest.TestCase):
     def build(self, *args, out=None):
         calls = {}
 
-        def html(temp_dir, title, lang_cfg, author, overlay=None):
+        def html(temp_dir, title, lang_cfg, author, overlay=None, *, raise_on_pandoc_error=False):
             self.assertIsNone(overlay)
+            self.assertFalse(raise_on_pandoc_error)
             calls.update(title=title, author=author)
             return True
 

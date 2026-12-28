@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1419,6 +1420,14 @@ class ConvertHtmlToMarkdownPandocTests(unittest.TestCase):
     def setUp(self):
         enter_context(self, process_guard.library_processes("pandoc"))
 
+    def test_html_reader_keeps_image_references_without_reading_embedded_files(self):
+        Path("notes.html").write_text("<p>SeparateDocument</p>", encoding="utf-8")
+        html = '<p>Body <img src="images/map.png"></p><iframe src="notes.html"></iframe>'
+        blocks = json.loads(convert._pandoc_html_to_json(html))["blocks"]
+        self.assertIn("Body", str(blocks))
+        self.assertIn("images/map.png", str(blocks))
+        self.assertNotIn("SeparateDocument", str(blocks))
+
     def test_line_breaks_become_trailing_backslashes(self):
         # SKILL.md's translation rule 3 tells sub-agents to keep these.
         with tempfile.TemporaryDirectory() as tmp:
@@ -1586,10 +1595,24 @@ class PandocCommandTests(unittest.TestCase):
                 self.assertTrue(convert.convert_html_to_markdown(str(html), str(md)))
             self.assertEqual(md.read_text(encoding="utf-8").strip(), "Body text.")
 
-        self.assertEqual(calls[0], (["-f", "html", "-t", "json"],
+        self.assertEqual(calls[0], (["--sandbox", "-f", "html", "-t", "json"],
                                     {"input_text": "<p>Body text.</p>", "document": True}))
         self.assertEqual(json.loads(calls[1][1]["input_text"])["blocks"], [])
         self.assertIn("--reference-location=block", calls[1][0])
+
+    def test_unsupported_sandbox_never_retries_or_replaces_the_cached_book(self):
+        error = subprocess.CalledProcessError(6, ["pandoc"], stderr="Unknown option --sandbox")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(convert, "run_pandoc", side_effect=error) as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            html, md = Path(tmp, "input.html"), Path(tmp, "input.md")
+            html.write_text("<p>New</p>", encoding="utf-8")
+            md.write_text("Previous", encoding="utf-8")
+            self.assertFalse(convert.convert_html_to_markdown(str(html), str(md)))
+            run.assert_called_once()
+            self.assertIn("--sandbox", run.call_args.args[0])
+            self.assertIn("Unknown option --sandbox", out.getvalue())
+            self.assertEqual(md.read_text(encoding="utf-8"), "Previous")
 
     def test_reports_an_html_file_it_cannot_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2753,6 +2776,140 @@ class ImportMarkdownTests(unittest.TestCase):
 
             self.assertEqual(content, text)
             self.assertFalse((temp_dir / "images").exists())
+
+    def test_protocol_relative_media_is_not_a_local_file_or_logged(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('![](//cdn.example/a.png?private)\n<img srcset="//cdn.example/b.png 2x">\n'
+                    '<img src=" //cdn.example/e.png?private">\n<embed src=" https://cdn.example/f.pdf">\n'
+                    '![](< //cdn.example/g.png?private>)\n![](< https://cdn.example/h.png?private>)\n'
+                    '![](<//cdn.example/c.png>)\n![](<https://cdn.example/d.png?private>)\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertNotIn("cdn.example", out.getvalue())
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_space_padded_urls_are_not_missing_local_images(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('![](< ftp://cdn.example/a.png?private>)\n![](<  S3://cdn.example/b.png>)\n'
+                    '![](%20%20https://cdn.example/a.png?private)\n![](%20//cdn.example/b.png)\n'
+                    '<img src="%20ftp://cdn.example/a.png?private">\n'
+                    '![](< git+ssh://cdn.example/c.png>)\n![](< HtTp:cdn.example/d.png>)\n'
+                    '![](< https:cdn.example/e.png>)\n![](< #anchor>)\n'
+                    '![](< FILE:///book/f.png>)\n![](< data:image/png;base64,AAAA>)\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_html_tabs_and_line_breaks_do_not_expose_remote_urls(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = ('<img src="ht\ntps://cdn.example/a.png?private">\n'
+                    '<embed src="ht&#9;tps://cdn.example/b.pdf?private">\n'
+                    '<img srcset="&#13;ftp://cdn.example/c.png?private 2x">\n')
+            md = self._source(tmp, text)
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(convert._image_plan(text, [(0, len(text), "cover", "")], {}, pdf=True), {})
+
+    def test_srcset_tab_reference_separates_local_and_remote_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = '<img srcset="small.png,&#9;https://cdn.example/large.png?private 2x">'
+            md = self._source(tmp, text, [("small.png", PNG_BYTES)])
+            assets = {}
+            page = convert.import_markdown(str(md), tmp, assets=assets)
+            self.assertNotIn("?private", out.getvalue())
+            self.assertNotIn("cdn.example", out.getvalue())
+            self.assertEqual(page, text.replace("small.png", "images/small.png"))
+            plan = convert._image_plan(page, [(0, len(page), "body", "")], assets, pdf=True)
+            self.assertEqual(plan["markdown_images"], assets)
+
+    def test_absolute_image_paths_with_extra_slashes_stay_local(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            root = Path(tmp).resolve()
+            (root / "secret.png").write_bytes(b"private")
+            inside, outside = f"//{root}/parser_out/a.png", f"//{root}/secret.png"
+            self.assertTrue(inside.startswith("///"))
+            text = '![]({0})\n<img src="{0}">\n<img srcset="{0} 2x">\n'
+            remote = "![](//cdn.example/a.png?private)\n"
+            md = self._source(root, text.format(inside) + text.format(outside) + remote, [("a.png", PNG_BYTES)])
+            self.assertEqual(convert.import_markdown(str(md), str(root / "book_temp")),
+                             text.format("images/a.png") + text.format(outside) + remote)
+            self.assertEqual([p.name for p in (root / "book_temp/images").iterdir()], ["a.png"])
+            self.assertEqual(out.getvalue().count("Warning:"), 1)
+            self.assertIn(f"not copied, reference kept as-is: {outside}\n", out.getvalue())
+            with self.assertRaisesRegex(ValueError, "Missing local image"):
+                convert._image_plan(f"![]({outside})", [(0, len(outside) + 5, "cover", "")], {}, pdf=True)
+
+    def test_remote_media_excludes_file_urls_data_and_local_names(self):
+        for ref in (" file:///book/a.png", "FILE://host/b.png", "data://inline", " #anchor",
+                    " draft:cover.png", "images/cover.png", "//", "///path", "//?query",
+                    "//#anchor", "// "):
+            with self.subTest(ref=ref):
+                self.assertFalse(convert.is_remote_media_url(ref))
+
+    def test_leading_space_in_a_markdown_image_filename_is_significant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cover = '![Cover](< draft:cover.png>)'
+            html = '<img src=" draft:cover.png">'
+            md = self._source(tmp, cover + "\n\n" + html, [(" draft:cover.png", PNG_BYTES)])
+            assets = {}
+            text = convert.import_markdown(str(md), tmp, assets=assets)
+            self.assertEqual(text, "![Cover](images/_draft_cover.png)\n\n" + html)
+            self.assertEqual(Path(tmp, "images/_draft_cover.png").read_bytes(), PNG_BYTES)
+            spans = [(0, len(text), "cover", "")]
+            plan = convert._image_plan(text, spans, assets, pdf=True)
+            self.assertEqual(plan["cover_image"]["name"], "_draft_cover.png")
+            with self.assertRaisesRegex(ValueError, "Missing local image"):
+                convert._image_plan(cover, [(0, len(cover), "cover", "")], {}, pdf=True)
+
+    def test_preserved_cover_can_have_a_space_before_a_url_prefix(self):
+        for name in (" file:cover.png", " data:cover.png", " #cover.png", " http:cover.png"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cover = f"![Cover](<{name}>)"
+                html = f'<img src="{name}">'
+                md = self._source(tmp, cover + "\n\n" + html, [(name, PNG_BYTES)])
+                assets = {}
+                text = convert.import_markdown(str(md), tmp, assets=assets)
+                self.assertEqual(len(assets), 1)
+                copied = next(iter(assets))
+                self.assertEqual(text, f"![Cover](images/{copied})\n\n" + html)
+                self.assertEqual(Path(tmp, "images", copied).read_bytes(), PNG_BYTES)
+                plan = convert._image_plan(text, [(0, len(text), "cover", "")], assets, pdf=True)
+                self.assertEqual(plan["cover_image"], {"name": copied, "sha256": assets[copied]})
+
+    def test_url_like_names_cannot_import_outside_files_or_remote_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            secret = Path(tmp, "secret.png")
+            secret.write_bytes(b"private")
+            text = ("![](< file:cover.png>)\n![](< http:missing.png?private>)\n"
+                    "![](< https://cdn.example/image.png?private>)\n")
+            md = self._source(tmp, text, [(" https:/cdn.example/image.png?private", PNG_BYTES),
+                                          (" http:missing.png?private", PNG_BYTES)])
+            try:
+                (md.parent / " file:cover.png").symlink_to(secret)
+            except OSError as exc:
+                self.skipTest(f"cannot create symlinks here: {exc}")
+            self.assertEqual(convert.import_markdown(str(md), tmp), text)
+            self.assertFalse(Path(tmp, "images").exists())
+            self.assertEqual(out.getvalue(), "")
+
+    @process_guard.needs("pandoc")
+    def test_reader_keeps_local_files_with_space_prefixed_names(self):
+        import merge_and_build
+
+        names = (" file:cover.png", " data:cover.png", " #cover.png", " http:cover.png", " draft:cover.png")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            text = "\n\n".join(f"![Cover](<{name}>)" for name in names)
+            md = self._source(tmp, text, [(name, PNG_BYTES) for name in names])
+            root = Path(tmp, "book_temp")
+            localized = convert.import_markdown(str(md), str(root))
+            page = process_guard.run_tool("pandoc", "--sandbox", "-f", "markdown", "-t", "html5", input=localized)
+            self.assertEqual(page.returncode, 0, page.stderr)
+            (root / "book.html").write_text(page.stdout, encoding="utf-8")
+            folder = merge_and_build.export_folder(root, None, {})
+            self.assertNotIn("references remote media", out.getvalue())
+            for name in names:
+                self.assertEqual((folder / "images" / name).read_bytes(), PNG_BYTES)
 
     def test_copies_images_from_parser_output_layouts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4599,7 +4756,8 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 config = json.loads((root / "parser.json").read_text(encoding="utf-8"))
 with (root / "record.json").open("w", encoding="utf-8") as f:
-    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "received_key": "FAKE_API_KEY" in os.environ}}, f)
+    json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "received_key": "FAKE_API_KEY" in os.environ,
+               "disable_implicit_token": os.getenv("HF_HUB_DISABLE_IMPLICIT_TOKEN")}}, f)
 if config["exit_code"]:
     for i in range(20):
         print("parser progress", i)
@@ -4683,6 +4841,7 @@ class RunParserTests(unittest.TestCase):
                 self.assertEqual(os.listdir(self.temp_dir), ["parsed"])
                 held.remove()
                 self.assertEqual(os.listdir(self.temp_dir), [])
+                self.assertEqual(record["disable_implicit_token"], "1")
 
     def test_needs_exactly_one_markdown_file(self):
         for outputs in ([], ["a.md", "sub/b.md"]):
@@ -4743,7 +4902,7 @@ class RunParserTests(unittest.TestCase):
         self.assertFalse(json.loads(self.record.read_text(encoding="utf-8"))["received_key"])
 
     def test_parser_preserves_privacy_controls_without_credentials(self):
-        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+        controls = {"HF_HOME": "cache", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "0", "HF_HUB_OFFLINE": "1",
                     "HF_HUB_DISABLE_TELEMETRY": "true", "DO_NOT_TRACK": "1"}
         private = {"HF_TOKEN": "test-only", "HF_TOKEN_PATH": "test-only", "FAKE_API_KEY": "test-only"}
         with mock.patch.dict(os.environ, {**controls, **private}, clear=True), \
@@ -4782,9 +4941,19 @@ sys.exit(3)
 
     def test_missing_executable(self):
         (self.bin / "marker_single").unlink()
-        with mock.patch.object(convert.shutil, "which", return_value=None):
+        with mock.patch.object(convert, "find_on_path", return_value=None):
             result, out = self.run_parser("marker", ["x.md"])
         self.assert_failed_and_left_nothing(result, out, "marker_single not found")
+
+    def test_executable_in_a_skipped_place_is_named_instead_of_reported_missing(self):
+        with process_guard.library_processes("docling"):
+            Path("tools").mkdir()
+            Path("tools/docling").symlink_to(sys.executable)
+            skipped = Path.cwd() / "tools/docling"
+            os.environ["PATH"] = "tools"
+            message = convert._parser_not_found("docling")
+            self.assertIn(f"docling not used: {skipped} was skipped", message)
+            self.assertNotIn("install docling", message)
 
     def test_parser_that_cannot_start_leaves_no_directory(self):
         (self.bin / "docling").write_text("#!missing-interpreter\n", encoding="utf-8")
