@@ -3,32 +3,53 @@
 (() => {
     const text = {
         en: ['Previous','Next','Pages','Original','In image','Tap to read','Zoom','Reset','Save original',
-             'Previous line','Next line','Text and translation','Select text here or on the page',
-             'In image','No text','Unclear text','No position','Open original'],
+             'Previous line','Next line','Text and translation','Tap a bubble or a line',
+             'In image','No text','Unclear text','No position','Open original','Enlarge line'],
         zh: ['上一页','下一页','选页','原图','图内译文','点读','放大','还原','保存原图',
-             '上一条','下一条','原文对照','点图中文字或下方条目','图内','无文字','未能读清','未定位','打开原图'],
+             '上一条','下一条','原文对照','点选气泡或对白','图内','无文字','未能读清','未定位','打开原图','放大这句'],
         hant: ['上一頁','下一頁','選頁','原圖','圖內譯文','點讀','放大','還原','儲存原圖',
-               '上一條','下一條','原文對照','點圖中文字或下方條目','圖內','無文字','未能讀清','未定位','打開原圖'],
+               '上一條','下一條','原文對照','點選氣泡或對白','圖內','無文字','未能讀清','未定位','打開原圖','放大這句'],
         ja: ['前のページ','次のページ','ページ選択','原画','画像内の訳','タップで読む','拡大','元のサイズ','原画を保存',
-             '前へ','次へ','原文と訳文','絵の文字か下の項目を選択','画像内','文字なし','読めなかった箇所','位置不明','原画を開く']
+             '前へ','次へ','原文と訳文','セリフを選んで表示','画像内','文字なし','読めなかった箇所','位置不明','原画を開く','セリフを拡大']
     };
     const lang = document.documentElement.lang.toLowerCase();
     const ui = Object.fromEntries(
-        'back forward pages original overlay tap zoom reset save prev next pairs hint placed empty unclear missing open'
+        'back forward pages original overlay tap zoom reset save prev next pairs hint placed empty unclear missing open enlarge'
             .split(' ').map((key,i) => [key, (text[/^zh-(hant|tw|hk|mo)/.test(lang) ? 'hant' : lang.split('-')[0]] || text.en)[i]])
     );
     const find = selector => document.querySelector(selector);
     const pages = [...document.querySelectorAll('article')];
     const select = find('#index');
     const modes = [...document.querySelectorAll('.modes button')];
-    const stacked = matchMedia('(max-width:$tb-stack$)');
     let page, rows, points, view, ink, image, observer;
-    let index = -1, current = 0, mode = 'overlay';
+    let index = -1, current = -1, mode = location.hash==='#overlay' ? 'overlay' : 'tap';
+    const footer = find('footer');
     const here = selector => page.querySelector(selector);
     function position(node, box, width, height) {
         const [l,t,r,b] = box;
         Object.assign(node.style, {left:l/width*100+'%', top:t/height*100+'%',
             width:(r-l)/width*100+'%', height:(b-t)/height*100+'%'});
+    }
+    // Two-digit numbers occupy one upright cell in vertical Japanese and
+    // Chinese. Preserve the plain text for selection and accessibility.
+    const segmenter = /^zh/.test(lang) && typeof Intl.Segmenter==='function'
+        ? new Intl.Segmenter('zh',{granularity:'word'}) : null;
+    function lettering(node, value, vertical) {
+        node.dir = 'auto';
+        if (!vertical) {
+            node.textContent = value;
+            return;
+        }
+        const runs = segmenter ? Array.from(segmenter.segment(value),part=>part.segment) : value.split(/(\d+)/);
+        for (const run of runs) {
+            const digits = /^\d{2}$/.test(run);
+            if (digits || (segmenter && /^[\u3400-\u9fff]{2,4}$/.test(run))) {
+                const span = document.createElement('span');
+                span.className = digits ? 'digits' : 'word';
+                span.textContent = run;
+                node.append(span);
+            } else if (run) node.append(run);
+        }
     }
     // Measure in source pixels with the installed font. The browser handles
     // CJK punctuation, balanced multiline breaks and right-to-left columns.
@@ -38,25 +59,29 @@
         region.className = 'label' + (plan.vertical?' vertical':'') + (plan.light?'':' inverse');
         region.style.backgroundColor = plan.bg;
         position(region, plan.rect, image.naturalWidth, image.naturalHeight);
-        words.textContent = translation;
-        words.dir = 'auto';
+        lettering(words,translation,plan.vertical);
         words.style[plan.vertical?'height':'width'] = (plan.vertical?b-t:r-l) + 'px';
         region.append(words);
         ink.append(region);
-        const full = Math.round(plan.em*1.06);
-        let best = 0, bestLines = Infinity;
-        for (let size=full; size>=Math.max(6,plan.em*.63); size--) {
+        // Keep adjoining utterances on the same type scale. Wrap first,
+        // reducing the original em only if the measured columns do not fit.
+        const full = plan.em;
+        const minimum = Math.max(6,Math.ceil(full*.63));
+        function fits(size) {
             words.style.fontSize = size+'px';
-            if (Math.max(words.offsetWidth, words.scrollWidth)<=r-l &&
-                Math.max(words.offsetHeight, words.scrollHeight)<=b-t) {
-                // Prefer an unbroken utterance to a second line for a
-                // difference of only a few percent in the font size.
-                const lines = Math.round((plan.vertical?words.offsetWidth:words.offsetHeight)/size);
-                if (lines<bestLines) {
-                    best = size;
-                    bestLines = lines;
-                }
-                if (lines===1 || size<=full*.90) break;
+            return Math.max(words.offsetWidth, words.scrollWidth)<=r-l &&
+                   Math.max(words.offsetHeight, words.scrollHeight)<=b-t;
+        }
+        let best = 0;
+        if (fits(full)) best = full;
+        else {
+            let low=minimum, high=full-1;
+            while (low<=high) {
+                const size = Math.floor((low+high)/2);
+                if (fits(size)) {
+                    best=size;
+                    low=size+1;
+                } else high=size-1;
             }
         }
         if (!best) {
@@ -64,10 +89,22 @@
             return false;
         }
         words.style.fontSize = best+'px';
+        if (plan.vertical) {
+            // Spend spare paper on space between columns before increasing
+            // character spacing. Never add a column just to space out glyphs.
+            // Respect Chinese word boundaries when that costs no extra column.
+            for (const name of ['spaced','phrases','tracked']) {
+                const before = words.offsetWidth;
+                words.classList.add(name);
+                if (!fits(best) || (name!=='spaced' && words.offsetWidth>before))
+                    words.classList.remove(name);
+            }
+        }
+        let mask;
         if (plan.patches.length) {
             // A single clip path prevents hairline seams between adjacent
             // bands when the artwork is displayed at a fractional scale.
-            const mask = document.createElement('i');
+            mask = document.createElement('i');
             const path = plan.patches.map(([a,y,z,end]) =>
                 'M'+a+' '+y+'H'+z+'V'+end+'H'+a+'Z').join(' ');
             mask.style.backgroundColor = plan.bg;
@@ -78,7 +115,7 @@
             }
             ink.insertBefore(mask,region);
         }
-        return true;
+        return {region, mask, size:best};
     }
     function layout() {
         if (!image.complete || !image.naturalWidth) return;
@@ -87,68 +124,208 @@
         ink.style.width = image.naturalWidth+'px';
         ink.style.height = image.naturalHeight+'px';
         rows.forEach((row,i) => {
-            const plan = points[i].plan;
-            const placed = plan && fit(plan, row.querySelector('.translated').textContent);
-            row.classList.toggle('placed', !!placed);
+            const point = points[i];
+            point.print = point.plan && fit(point.plan, row.querySelector('.translated').textContent);
+            row.classList.toggle('placed', !!point.print);
         });
-        rescale();
+        rescale(false);
         update();
     }
-    function rescale() {
-        if (image.naturalWidth) ink.style.transform = 'scale(' + image.getBoundingClientRect().width / image.naturalWidth + ')';
+    function rescale(repaint=true) {
+        if (!image.naturalWidth) return;
+        ink.style.transform = 'scale(' + image.getBoundingClientRect().width / image.naturalWidth + ')';
+        if (repaint) paint();
     }
-    function update() {
+    // Draw selection in screen space so the hairline stays fine at any zoom.
+    function trace(point) {
+        const sheet = here('.sheet');
+        const width = +image.getAttribute('width'), height = +image.getAttribute('height');
+        if (point.outline) {
+            const ns='http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns,'svg');
+            const path = document.createElementNS(ns,'polygon');
+            svg.setAttribute('class','trace');
+            svg.setAttribute('aria-hidden','true');
+            svg.setAttribute('viewBox',[0,0,width,height].join(' '));
+            path.setAttribute('points',point.outline.map(p=>p.join(',')).join(' '));
+            svg.append(path);
+            sheet.append(svg);
+        } else {
+            const box = document.createElement('span');
+            box.className='trace rect';
+            box.setAttribute('aria-hidden','true');
+            position(box,point.plan.rect,width,height);
+            sheet.append(box);
+        }
+    }
+    // The cover and the type are a pair. A cover left behind by an
+    // unselected line would erase the original lettering from the page.
+    function paint(fromImage=false) {
+        const active = mode==='tap' ? current : -1;
+        const scale = image.getBoundingClientRect().width / +image.getAttribute('width');
+        const minimum = parseFloat(getComputedStyle(here('.status')).fontSize);
+        ink.hidden = mode==='original' || (mode==='tap' && active<0);
+        for (const [i,point] of points.entries()) {
+            if (!point.print) continue;
+            const {region,mask} = point.print;
+            const show = mode==='overlay' || active===i;
+            region.hidden = !show;
+            if (mask) mask.hidden = !show;
+        }
+        here('.tap-note')?.remove();
+        here('.trace')?.remove();
+        const focus = here('.focus-line');
+        focus.hidden = true;
+        if (active<0 || !points[active].boxes.length) return;
+        const point = points[active];
+        // A reader may tap the visible half of a balloon at a screen edge.
+        // Keep the complete translation in view without moving the page.
+        if (fromImage && point.print && !point.print.region.hidden) {
+            const box = point.print.region.getBoundingClientRect();
+            const area = view.getBoundingClientRect();
+            // A fractional pixel of scaled paper at the edge is rounding,
+            // not a clipped translation.
+            if (box.top<Math.max(area.top,0)-1 || box.bottom>Math.min(area.bottom,footer.getBoundingClientRect().top)+1
+                || box.left<area.left-1 || box.right>area.right+1) {
+                point.print.region.hidden = true;
+                if (point.print.mask) point.print.mask.hidden = true;
+            }
+        }
+        if (!point.print || point.print.region.hidden) {
+            showNote(point,rows[active].querySelector('.translated').textContent,fromImage);
+            return;
+        }
+        trace(point);
+        // A small page needs a closer view, not a larger white rectangle
+        // pasted over the drawing. Magnify the whole panel on request.
+        const big = view.classList.contains('big');
+        if (big || point.print.size*scale<minimum) {
+            focus.querySelector('span').textContent = big ? ui.reset : ui.enlarge;
+            focus.querySelector('use').setAttribute('href', big ? '#shrink' : '#magnify');
+            focus.hidden = false;
+        }
+    }
+    // A noisy scan or a clipped balloon may not support safe typesetting.
+    // Place a temporary, readable translation over the actual source area.
+    // It belongs to the sheet so it follows the image during pan and zoom.
+    function showNote(point,translation,fromImage) {
+        const sheet = here('.sheet'), bounds = image.getBoundingClientRect();
+        const sx=bounds.width/+image.getAttribute('width'), sy=bounds.height/+image.getAttribute('height');
+        const left=Math.min(...point.boxes.map(b=>b[0]))*sx;
+        const top=Math.min(...point.boxes.map(b=>b[1]))*sy;
+        const right=Math.max(...point.boxes.map(b=>b[2]))*sx;
+        const bottom=Math.max(...point.boxes.map(b=>b[3]))*sy;
+        const note=document.createElement('span');
+        note.className='tap-note';
+        note.setAttribute('aria-hidden','true');
+        sheet.append(note);
+        const area=view.getBoundingClientRect();
+        const height=Math.min(view.clientHeight,innerHeight-footer.offsetHeight);
+        const width=view.clientWidth;
+        const vertical=point.vertical && translation.length<=40 && height>parseFloat(getComputedStyle(note).fontSize)*6;
+        if (vertical) note.classList.add('upright');
+        lettering(note,translation,vertical);
+        const em=parseFloat(getComputedStyle(note).fontSize);
+        // Keep the temporary area compact. A short aside should not grow
+        // across the next balloon just because the page is narrow.
+        const columns=Math.min(18,Math.max(12,Math.ceil(Math.sqrt(translation.length*4))));
+        const lines=Math.min(9,Math.max(3,Math.ceil(Math.sqrt(translation.length*2.4))));
+        note.style.maxWidth=Math.min(width,Math.max(columns*em,right-left+em))+'px';
+        note.style.maxHeight=height+'px';
+        note.style.minWidth=Math.min(width,right-left+em*.5)+'px';
+        note.style.minHeight=Math.min(height,bottom-top+em*.5)+'px';
+        if (vertical) note.style.height=Math.min(height,Math.max(em*(lines+1.35),bottom-top+em))+'px';
+        const w=note.offsetWidth, h=note.offsetHeight;
+        const clamp=(value,low,high)=>Math.max(low,Math.min(value,high));
+        let x=(left+right-w)/2, y=(top+bottom-h)/2;
+        // At the edges, keep the note within the visible part of the image.
+        // Do not pin it to the screen when the user scrolls away.
+        const x0=area.left-bounds.left, x1=area.right-bounds.left;
+        const y0=Math.max(area.top,0)-bounds.top;
+        const y1=Math.min(area.bottom,footer.getBoundingClientRect().top,innerHeight)-bounds.top;
+        if (fromImage && right>x0 && left<x1 && x1-x0>=w) x=clamp(x,x0,x1-w);
+        if (fromImage && bottom>y0 && top<y1 && y1-y0>=h) y=clamp(y,y0,y1-h);
+        note.style.left=clamp(x,0,bounds.width-w)+'px';
+        note.style.top=clamp(y,0,bounds.height-h)+'px';
+        if (note.scrollHeight>h+1 || note.scrollWidth>w+1) note.classList.add('overflow');
+        // A note can cover a second balloon. A tap on the visible text must
+        // dismiss it without selecting the lettering underneath.
+        note.onclick=()=>setMode('tap');
+    }
+    function update(fromImage=false) {
         const tapping = mode==='tap' && rows.length>0;
+        // A silent page temporarily shows the original, keeping the chosen
+        // reading mode for the next page with dialogue.
+        const shown = !rows.length && mode==='tap' ? 'original' : mode;
         for (const button of modes) {
-            button.setAttribute('aria-pressed', String(button.id===mode));
+            button.setAttribute('aria-pressed', String(button.id===shown));
             button.disabled = !rows.length && button.id==='tap';
         }
-        ink.hidden = mode!=='overlay';
-        here('.line').hidden = !tapping;
-        view.classList.toggle('reading', !!tapping);
-        const markers = here('.markers');
-        markers.replaceChildren();
+        here('.step').hidden = !tapping || rows.length<=2;
+        paint(fromImage);
         const placed = here('ol').querySelectorAll('.placed').length;
-        here('.status').textContent = !rows.length ? ui.empty : mode==='overlay'
-            ? ui.placed+' '+placed+' / '+rows.length : ui[mode];
-        for (const row of rows) row.querySelector('button').removeAttribute('aria-current');
-        if (!tapping) return;
-        const button = rows[current].querySelector('button');
-        button.setAttribute('aria-current', 'true');
-        here('.prev').disabled = current===0;
+        here('.status').textContent = !rows.length ? ui.empty : mode==='overlay' && placed<rows.length
+            ? ui.placed+' '+placed+' / '+rows.length : '';
+        // Keep a single focusable copy of each pair, including the current line.
+        for (const [i,row] of rows.entries()) {
+            const active = tapping && current===i;
+            row.classList.toggle('active', active);
+            row.classList.toggle('line', active);
+            if (active) row.querySelector('button').setAttribute('aria-current','true');
+            else row.querySelector('button').removeAttribute('aria-current');
+        }
+        here('.prev').disabled = current<=0;
         here('.next').disabled = current===rows.length-1;
-        here('.number').textContent = (current+1)+' / '+rows.length;
-        here('.active').replaceChildren(...[...button.children].map(e=>e.cloneNode(true)));
-        const boxes = points[current].boxes;
-        if (!boxes.length) here('.status').textContent = ui.missing;
-        for (const box of boxes) {
-            const mark = document.createElement('span');
-            mark.className = 'mark';
-            position(mark, box, +image.getAttribute('width'), +image.getAttribute('height'));
-            markers.append(mark);
+        here('.number').textContent = current<0 ? ui.hint : (current+1)+' / '+rows.length;
+        if (!tapping || current<0) {
+            here('.announcement').textContent='';
+            return;
+        }
+        here('.announcement').textContent = here('.number').textContent+' '+here('.active .translated').textContent;
+        if (!points[current].boxes.length) here('.status').textContent = ui.missing;
+    }
+    // Only explicit navigation follows the translated text.
+    function showSelection() {
+        const target = here('.tap-note') || points[current].print?.region;
+        if (!target) return;
+        const area = view.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        function delta(start,end) {
+            if (box[start]<area[start] || box[end]-box[start]>area[end]-area[start])
+                return Math.floor(box[start]-area[start]);
+            return Math.max(0,Math.ceil(box[end]-area[end]));
+        }
+        view.scrollBy(delta('left','right'),delta('top','bottom'));
+        const bounds = target.getBoundingClientRect();
+        const visible = innerHeight-footer.offsetHeight;
+        if (bounds.top<0 || bounds.bottom>visible) {
+            // A sticky drawing may have stopped moving long before the
+            // transcript did. Seek relative to its position in normal flow.
+            const stuck=here('.art').getBoundingClientRect().top-here('.spread').getBoundingClientRect().top;
+            window.scrollBy(0, (bounds.top+bounds.bottom-visible)/2-stuck);
         }
     }
-    function read(n) {
+    function read(n,fromImage=false) {
         if (n<0 || n>=rows.length) return;
-        current = n;
+        const focused = document.activeElement;
+        const follow = focused?.classList.contains('pair') && focused.matches(':focus-visible');
+        current = fromImage && current===n && mode==='tap' ? -1 : n;
         mode = 'tap';
-        update();
-        const card = here('.line');
-        const mark = here('.mark');
-        if (mark) {
-            view.scrollTo(mark.offsetLeft-view.clientWidth/2+mark.offsetWidth/2,
-                          mark.offsetTop-view.clientHeight/2+mark.offsetHeight/2);
+        update(fromImage);
+        // A tap must leave the artwork exactly under the reader's finger.
+        // Only explicit line navigation may bring another balloon into view.
+        if (fromImage) return;
+        if (follow || (focused?.disabled && focused.closest('.step')))
+            rows[n].querySelector('button').focus({preventScroll:true});
+        showSelection();
+    }
+    function inside(polygon,x,y) {
+        let hit=false;
+        for (let i=0,j=polygon.length-1; i<polygon.length; j=i++) {
+            const [a,b]=polygon[i], [c,d]=polygon[j];
+            if ((b>y)!==(d>y) && x<a+(c-a)*(y-b)/(d-b)) hit=!hit;
         }
-        if (stacked.matches) {
-            if (view.getBoundingClientRect().top<0) view.scrollIntoView({block:'start'});
-            if (card.getBoundingClientRect().bottom>innerHeight) card.scrollIntoView({block:'end'});
-        } else {
-            // On a short landscape screen, the header can push the lower
-            // balloons out of view even when the whole translation fits.
-            const box = card.getBoundingClientRect();
-            if (box.top<0 || Math.max(box.bottom, view.getBoundingClientRect().bottom)>innerHeight)
-                here('.spread').scrollIntoView({block:'start'});
-        }
+        return hit;
     }
     function locate(event) {
         const bounds = image.getBoundingClientRect();
@@ -156,25 +333,50 @@
         const sx=bounds.width/image.naturalWidth, sy=bounds.height/image.naturalHeight;
         const x=event.clientX-bounds.left, y=event.clientY-bounds.top;
         points.forEach((point,i) => {
-            const targets = mode==='overlay' && rows[i].classList.contains('placed')
+            // Tapping the white margin inside a known balloon also selects it.
+            if (point.outline && inside(point.outline, x/sx, y/sy)) {
+                nearest=i;
+                distance=0;
+                return;
+            }
+            const targets = point.print && !ink.hidden && !point.print.region.hidden
                 ? [point.plan.rect, ...point.boxes] : point.boxes;
             for (const [l,t,r,b] of targets) {
                 const d = Math.hypot(Math.max(0,l*sx-x,x-r*sx),Math.max(0,t*sy-y,y-b*sy));
                 if (d<distance) { distance=d; nearest=i; }
             }
         });
-        if (distance<=parseFloat(getComputedStyle(find('#tap')).minHeight)/2) read(nearest);
+        const hit=distance<=parseFloat(getComputedStyle(find('#tap')).minHeight)/2;
+        if (event.type==='pointermove') image.classList.toggle('hot', hit);
+        else if (hit) read(nearest,true);
+        else if (mode==='tap' && current>=0) setMode('tap');
     }
     function zoom(active) {
         view.classList.toggle('big',active);
-        const control = here('.zoom');
-        control.textContent = active ? ui.reset : ui.zoom;
+        const control = find('.zoom');
+        control.title = active ? ui.reset : ui.zoom;
+        control.setAttribute('aria-label',control.title);
+        control.querySelector('use').setAttribute('href',active ? '#shrink' : '#magnify');
         control.setAttribute('aria-pressed',String(active));
         view.tabIndex = active ? 0 : -1;
-        view.style.setProperty('--zoom', Math.max(view.clientWidth*2, image.naturalWidth)+'px');
+        const label = mode==='tap' && current>=0 && points[current].print;
+        const em = parseFloat(getComputedStyle(document.body).fontSize);
+        const desired = label ? em*image.naturalWidth/label.size : Math.min(view.clientWidth*3,image.naturalWidth);
+        view.style.setProperty('--zoom', Math.max(view.clientWidth*2, Math.min(view.clientWidth*4, desired))+'px');
         view.scrollTo(0,0);
         rescale();
-        if (mode==='tap') read(current);
+        if (mode==='tap' && current>=0) {
+            if (active && label) {
+                const [l,t,r,b] = points[current].plan.rect;
+                const scale = image.getBoundingClientRect().width/image.naturalWidth;
+                const top = view.getBoundingClientRect().top;
+                const start = Math.max(0,-top);
+                const end = Math.min(view.clientHeight,footer.getBoundingClientRect().top-top);
+                const center = end>start ? (start+end)/2 : view.clientHeight/2;
+                view.scrollTo((l+r)*scale/2-view.clientWidth/2,(t+b)*scale/2-center);
+            }
+            showSelection();
+        }
     }
     function turn(n) {
         if (n<0 || n>=pages.length) return;
@@ -183,9 +385,12 @@
             image.onload = null;
             observer.disconnect();
             ink.replaceChildren();
+            here('.tap-note')?.remove();
+            here('.trace')?.remove();
         }
         index=n;
         select.selectedIndex=n;
+        find('#count').textContent=(n+1)+' / '+pages.length;
         find('#back').disabled=n===0;
         find('#forward').disabled=n===pages.length-1;
         page=pages[n];
@@ -194,32 +399,32 @@
         ink=here('.ink');
         image=here('img');
         const art=here('.art');
-        view.style.setProperty('--ratio', image.getAttribute('width') / image.getAttribute('height'));
-        current=0;
+        current=-1;
         rows=[...page.querySelectorAll('ol li')];
         points=rows.map(row=>JSON.parse(row.dataset.location));
-        const save=here('.save');
+        const save=find('.save');
         save.href=image.src;
         if (image.src.startsWith('data:') || location.protocol!=='file:') {
-            save.download=save.dataset.name;
+            save.download=page.dataset.name;
         } else {
             save.target='_blank';
             save.rel='noopener';
-            save.textContent=ui.open;
+            save.title=ui.open;
+            save.setAttribute('aria-label',ui.open);
         }
         rows.forEach((row,i) => {
             if (row.querySelector('button')) return;
             const button=document.createElement('button');
             button.className='pair';
-            row.querySelector('.source').dataset.mark=ui.placed;
             button.append(...row.children);
             row.append(button);
-            button.onclick=()=>{find('#tap').focus({preventScroll:true});read(i)};
+            button.onclick=()=>read(i);
         });
         here('.prev').onclick=()=>read(current-1);
         here('.next').onclick=()=>read(current+1);
-        here('.zoom').onclick=()=>zoom(!view.classList.contains('big'));
+        find('.zoom').onclick=here('.focus-line').onclick=()=>zoom(!view.classList.contains('big'));
         image.onclick=locate;
+        image.onpointermove=locate;
         image.onload=layout;
         observer=new ResizeObserver(()=>{
             rescale();
@@ -233,6 +438,11 @@
         layout();
     }
     for (const label of document.querySelectorAll('[data-ui]')) label.textContent=ui[label.dataset.ui];
+    for (const button of document.querySelectorAll('[data-label]')) {
+        button.title=ui[button.dataset.label];
+        button.setAttribute('aria-label',button.title);
+    }
+    find('nav').hidden=pages.length<2;
     select.setAttribute('aria-label',ui.pages);
     pages.forEach((item,i) => {
         select.add(new Option((i+1)+' / '+pages.length+'　'+item.querySelector('h2').textContent));
@@ -241,16 +451,18 @@
     find('#back').onclick=()=>turn(index-1);
     find('#forward').onclick=()=>turn(index+1);
     select.onchange=()=>turn(select.selectedIndex);
-    for (const button of modes) button.onclick=()=>{
-        mode=button.id;
-        if (mode==='tap') read(current);
-        else update();
-    };
+    function setMode(next) {
+        current=-1;
+        mode=next;
+        update();
+    }
+    for (const button of modes) button.onclick=()=>setMode(button.id);
     document.addEventListener('keydown',event=>{
         if (event.altKey || event.ctrlKey || event.metaKey || event.target===select) return;
         if (event.key==='Escape') {
             if (view.classList.contains('big')) zoom(false);
-            else { mode='original'; update(); }
+            else if (mode==='tap' && current>=0) setMode('tap');
+            else setMode('original');
         }
         const step=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
         if (!step || (event.target===view && view.classList.contains('big'))) return;
@@ -259,7 +471,15 @@
         else turn(index+step);
     });
     find('header').hidden=false;
-    find('.modes').hidden=false;
+    footer.hidden=false;
+    const resize = new ResizeObserver(()=>{
+        document.body.style.setProperty('--dock',footer.offsetHeight+'px');
+    });
+    resize.observe(footer);
+    window.addEventListener('resize',()=>{
+        if (view.classList.contains('big') && mode==='tap' && current>=0) zoom(true);
+        else rescale();
+    });
     document.body.classList.add('enhanced');
     turn(0);
     document.fonts.ready.then(layout);

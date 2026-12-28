@@ -4,9 +4,9 @@ import json
 from html import escape
 from pathlib import Path
 
-from comic_layout import layout
+from comic_layout import balloon_outlines, layout
 from design_tokens import expand_tokens
-from merge_and_build import get_lang_config
+from merge_and_build import _CHINESE_SERIF_FALLBACKS, _is_traditional_chinese, get_lang_config
 
 ASSETS = Path(__file__).parent
 
@@ -15,34 +15,44 @@ def _panel(item, data, target, inline):
     page = item['dialogue']
     entries = page['entries']
     plans = layout(data, entries, target)
+    outlines = balloon_outlines(data, entries)
     src = item['file']
     if inline:
         fmt = Path(src).suffix[1:].replace('jpg', 'jpeg')
         src = f'data:image/{fmt};base64,' + base64.b64encode(data).decode('ascii')
     rows = []
     for i, entry in enumerate(entries):
-        attrs = escape(json.dumps(dict(boxes=entry['boxes'], plan=plans.get(i))))
-        rows.append(f'<li data-location="{attrs}"><bdi class="source" dir="auto">'
+        vertical = entry['vertical'] and target.lower().split('-')[0] in ('ja', 'zh', 'ko')
+        attrs = escape(json.dumps(dict(boxes=entry['boxes'], plan=plans.get(i),
+                                       outline=outlines.get(i), vertical=vertical)))
+        # Kana in the source disambiguates Mincho glyphs for a bilingual row.
+        language = ' lang="ja"' if any('ぁ' <= c <= 'ヿ' for c in entry['source']) else ''
+        rows.append(f'<li data-location="{attrs}"><bdi class="source" dir="auto"{language}>'
                     f'{escape(entry["source"])}</bdi><bdi class="translated" dir="auto">'
                     f'{escape(entry["translation"])}</bdi></li>')
     unreadable = ''.join(f'<li>{escape(s)}</li>' for s in page['unreadable'])
     missing = f'<aside><strong data-ui="unclear"></strong><ul>{unreadable}</ul></aside>' if unreadable else ''
     title = escape(page['title'])
-    return f'''<article>
+    orientation = 'tall' if item['height'] > item['width'] else 'wide'
+    return f'''<article class="{orientation}" data-name="{Path(item['file']).name}">
 <h2>{title}</h2>
 <div class="spread">
 <div class="art">
 <div class="viewport"><div class="sheet"><img alt="{title}"
  width="{item['width']}" height="{item['height']}" src="{src}">
-<div class="ink" aria-hidden="true"></div><div class="markers" aria-hidden="true"></div></div></div>
-<div class="tools"><span class="status" aria-live="polite"></span>
-<button class="zoom" data-ui="zoom"></button><a class="save" data-name="{Path(item['file']).name}" data-ui="save"></a></div>
+<div class="ink" aria-hidden="true"></div></div></div>
 </div>
 <section class="dialogue">
-<div class="line" hidden><div class="step"><button class="prev" data-ui="prev"></button>
-<span class="number"></span><button class="next" data-ui="next"></button></div>
-<div class="active" aria-live="polite" aria-atomic="true"></div></div>
-<div class="caption"><h3 data-ui="pairs"></h3><span class="hint" data-ui="hint"></span></div>
+<div class="caption">
+<h3 class="sr-only" data-ui="pairs"></h3>
+<span class="status" aria-live="polite"></span>
+<button class="focus-line" hidden><svg aria-hidden="true"><use href="#magnify"/></svg><span></span></button>
+<div class="step" hidden>
+<button class="prev" data-label="prev"><svg aria-hidden="true"><use href="#left"/></svg></button>
+<span class="number"></span>
+<button class="next" data-label="next"><svg aria-hidden="true"><use href="#right"/></svg></button>
+</div></div>
+<span class="announcement" aria-live="polite" aria-atomic="true"></span>
 <ol>{''.join(rows)}</ol>{missing}
 <p class="credit">{escape(page['credit'])}</p>
 </section></div></article>'''
@@ -55,7 +65,12 @@ def render(title, target, pages, inline):
     lang = get_lang_config(target)
     template = expand_tokens(asset('comic.html').replace('$styles$', asset('comic.css'))
                              .replace('$script$', asset('comic.js')))
-    template = template.replace('$lang$', lang['lang_attr']).replace('$family$', lang['font_family'])
+    family = lang['font_family']
+    if lang['lang_attr'].startswith('zh'):
+        script = 'Hant' if _is_traditional_chinese(target) else 'Hans'
+        family = _CHINESE_SERIF_FALLBACKS[script] + ', serif'
+    template = template.replace('$lang$', lang['lang_attr']).replace('$family$', family)
+    template = template.replace('$japanese$', get_lang_config('ja')['font_family'])
     # Insert book data last, once. Neither titles nor dialogue can expand
     # template markers, introduce markup, or become executable JavaScript.
     head, tail = template.split('$pages$')

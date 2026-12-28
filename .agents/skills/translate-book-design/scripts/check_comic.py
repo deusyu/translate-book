@@ -28,17 +28,61 @@ def _fixture(folder):
     draw.line([(20, 380), (300, 26), (580, 380)], fill='black', width=6)
     page.save(source / '2.png')
 
-    plan = comic.prepare(dict(input=str(source), target_lang='zh', temp_root=str(folder)))
-    root = Path(plan['temp_dir'])
-    # A long announcement cannot fit its box. Keep it in the transcript.
+    # A long announcement needs a temporary translation on tap.
     data = [dict(title='站台', blocks=['Ready?', 'WAIT', 'STOP'], vertical=[2], bubbles=[1],
                  boxes=[[1, 122, 70, 274, 130, 38], [2, 468, 96, 528, 304, 38], [3, 136, 270, 260, 330, 38]],
                  translations=['准备好了？', '等等！', '列车尚未停稳，请站在安全线内等候，等车门完全打开再上车。']),
             dict(title='远方', blocks=[], boxes=[], translations=[], credit='TestPanel' * 12)]
-    for item, side in zip(plan['pages'], data):
-        path = root / item['sidecar']
-        path.write_text(json.dumps(dict(side, sha256=item['sha256'])), encoding='utf-8')
-    return Path(comic.build(root)['reader']).as_uri(), (source / '1.png').read_bytes()
+
+    def build(path):
+        plan = comic.prepare(dict(input=str(path), target_lang='zh', temp_root=str(folder)))
+        root = Path(plan['temp_dir'])
+        for item, side in zip(plan['pages'], data):
+            sidecar = root / item['sidecar']
+            sidecar.write_text(json.dumps(dict(side, sha256=item['sha256'])), encoding='utf-8')
+        return Path(comic.build(root)['reader']).as_uri()
+
+    first = source / '1.png'
+    return build(source), build(first), first.read_bytes()
+
+
+def _check_single(browser, folder, capture, url):
+    page = browser.new_page(offline=True, is_mobile=True, has_touch=True,
+                            viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(3500)
+    page.goto(url + '#overlay')
+    find = page.locator
+    page.wait_for_selector('.label.vertical')
+    assert find('footer .modes').is_visible() and not find('nav:visible').count()
+    top = find('img').bounding_box()['y']
+    assert 0 <= top <= 144, ('single page header', top)
+    _geometry(page, 100)
+    capture(page, folder / 'comic-single-390.png')
+
+    # Hit the number gutter relative to the row, not the button inside it.
+    find('ol li').nth(1).tap(position={'x': 8, 'y': 20})
+    assert find('li.line.active .translated').inner_text() == '等等！'
+    assert find('.translated:visible').all_text_contents().count('等等！') == 1
+    assert not find('#tap:focus').count()
+    _selection_in_view(page)
+    capture(page, folder / 'comic-single-390-tap.png')
+    find('#overlay').press('Enter')
+    find('.pair').first.press('Enter')
+    assert find('li.active .pair:focus .source').inner_text() == 'Ready?'
+    page.set_viewport_size({'width': 893, 'height': 955})
+    page.wait_for_selector('.sheet .label')
+    box = find('img').bounding_box()
+    assert 810 < box['width'] < 840 and 100 < box['y'] < 130, box
+    assert find('.source').first.bounding_box()['x'] < find('.translated').first.bounding_box()['x']
+    _selection_in_view(page)
+    capture(page, folder / 'comic-single-893-tap.png')
+    # Blank paper inside a known bubble, outside the text box.
+    find('.pair').nth(1).press('Enter')
+    find('img').tap(position={'x': box['width'] * 58 / 600, 'y': box['height'] / 4})
+    assert find('.active .source').inner_text() == 'Ready?'
+    assert find('.trace polygon').count() == 1
+    _selection_in_view(page)
+    page.close()
 
 
 def _portrait(folder):
@@ -76,11 +120,88 @@ def _portrait(folder):
     return Path(comic.build(root)['reader']).as_uri()
 
 
+def _selection_in_view(page):
+    # Reading a bubble must never require seeing the transcript.
+    visible = page.locator('.sheet .label:visible, .sheet .tap-note:visible')
+    assert visible.count() == 1
+    assert visible.text_content() == page.locator('.active .translated').text_content()
+    assert visible.evaluate("""node => {
+        const view = node.closest('.viewport').getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        const bottom = document.querySelector('footer').getBoundingClientRect().top;
+        return box.top >= Math.max(view.top,0)-1 && box.bottom <= Math.min(view.bottom,bottom,innerHeight)+1 &&
+               box.left >= Math.max(view.left,0)-1 && box.right <= Math.min(view.right,innerWidth)+1 &&
+               node.scrollWidth <= node.clientWidth+1 && node.scrollHeight <= node.clientHeight+1;
+    }"""), (page.viewport_size, 'in-image translation clipped', visible.bounding_box())
+    if page.locator('.tap-note:visible').count():
+        assert not page.locator('.trace:visible').count()
+        assert visible.evaluate("n => getComputedStyle(n).borderStyle === 'solid'")
+    else:
+        assert page.locator('.trace:visible').count() == 1, 'missing selection outline'
+
+
+def _check_small_type(browser, folder, capture):
+    """A vertical speech balloon at phone scale should keep its own lettering size."""
+    path = folder / 'Signal.png'
+    sheet = Image.new('L', (1200, 1600), 'white')
+    draw = ImageDraw.Draw(sheet)
+    draw.rectangle((70, 75, 1140, 840), outline='black', width=3)
+    draw.ellipse((820, 100, 1100, 490), outline='black', width=3)
+    font = ImageFont.load_default(size=26)
+    boxes = []
+    for x, column in zip((1000, 960, 920), ('PLATFORM', '23', 'BOARDING')):
+        for i, ch in enumerate(column):
+            draw.text((x, 180+30*i), ch, font=font, anchor='mm', fill='black')
+        boxes.append([1, x-14, 165, x+14, 165+len(column)*30, 28])
+    sheet.save(path)
+    plan = comic.prepare(dict(input=str(path), target_lang='zh', temp_root=str(folder)))
+    root = Path(plan['temp_dir'])
+    item = plan['pages'][0]
+    side = dict(blocks=['PLATFORM 23 BOARDING'], translations=['第23站台的列车已经开始检票。'],
+                boxes=boxes, bubbles=[1], vertical=[1], sha256=item['sha256'])
+    (root / item['sidecar']).write_text(json.dumps(side), encoding='utf-8')
+    url = Path(comic.build(root)['reader']).as_uri()
+    page = browser.new_page(offline=True, is_mobile=True, has_touch=True,
+                            viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(3500)
+    page.goto(url)
+    find = page.locator
+    img = find('img')
+    img.evaluate('i => i.decode()')
+    box = img.bounding_box()
+    point = {'x': box['width'] * 960/1200, 'y': box['height'] * 280/1600}
+    img.tap(position=point)
+    _selection_in_view(page)
+    assert find('.label.vertical:visible').count() == 1 and not find('.tap-note').count()
+    assert find('.trace polygon').count() == 1
+    assert find('.digits').text_content() == '23'
+    assert find('.digits').evaluate("n=>getComputedStyle(n).textCombineUpright") == 'all'
+    assert img.bounding_box() == box
+    size = find('.label b').evaluate('n=>parseFloat(getComputedStyle(n).fontSize)')
+    assert size == 28 and size * box['width']/1200 < 14
+    capture(page, folder / 'comic-small-type.png')
+    find('.focus-line').tap()
+    _selection_in_view(page)
+    assert size * img.bounding_box()['width']/1200 >= 15
+    capture(page, folder / 'comic-small-type-zoom.png')
+    page.set_viewport_size({'width': 844, 'height': 390})
+    page.wait_for_function("() => innerWidth === 844 && document.querySelector('img').width >= 900")
+    _selection_in_view(page)
+    capture(page, folder / 'comic-small-type-rotated.png')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.wait_for_function("() => innerWidth === 390 && document.querySelector('img').width < 900")
+    find('.focus-line').press('Enter')
+    assert img.bounding_box() == box
+    img.tap(position=point)
+    assert not find('.trace:visible, .label:visible, .focus-line:visible').count()
+    page.close()
+
+
 def _check_portrait(browser, folder, capture):
     url = _portrait(folder)
     page = browser.new_page(offline=True, viewport={'width': 1440, 'height': 844})
     page.set_default_timeout(3500)
-    page.goto(url)
+    page.goto(url + '#overlay')
     find = page.locator
     page.wait_for_selector('.label')
     # Keep the lettering when a word is too long. Never split it.
@@ -104,12 +225,23 @@ def _check_portrait(browser, folder, capture):
     page.wait_for_function("""() => {
         const bottom = selector => document.querySelector('article:not([hidden]) ' + selector)
             .getBoundingClientRect().bottom;
-        return bottom('img') > 0 && bottom('.tools') <= innerHeight && bottom('.dialogue') > innerHeight;
+        return bottom('img') > 0 && bottom('img') <= document.querySelector('footer').getBoundingClientRect().top+1 && bottom('.dialogue') > innerHeight;
     }""")
     capture(page, folder / 'comic-portrait-1440-scrolled.png')
 
-    # Screen size limits must not apply to paper, which may be narrow or wide.
+    image = find('img:visible')
+    before = image.bounding_box()['width']
     find('#tap').press('Enter')
+    after = image.bounding_box()['width']
+    assert abs(after - before) <= 1, ('portrait resized in tap mode', before, after)
+    page.keyboard.press('ArrowRight')
+    assert find('.tap-note').text_content() == 'Unbelievable!'
+    box = image.bounding_box()
+    assert box['y'] + box['height'] * 60/1000 >= 0, 'first balloon clipped'
+    _selection_in_view(page)
+    capture(page, folder / 'comic-portrait-1440-tap.png')
+
+    # Screen size limits must not apply to paper, which may be narrow or wide.
     page.emulate_media(media='print')
     for width in (700, 816):
         page.set_viewport_size({'width': width, 'height': 1056})
@@ -122,7 +254,7 @@ def _check_portrait(browser, folder, capture):
     page.close()
 
     page = browser.new_page(offline=True, viewport={'width': 1440, 'height': 844})
-    page.goto(url)
+    page.goto(url + '#overlay')
     page.wait_for_selector('.label')
     assert len(re.findall(rb'/Subtype\s*/Image', page.pdf())) == 3, 'the PDF lacks pages the reader has not opened'
     page.close()
@@ -135,9 +267,7 @@ def _check_portrait(browser, folder, capture):
         page.goto(url)
         page.locator('.pair').nth(2).tap()
         assert page.locator('.active .source').inner_text() == 'HALT'
-        for selector in ('.line:visible', '.mark:visible'):
-            box = page.locator(selector).bounding_box()
-            assert 0 <= box['y'] and box['y'] + box['height'] <= height, (width, selector, box)
+        _selection_in_view(page)
         if width == 844:
             capture(page, folder / 'comic-landscape-tap.png')
         page.close()
@@ -145,13 +275,15 @@ def _check_portrait(browser, folder, capture):
 
 def _geometry(page, scale):
     width = page.viewport_size['width']
-    errors = page.evaluate("""([stacked, touch]) => {
+    errors = page.evaluate("""touch => {
         const errors = [];
         if (document.documentElement.scrollWidth > innerWidth) errors.push('page overflows');
         const article = document.querySelector('article:not([hidden])');
         const art = article.querySelector('.art').getBoundingClientRect();
         const text = article.querySelector('.dialogue').getBoundingClientRect();
-        if (stacked ? art.bottom > text.top : art.right > text.left) errors.push('overlapping columns');
+        if (art.bottom > text.top && art.right > text.left) errors.push('overlapping columns');
+        if (article.classList.contains('wide') && innerHeight >= 844 && art.width < Math.min(innerWidth, 900)*.78)
+            errors.push('landscape panel is too narrow');
         for (const node of document.querySelectorAll('button, select, .save, ol li, .credit, .active, .label')) {
             const box = node.getBoundingClientRect();
             if (!box.width || !box.height) continue;
@@ -161,13 +293,15 @@ def _geometry(page, scale):
                 errors.push('small control ' + (node.id || node.className));
         }
         return errors;
-    }""", [width <= STACK_LIMIT, int(TOKENS['touch'].removesuffix('px'))])
+    }""", int(TOKENS['touch'].removesuffix('px')))
     assert not errors, ('comic', width, scale, errors)
 
 
 def check_comic(browser, folder, capture):
-    url, original = _fixture(folder)
-    for width in (320, 390, 480, 481, 768, 769, 1099, 1100, 1440):
+    url, single, original = _fixture(folder)
+    _check_single(browser, folder, capture, single)
+    _check_small_type(browser, folder, capture)
+    for width in (320, 390, 480, 481, 768, 769, 893, 1099, 1100, 1440):
         mobile = width <= STACK_LIMIT
         page = browser.new_page(offline=True, reduced_motion='reduce', is_mobile=mobile, has_touch=mobile,
                                 viewport={'width': width, 'height': 844})
@@ -176,15 +310,20 @@ def check_comic(browser, folder, capture):
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(url)
         find = page.locator
+        assert find('#tap').get_attribute('aria-pressed') == 'true'
+        assert not find('.label:visible, .tap-note:visible, .ink i:visible, .trace:visible, .focus-line:visible').count()
+        find('#overlay').press('Enter')
         page.wait_for_selector('.label.vertical')
+        assert find('nav #back:visible, nav #index:visible, nav #forward:visible').count() == 3
         assert find('.label b').all_text_contents() == ['准备好了？', '等等！']
+        assert not find('.trace:visible, .focus-line:visible').count()
         assert find('.vertical b').evaluate('b => getComputedStyle(b).writingMode') == 'vertical-rl'
         assert find('li.placed').count() == 2 and find('ol li:visible').count() == 3
         _geometry(page, 100)
         if width in (390, 768, 1440):
             capture(page, folder / f'comic-{width}-overlay.png')
         find('#original').press('Enter')
-        assert not find('.label:visible,.mark:visible,.line:visible').count()
+        assert not find('.label:visible,.tap-note:visible,.line:visible').count()
         if width == 390:
             capture(page, folder / 'comic-390-original.png')
         if width == 1440:
@@ -195,13 +334,39 @@ def check_comic(browser, folder, capture):
         # Tap the centre of the vertical word in scaled image coordinates.
         image = find('img:visible')
         box = image.bounding_box()
-        (image.tap if mobile else image.click)(position={'x': box['width'] * 498/600, 'y': box['height']/2})
+        hit = image.tap if mobile else image.click
+        position = {'x': box['width'] * 498/600, 'y': box['height']/2}
+        hit(position=position)
+        assert image.bounding_box() == box
+        _selection_in_view(page)
         assert find('.active .translated:visible').text_content() == '等等！'
-        assert find('.mark:visible').count() == 1 and find('#tap').get_attribute('aria-pressed') == 'true'
+        assert find('#tap').get_attribute('aria-pressed') == 'true'
         _geometry(page, 100)
         if width == 390:
             capture(page, folder / 'comic-390-tap.png')
+        hit(position=position)
+        assert not find('.label:visible, .tap-note:visible, .ink i:visible, .trace:visible, .focus-line:visible').count()
+        assert image.bounding_box() == box
+        hit(position=position)
         page.keyboard.press('ArrowRight')
+        _selection_in_view(page)
+        assert '列车' in find('.sheet .tap-note').text_content()
+        if width == 390:
+            capture(page, folder / 'comic-390-tap-long.png')
+            # The whole temporary translation takes taps, even if another
+            # source is directly under its visible text.
+            note = find('.tap-note')
+            assert note.evaluate('''n => {
+                const r = n.getBoundingClientRect();
+                return document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) === n;
+            }''')
+            note.tap()
+            assert not find('.tap-note:visible, .active:visible').count()
+            find('#forward').tap()
+            assert find('#tap').is_disabled() and find('#original').get_attribute('aria-pressed') == 'true'
+            find('#back').tap()
+            assert find('#tap').get_attribute('aria-pressed') == 'true'
+            find('.pair').nth(2).press('Enter')
         assert '列车' in find('.active .translated:visible').text_content()
         find('.zoom:visible').press('Enter')
         assert find('.viewport.big').evaluate('el => el.scrollWidth > el.clientWidth')
@@ -212,6 +377,11 @@ def check_comic(browser, folder, capture):
         page.evaluate('scrollTo(0, 0)')
         _geometry(page, 200)
         if width == 390:
+            assert find('.modes button').evaluate_all('''buttons => buttons.every(button => {
+                const range = document.createRange();
+                range.selectNodeContents(button);
+                return range.getClientRects().length === 1;
+            })'''), 'short mode labels wrapped at double text size'
             capture(page, folder / 'comic-390-large.png')
         find('#tap').press('Enter')
         _geometry(page, 200)

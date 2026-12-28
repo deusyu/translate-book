@@ -133,11 +133,13 @@ Report failures, unreadable areas and any limits on in-image translation.
 On success, give the user the `reader` path from the result, the `book.html`
 in a separate `_translated` folder. Keep that folder together with any
 images. A working copy stays at `<temp_dir>/book.html`. Comics produce
-HTML only. With JavaScript, readers can switch
-between the original, in-image translations and tap-to-read with parallel
-text. Only clear, flat backgrounds with room for the translation qualify.
-Other text stays visible in the art with its translation in the parallel
-list. Vertical translations are available for Chinese, Japanese and Korean.
+HTML only. With JavaScript, the reader opens in tap-to-read mode. Tap a
+bubble to translate it in place and tap again to restore the original.
+Enlarge small lettering together with the artwork. If a translation cannot
+fit safely, it appears temporarily over the source. Lines without positions
+have translations only in the parallel list. Readers can also switch to the
+original or show all translations that fit on clear, flat backgrounds at
+once. Chinese, Japanese and Korean translations support vertical lettering.
 Stop here.
 
 ### 2. Preprocess — Convert to Markdown Chunks

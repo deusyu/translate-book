@@ -95,13 +95,40 @@ complete label table outside that coordinate system.
 
 ### Comics
 
-The comic reader displays the original page and a list of dialogue in reading
-order. On a wide screen the art takes three fifths of the available spread.
-Keep the tap selection and its translation visible together, including on
-tall pages. Overlay positions and type sizes use source pixels, measured with
-the browser font before scaling. Vertical CJK runs start on the right.
+The comic reader centers landscape artwork on a folio with a small running
+title, zoom and save actions above, and the three reading modes below. The
+folio tokens give this surface its own warm paper, ink, secondary ink, rule
+and vermilion accent. The 900 px width cap, 36 px inset (space-9), 0.22 em
+title tracking and 8 px active dot leave the illustration visually dominant.
+A short landscape screen and a portrait comic in a wide window can put art
+and dialogue side by side. Reserve three fifths of that spread for the art.
+
+Use an equal source and translation column when the dialogue has at least
+700 px. Otherwise stack the two within one selectable row, source first.
+Keep page navigation for multi-page books. Tap mode starts with the original art.
+A tap replaces just the selected lettering in place. Another tap restores
+the original. Keep the artwork stationary and never jump to the transcript.
+Explicit line navigation may bring a new balloon into view. If possible trace a
+closed balloon from its paper pixels so tapping its margins also works.
+Otherwise use the measured text as the tap target. Preserve the original
+line art. In tap mode, trace the selected balloon in vermilion. Use a thin
+rectangle for a caption without a closed outline. Clear both on deselection.
+
+Overlay positions and type sizes use source pixels, measured with
+the browser font before scaling. Start at the original estimated em. Reduce
+it only if the browser cannot fit the wrapped text in the safe area.
+Vertical CJK runs start on the right. A two-digit number occupies one upright
+cell. When space permits, use 1.28 leading (leading-balloon) and 0.04 em
+tracking (balloon-tracking) to give vertical strokes more separation.
+Do not add a column or shrink type to make room for extra tracking.
 Never split a word to make it fit. If letters would cross a border or a glyph
-touches the balloon outline, keep the original and its transcript.
+touches the balloon outline, leave the original in full overlay mode. For
+tap mode, show a temporary translation centered over the source text when
+the lettering cannot fit safely or the tapped text is clipped by the viewport.
+If the page scale makes a placed translation smaller than the secondary
+caption (type-small), offer a closer view centered on that line. Keep the
+whole panel and its typography at the same scale.
+Keep the complete transcript available, including lines without coordinates.
 Art taller than the window scrolls to its last row and stays there, so every
 part of the page and its controls can be reached beside a long list. Do not
 shrink it, which would make the lettering harder to read. With scripting

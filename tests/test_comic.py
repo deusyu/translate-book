@@ -6,6 +6,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
@@ -64,6 +65,49 @@ class DialogueTests(unittest.TestCase):
                     [1, 1, 2, 81, 15, 8], [1, 1, 2, 10, 61, 8], [1, 1, 2, 10, 15, 14]):
             with self.subTest(box=box), self.assertRaises(ValueError):
                 comic.dialogue(sidecar(boxes=[box]), PAGE)
+
+
+class OutlineTests(unittest.TestCase):
+    def test_skip_non_bubbles_and_missing_locations_before_decoding(self):
+        entries = comic.dialogue(sidecar(boxes=[FIRST], bubbles=[2]), PAGE)["entries"]
+        with mock.patch.object(comic_layout, "_raster", side_effect=AssertionError):
+            self.assertEqual(comic_layout.balloon_outlines(IMAGE, entries), {})
+
+    def test_trace_one_balloon_for_two_columns_but_never_highlight_a_shared_or_open_one(self):
+        with mock.patch.dict(sys.modules, {"numpy": None}):
+            try:
+                from PIL import Image, ImageDraw
+            except ImportError:
+                self.skipTest("Pillow is not installed")
+            sheet = Image.new("L", (150, 125), 255)
+            draw = ImageDraw.Draw(sheet)
+            draw.ellipse((62, 2, 149, 112), outline=0, width=2)
+            draw.rectangle((117, 34, 121, 82), fill=0)
+            draw.rectangle((90, 32, 94, 79), fill=0)
+            line = dict(bubble=True, boxes=[[112, 30, 126, 86, 14], [84, 29, 98, 85, 14]])
+            peer = dict(bubble=False, boxes=[[93, 40, 105, 76, 12]])
+
+            def outlines(entries):
+                stream = BytesIO()
+                sheet.save(stream, format="PNG")
+                return comic_layout.balloon_outlines(stream.getvalue(), entries)
+
+            path = outlines([dict(peer, boxes=[]), line])[1]
+            self.assertLessEqual(len(path), 128)
+            # Follow the ellipse itself, including its right edge at the page boundary.
+            for x, y in path:
+                self.assertAlmostEqual(((x-106)/42)**2 + ((y-57)/54)**2, 1, delta=.12)
+            self.assertEqual(outlines([line, peer]), {})
+            draw.rectangle((59, 47, 72, 69), fill=255)
+            self.assertEqual(outlines([line]), {})
+
+    def test_excessive_windows_are_rejected_before_cropping(self):
+        raster = mock.MagicMock(mode="L", width=9000, height=9000)
+        raster.__enter__.return_value = raster
+        entry = dict(bubble=True, boxes=[[1, 1, 4000, 5000, 60]])
+        with mock.patch.object(comic_layout, "_raster", return_value=raster):
+            self.assertEqual(comic_layout.balloon_outlines(IMAGE, [entry]), {})
+        raster.crop.assert_not_called()
 
 
 class LayoutTests(unittest.TestCase):

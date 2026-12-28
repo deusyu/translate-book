@@ -272,3 +272,103 @@ def layout(data, entries, target):
     return {i: plan for i, plan in candidates.items()
             if not any(i != j and _overlap(plan['rect'], peer['rect'])
                        for j, peer in candidates.items())}
+
+
+def _trace(mask, x, y):
+    """Walk pixel edges clockwise, keeping the balloon's paper on the right."""
+    start = x, y
+    dx, dy = 1, 0
+    pixels = mask.load()
+    chain = []
+    for _ in range(4 * (mask.width + mask.height)):
+        chain.append((x, y))
+        x, y = x + dx, y + dy
+        # A path reaching our crop might be an open balloon or a panel.
+        if not (0 < x < mask.width and 0 < y < mask.height):
+            break
+        a, b = x + (dx-dy)//2, y + (dx+dy)//2  # pixel ahead to the right
+        if not pixels[a, b]:
+            dx, dy = -dy, dx
+        elif pixels[a+dy, b-dx]:
+            dx, dy = dy, -dx
+        if (x, y) == start and (dx, dy) == (1, 0):
+            return chain
+    return []
+
+
+def _balloon(crop, origin, boxes, others, em):
+    """Look above the text for a closed contour. Retry on a reduced mask
+    to bridge small breaks in a scanned line. Never change the source."""
+    from PIL import Image, ImageDraw
+
+    x0, y0 = origin
+    l, t, r, b = _union(boxes)
+    for scale, cutoff in ((1, 215), (max(2, round(em/12)), 240)):
+        mask = crop.reduce(scale).point(lambda v: 255 if v >= cutoff else 0)
+        x = ((l+r)//2-x0)//scale
+        top = min(mask.height-1, (t+em//4-y0)//scale)
+        starts = [y for y in range(top, 0, -1)
+                  if mask.getpixel((x, y)) and not mask.getpixel((x, y-1))]
+        for y in starts[:6]:
+            chain = _trace(mask, x, y)
+            if not chain:
+                continue
+            # Exclude glyph holes, entire panels and paths following letters.
+            xs, ys = zip(*chain)
+            w, h = max(xs)-min(xs), max(ys)-min(ys)
+            if (max(w, h)*scale <= 1.25*em or w*scale < .95*(r-l) or h*scale < .95*(b-t)
+                    or w*h*scale*scale > 8*(r-l)*(b-t) or len(chain) > 2.8*(w+h)):
+                continue
+            # Only accept clockwise loops with a substantial paper interior.
+            area2 = sum(px*qy - qx*py for (px, py), (qx, qy) in zip(chain, chain[1:]+chain[:1]))
+            if area2 < w*h:
+                continue
+            shape = Image.new('L', mask.size)
+            ImageDraw.Draw(shape).polygon(chain, fill=255)
+
+            def inside(box):
+                left, top, right, bottom, _ = box
+                u = ((left+right)//2-x0)//scale
+                v = ((top+bottom)//2-y0)//scale
+                return 0 <= u < mask.width and 0 <= v < mask.height and shape.getpixel((u, v))
+
+            if not all(map(inside, boxes)) or any(map(inside, others)):
+                continue
+            # Average short arcs to smooth stair-steps and bound the HTML size.
+            step = max(2, (len(chain)+127)//128)
+            path = []
+            for n in range(0, len(chain), step):
+                xx, yy = zip(*chain[n:n+step])
+                path.append([x0 + round(scale*sum(xx)/len(xx)), y0 + round(scale*sum(yy)/len(yy))])
+            return path
+
+
+def balloon_outlines(data, entries):
+    """Optional tap targets indexed by utterance, in original image pixels."""
+    outlines = {}
+    budget = 12*1024*1024
+    if not any(e['bubble'] and e['boxes'] for e in entries):
+        return outlines
+    with _raster(data) as raster:
+        if raster.mode not in ('L', 'RGB') or 'transparency' in raster.info:
+            return outlines
+        for i, entry in enumerate(entries):
+            boxes = entry['boxes']
+            if not entry['bubble'] or not boxes:
+                continue
+            em = int(median(q[4] for q in boxes))
+            l, t, r, b = _union(boxes)
+            pad = 4*em
+            x0, y0 = max(0, l-pad), max(0, t-pad)
+            x1, y1 = min(raster.width, r+pad), min(raster.height, b+pad)
+            size = (x1-x0)*(y1-y0)
+            if (not 6 <= em <= 160 or max(x1-x0, y1-y0) > 2048
+                    or size > min(budget, 2*1024*1024)):
+                continue
+            budget -= size
+            others = [q for j, peer in enumerate(entries) if i != j for q in peer['boxes']]
+            crop = raster.crop((x0, y0, x1, y1)).convert('L')
+            path = _balloon(crop, (x0, y0), boxes, others, em)
+            if path:
+                outlines[i] = path
+    return outlines

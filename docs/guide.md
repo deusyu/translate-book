@@ -82,7 +82,9 @@ Install Pillow for Python 3.9+ (`python3 -m pip install Pillow`). Your subagents
 
 Open `book.html` in the exported folder, for example `chapter-1_comic_translated/`. Keep the folder together with any images. Comics export to HTML only.
 
-Enable JavaScript to switch between the original, translated lettering and tap-to-read mode. You can also compare each line with its translation in the list. Only text with a clear, flat background and enough space can be overlaid. If placement fails, the original stays visible and you can read the translation in the list. Vertical lettering is supported for translations into Chinese, Japanese and Korean.
+With JavaScript enabled, the reader opens in **Tap to read** mode. Tap a bubble to translate it in place. Tap again to restore the original. For small lettering, choose **Enlarge line** to zoom in on the bubble and surrounding artwork. If the translation cannot fit safely, it appears temporarily over the source.
+
+Choose **In image** to show all translations that fit on clear, flat backgrounds at once, or **Original** to see the untouched page. Chinese, Japanese and Korean translations support vertical lettering. The list pairs each line with its translation. For lines without a known position, the translation appears only in the list.
 
 <a id="requirements"></a>
 
