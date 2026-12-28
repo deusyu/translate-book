@@ -322,6 +322,13 @@ def _check_navigation(browser, url, portrait):
     page.keyboard.press('ArrowLeft')
     assert page.locator('#count').inner_text() == '1 / 2'
     page.goto(portrait)
+    page.set_viewport_size({'width': 844, 'height': 390})
+    _settle(page)
+    for mode in ('overlay', 'original', 'tap'):
+        page.locator('#' + mode).press('Enter')
+        assert page.evaluate('scrollY') == 0, 'focusing the sticky controls moved the page'
+    page.set_viewport_size({'width': 390, 'height': 844})
+    _settle(page)
     for selected in (False, True):
         page.locator('#forward').click()
         if selected:

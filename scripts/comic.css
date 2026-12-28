@@ -1,6 +1,9 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-html { --dock: $tb-rail$; scroll-padding-bottom: var(--dock); }
+html { --dock: $tb-rail$; }
+/* Reserve space when focusing content. The sticky controls themselves
+   are already visible and focusing them should not move the page. */
+html:has(main :focus) { scroll-padding-bottom: var(--dock); }
 body {
     --gutter: $tb-space-9$;
     --edge: $tb-space-5$;
