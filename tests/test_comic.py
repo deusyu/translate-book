@@ -101,6 +101,34 @@ class OutlineTests(unittest.TestCase):
             draw.rectangle((59, 47, 72, 69), fill=255)
             self.assertEqual(outlines([line]), {})
 
+    def test_open_balloon_does_not_turn_the_surrounding_panel_into_a_tap_target(self):
+        enter_context(self, mock.patch.dict(sys.modules, {"numpy": None}))
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        sheet = Image.new("L", (500, 340), 255)
+        draw = ImageDraw.Draw(sheet)
+        draw.rectangle((10, 10, 345, 280), outline=0, width=2)
+        draw.ellipse((40, 25, 290, 240), outline=0, width=2)
+        for y in (65, 110, 155):
+            for x in (90, 125, 160, 195):
+                draw.rectangle((x, y, x+28, y+31), outline=0, width=3)
+        line = dict(bubble=True, boxes=[[90, 65, 224, 187, 35]])
+
+        def outlines(page):
+            stream = BytesIO()
+            page.save(stream, format="PNG")
+            return comic_layout.balloon_outlines(stream.getvalue(), [line])
+
+        self.assertLessEqual(max(x for x, y in outlines(sheet)[0]), 290)
+        # The upward search can encounter either an open arc or the panel first.
+        for gap in ((30, 90, 60, 170), (120, 20, 210, 50)):
+            with self.subTest(gap=gap):
+                opened = sheet.copy()
+                ImageDraw.Draw(opened).rectangle(gap, fill=255)
+                self.assertFalse(outlines(opened))
+
     def test_excessive_windows_are_rejected_before_cropping(self):
         raster = mock.MagicMock(mode="L", width=9000, height=9000)
         raster.__enter__.return_value = raster

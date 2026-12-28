@@ -24,6 +24,9 @@ def _fixture(folder):
     draw.rectangle((8, 208, 388, 392), outline='black', width=4)
     draw.text((198, 300), 'STOP', font=font, anchor='mm', fill='black')
     page.save(source / '1.png')
+    opened = folder / 'Open.png'
+    draw.rectangle((20, 84, 55, 117), fill='white')
+    page.save(opened)
     draw.rectangle((0, 0, 600, 400), fill='white', outline='black', width=8)
     draw.line([(20, 380), (300, 26), (580, 380)], fill='black', width=6)
     page.save(source / '2.png')
@@ -43,10 +46,10 @@ def _fixture(folder):
         return Path(comic.build(root)['reader']).as_uri()
 
     first = source / '1.png'
-    return build(source), build(first), first.read_bytes()
+    return build(source), build(first), first.read_bytes(), build(opened)
 
 
-def _check_single(browser, folder, capture, url):
+def _check_single(browser, folder, capture, url, opened):
     page = browser.new_page(offline=True, is_mobile=True, has_touch=True,
                             viewport={'width': 390, 'height': 844})
     page.set_default_timeout(3500)
@@ -82,6 +85,19 @@ def _check_single(browser, folder, capture, url):
     assert find('.active .source').inner_text() == 'Ready?'
     assert find('.trace polygon').count() == 1
     _selection_in_view(page)
+    # The same panel with a gap in the balloon. A tap in its far corner
+    # must not light up the whole panel, but the original words still work.
+    page.goto(opened)
+    img = find('img')
+    img.evaluate('i => i.decode()')
+    scale = img.bounding_box()['width'] / 600
+    img.tap(position={'x': 360*scale, 'y': 166*scale})
+    assert not find('.active, .trace, .tap-note').count()
+    img.tap(position={'x': 198*scale, 'y': 100*scale})
+    assert find('.active .source').inner_text() == 'Ready?'
+    assert find('.trace.rect').count() == 1
+    _selection_in_view(page)
+    capture(page, folder / 'comic-open-balloon.png')
     page.close()
 
 
@@ -140,6 +156,53 @@ def _selection_in_view(page):
         assert page.locator('.trace:visible').count() == 1, 'missing selection outline'
 
 
+def _check_tap_edges(browser, folder, capture, url):
+    page = browser.new_page(offline=True, is_mobile=True, has_touch=True,
+                            viewport={'width': 390, 'height': 400})
+    page.set_default_timeout(3500)
+    page.goto(url)
+    img = page.locator('img:visible')
+    img.evaluate('i => i.decode()')
+    box = img.bounding_box()
+    scale = box['width'] / 600
+    # Only the bottom margin of the first balloon is visible. A locator
+    # tap would scroll the source back into view and conceal the bug.
+    page.evaluate('y => scrollTo(0,y)', box['y'] + 148*scale)
+    before = img.bounding_box()
+    page.touchscreen.tap(before['x'] + 198*scale, before['y'] + 162*scale)
+    assert page.locator('.tap-note').inner_text() == '准备好了？'
+    _selection_in_view(page)
+    assert img.bounding_box() == before
+    page.keyboard.press('Escape')
+
+    # Use the available width before resorting to scrolling inside the note.
+    page.evaluate('y => scrollTo(0,y)', box['y'] + 280*scale)
+    before = img.bounding_box()
+    page.touchscreen.tap(before['x'] + 198*scale, before['y'] + 300*scale)
+    _selection_in_view(page)
+    assert img.bounding_box() == before
+    capture(page, folder / 'comic-tap-edge.png')
+    page.keyboard.press('Escape')
+
+    # Even the wider note cannot fit the last sliver of the panel.
+    page.evaluate('y => scrollTo(0,y)', box['y'] + 321*scale)
+    before = img.bounding_box()
+    page.touchscreen.tap(before['x'] + 198*scale, before['y'] + 328*scale)
+    note = page.locator('.tap-note')
+    assert note.inner_text().startswith('列车')
+    assert note.evaluate("""n => {
+        const rect = n.getBoundingClientRect();
+        const bottom = n.closest('.sheet').getBoundingClientRect().bottom;
+        if (rect.top < -1 || rect.bottom > bottom+1 || n.scrollTop !== 0 ||
+            n.scrollHeight <= n.clientHeight || getComputedStyle(n).overflowY !== 'auto') return false;
+        n.scrollTop = n.scrollHeight;
+        return Math.abs(n.scrollTop + n.clientHeight - n.scrollHeight) <= 1;
+    }""")
+    assert img.bounding_box() == before
+    capture(page, folder / 'comic-tap-scroll-end.png')
+    page.close()
+
+
 def _check_small_type(browser, folder, capture):
     """A vertical speech balloon at phone scale should keep its own lettering size."""
     path = folder / 'Signal.png'
@@ -180,6 +243,10 @@ def _check_small_type(browser, folder, capture):
     size = find('.label b').evaluate('n=>parseFloat(getComputedStyle(n).fontSize)')
     assert size == 28 and size * box['width']/1200 < 14
     capture(page, folder / 'comic-small-type.png')
+    find('.focus-line').press('Enter')
+    assert find('.focus-line:focus').count() == 1
+    page.keyboard.press('Enter')
+    assert not find('.big').count() and find('.focus-line:focus').count() == 1
     find('.focus-line').tap()
     _selection_in_view(page)
     assert size * img.bounding_box()['width']/1200 >= 15
@@ -194,11 +261,51 @@ def _check_small_type(browser, folder, capture):
     assert img.bounding_box() == box
     img.tap(position=point)
     assert not find('.trace:visible, .label:visible, .focus-line:visible').count()
+    # A clipped vertical translation groups Chinese words and upright digits.
+    # The finished note must still cover the tapped column after reflow.
+    page.set_viewport_size({'width': 390, 'height': 400})
+    page.evaluate('y => scrollTo(0,y)', box['y'] + box['height'] * 190/1600)
+    before = img.bounding_box()
+    x = before['x'] + point['x']
+    page.touchscreen.tap(x, before['y'] + point['y'])
+    for width in (390, 391):
+        if width != 390:
+            page.set_viewport_size({'width': width, 'height': 400})
+            page.evaluate("""() => new Promise(done =>
+                requestAnimationFrame(() => requestAnimationFrame(done)))""")
+        note = find('.tap-note.upright')
+        assert note.count() == 1 and note.evaluate("""(n,x) => {
+            const r = n.getBoundingClientRect();
+            return r.left <= x && x <= r.right;
+        }""", x), ('vertical note missed the source', width)
+        _selection_in_view(page)
+    capture(page, folder / 'comic-vertical-edge.png')
     page.close()
 
 
 def _check_portrait(browser, folder, capture):
     url = _portrait(folder)
+    # Unlocated lines have only a transcript. Follow explicit navigation
+    # past the sticky footer, then return to an in-image translation.
+    page = browser.new_page(offline=True, viewport={'width': 390, 'height': 844})
+    page.set_default_timeout(3500)
+    page.goto(url)
+    page.locator('.pair:visible').first.press('Enter')
+    for i in range(2, 8):
+        page.keyboard.press('ArrowRight')
+        if i >= 4:
+            active = page.locator('.active .pair:focus')
+            assert active.locator('.translated').inner_text() == f'Line {i}'
+            assert active.evaluate("""button => {
+                const box = button.getBoundingClientRect();
+                return box.top >= -1 && box.bottom <= document.querySelector('footer').getBoundingClientRect().top+1;
+            }"""), ('missing line outside the viewport', i)
+    capture(page, folder / 'comic-unlocated.png')
+    for _ in range(4):
+        page.keyboard.press('ArrowLeft')
+    _selection_in_view(page)
+    page.close()
+
     page = browser.new_page(offline=True, viewport={'width': 1440, 'height': 844})
     page.set_default_timeout(3500)
     page.goto(url + '#overlay')
@@ -298,8 +405,9 @@ def _geometry(page, scale):
 
 
 def check_comic(browser, folder, capture):
-    url, single, original = _fixture(folder)
-    _check_single(browser, folder, capture, single)
+    url, single, original, opened = _fixture(folder)
+    _check_single(browser, folder, capture, single, opened)
+    _check_tap_edges(browser, folder, capture, url)
     _check_small_type(browser, folder, capture)
     for width in (320, 390, 480, 481, 768, 769, 893, 1099, 1100, 1440):
         mobile = width <= STACK_LIMIT

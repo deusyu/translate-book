@@ -90,18 +90,19 @@ article + article { margin-top: $tb-space-8$; }
 }
 .status:empty { display: none; }
 .tap-note {
-    position: absolute; cursor: pointer; touch-action: manipulation; display: grid; place-items: center;
+    position: absolute; cursor: pointer; touch-action: manipulation;
+    overflow: auto; align-content: safe center;
     width: max-content; text-align: center; text-wrap: balance; line-break: strict;
     padding: $tb-space-2$ $tb-space-3$;
     border: $tb-hairline$ solid var(--accent); border-radius: $tb-radius-block$;
     background: $tb-paper$; color: $tb-print-ink$;
     font: 550 $tb-type-base$/$tb-leading-heading$ system-ui, sans-serif;
 }
+.tap-note.tight { padding-block: $tb-space-1$; line-height: $tb-leading-balloon$; }
 .tap-note.upright {
     writing-mode: vertical-rl; text-orientation: mixed;
     font-size: $tb-type-secondary$; padding-inline: $tb-space-2$; padding-block: $tb-space-2$;
 }
-.tap-note.overflow { overflow: auto; display: block; }
 .dialogue { container-type: inline-size; }
 .caption { justify-content: space-between; gap: $tb-space-1$; flex-wrap: wrap; }
 .status, .credit, aside, .number { color: $tb-folio-secondary$; font-size: $tb-type-small$; }

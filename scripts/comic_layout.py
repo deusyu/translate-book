@@ -334,6 +334,24 @@ def _balloon(crop, origin, boxes, others, em):
 
             if not all(map(inside, boxes)) or any(map(inside, others)):
                 continue
+            # A broken balloon can sit inside a closed panel. Probe from the
+            # text towards the contour, excluding the contour itself. Ink on
+            # two sides suggests an intervening outline, not a stray speck.
+            ImageDraw.Draw(shape).polygon(chain, outline=0)
+
+            def blocked(u, v, du, dv):
+                while 0 <= u < mask.width and 0 <= v < mask.height and shape.getpixel((u, v)):
+                    if not mask.getpixel((u, v)):
+                        return True
+                    u, v = u+du, v+dv
+                return False
+
+            mid = ((t+b)//2-y0)//scale
+            if sum((blocked((l-x0)//scale-1, mid, -1, 0),
+                    blocked((r-x0+scale-1)//scale, mid, 1, 0),
+                    blocked(x, (t-y0)//scale-1, 0, -1),
+                    blocked(x, (b-y0+scale-1)//scale, 0, 1))) >= 2:
+                continue
             # Average short arcs to smooth stair-steps and bound the HTML size.
             step = max(2, (len(chain)+127)//128)
             path = []

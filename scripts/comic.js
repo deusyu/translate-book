@@ -23,6 +23,9 @@
     const modes = [...document.querySelectorAll('.modes button')];
     let page, rows, points, view, ink, image, observer;
     let index = -1, current = -1, mode = location.hash==='#overlay' ? 'overlay' : 'tap';
+    // Keep the hit in image coordinates across reflows, including taps on
+    // the rim of a balloon whose lettering is entirely off screen.
+    let tap = null;
     const footer = find('footer');
     const here = selector => page.querySelector(selector);
     function position(node, box, width, height) {
@@ -160,7 +163,7 @@
     }
     // The cover and the type are a pair. A cover left behind by an
     // unselected line would erase the original lettering from the page.
-    function paint(fromImage=false) {
+    function paint() {
         const active = mode==='tap' ? current : -1;
         const scale = image.getBoundingClientRect().width / +image.getAttribute('width');
         const minimum = parseFloat(getComputedStyle(here('.status')).fontSize);
@@ -175,40 +178,48 @@
         here('.tap-note')?.remove();
         here('.trace')?.remove();
         const focus = here('.focus-line');
-        focus.hidden = true;
-        if (active<0 || !points[active].boxes.length) return;
+        if (active<0 || !points[active].boxes.length) {
+            focus.hidden = true;
+            return;
+        }
         const point = points[active];
+        const area = view.getBoundingClientRect();
+        const clip = {
+            left:Math.max(area.left,0), right:Math.min(area.left+view.clientWidth,innerWidth),
+            top:Math.max(area.top,0), bottom:Math.min(area.top+view.clientHeight,innerHeight,footer.getBoundingClientRect().top)
+        };
         // A reader may tap the visible half of a balloon at a screen edge.
         // Keep the complete translation in view without moving the page.
-        if (fromImage && point.print && !point.print.region.hidden) {
+        if (tap && point.print) {
             const box = point.print.region.getBoundingClientRect();
-            const area = view.getBoundingClientRect();
             // A fractional pixel of scaled paper at the edge is rounding,
             // not a clipped translation.
-            if (box.top<Math.max(area.top,0)-1 || box.bottom>Math.min(area.bottom,footer.getBoundingClientRect().top)+1
-                || box.left<area.left-1 || box.right>area.right+1) {
+            if (box.top<clip.top-1 || box.bottom>clip.bottom+1 || box.left<clip.left-1 || box.right>clip.right+1) {
                 point.print.region.hidden = true;
                 if (point.print.mask) point.print.mask.hidden = true;
             }
         }
         if (!point.print || point.print.region.hidden) {
-            showNote(point,rows[active].querySelector('.translated').textContent,fromImage);
+            focus.hidden = true;
+            showNote(point,rows[active].querySelector('.translated').textContent,clip);
             return;
         }
         trace(point);
         // A small page needs a closer view, not a larger white rectangle
         // pasted over the drawing. Magnify the whole panel on request.
         const big = view.classList.contains('big');
-        if (big || point.print.size*scale<minimum) {
+        // Temporarily hiding a focused button during a repaint loses keyboard
+        // focus even if the button reappears in the same frame.
+        focus.hidden = !big && point.print.size*scale>=minimum;
+        if (!focus.hidden) {
             focus.querySelector('span').textContent = big ? ui.reset : ui.enlarge;
             focus.querySelector('use').setAttribute('href', big ? '#shrink' : '#magnify');
-            focus.hidden = false;
         }
     }
     // A noisy scan or a clipped balloon may not support safe typesetting.
     // Place a temporary, readable translation over the actual source area.
     // It belongs to the sheet so it follows the image during pan and zoom.
-    function showNote(point,translation,fromImage) {
+    function showNote(point,translation,clip) {
         const sheet = here('.sheet'), bounds = image.getBoundingClientRect();
         const sx=bounds.width/+image.getAttribute('width'), sy=bounds.height/+image.getAttribute('height');
         const left=Math.min(...point.boxes.map(b=>b[0]))*sx;
@@ -219,9 +230,15 @@
         note.className='tap-note';
         note.setAttribute('aria-hidden','true');
         sheet.append(note);
-        const area=view.getBoundingClientRect();
-        const height=Math.min(view.clientHeight,innerHeight-footer.offsetHeight);
-        const width=view.clientWidth;
+        // Use the visible part of the sheet while the tap or its lettering
+        // is in view. Explicit navigation can scroll to the note instead.
+        const leftEdge=clip.left-bounds.left, rightEdge=clip.right-bounds.left;
+        const topEdge=clip.top-bounds.top, bottomEdge=clip.bottom-bounds.top;
+        const constrain=tap && leftEdge<rightEdge && topEdge<bottomEdge &&
+            ((tap.x*sx>=leftEdge && tap.x*sx<=rightEdge && tap.y*sy>=topEdge && tap.y*sy<=bottomEdge) ||
+             (right>leftEdge && left<rightEdge && bottom>topEdge && top<bottomEdge));
+        const height=constrain ? bottomEdge-topEdge : Math.min(view.clientHeight,innerHeight-footer.offsetHeight);
+        const width=constrain ? rightEdge-leftEdge : view.clientWidth;
         const vertical=point.vertical && translation.length<=40 && height>parseFloat(getComputedStyle(note).fontSize)*6;
         if (vertical) note.classList.add('upright');
         lettering(note,translation,vertical);
@@ -235,24 +252,25 @@
         note.style.minWidth=Math.min(width,right-left+em*.5)+'px';
         note.style.minHeight=Math.min(height,bottom-top+em*.5)+'px';
         if (vertical) note.style.height=Math.min(height,Math.max(em*(lines+1.35),bottom-top+em))+'px';
-        const w=note.offsetWidth, h=note.offsetHeight;
+        // Spend the remaining width before asking the reader to scroll a
+        // long line in a shallow strip of paper. Keep the same type size.
+        if (constrain && !vertical && note.scrollHeight>note.clientHeight+1) {
+            note.classList.add('tight');
+            note.style.maxWidth=width+'px';
+        }
+        // Measure the final inline flow. In vertical text, making each word a
+        // grid item would change the column count and shift the note sideways.
+        const {width:w,height:h}=note.getBoundingClientRect();
         const clamp=(value,low,high)=>Math.max(low,Math.min(value,high));
-        let x=(left+right-w)/2, y=(top+bottom-h)/2;
-        // At the edges, keep the note within the visible part of the image.
-        // Do not pin it to the screen when the user scrolls away.
-        const x0=area.left-bounds.left, x1=area.right-bounds.left;
-        const y0=Math.max(area.top,0)-bounds.top;
-        const y1=Math.min(area.bottom,footer.getBoundingClientRect().top,innerHeight)-bounds.top;
-        if (fromImage && right>x0 && left<x1 && x1-x0>=w) x=clamp(x,x0,x1-w);
-        if (fromImage && bottom>y0 && top<y1 && y1-y0>=h) y=clamp(y,y0,y1-h);
-        note.style.left=clamp(x,0,bounds.width-w)+'px';
-        note.style.top=clamp(y,0,bounds.height-h)+'px';
-        if (note.scrollHeight>h+1 || note.scrollWidth>w+1) note.classList.add('overflow');
+        const x=clamp((left+right-w)/2, constrain ? leftEdge : 0, (constrain ? rightEdge : bounds.width)-w);
+        const y=clamp((top+bottom-h)/2, constrain ? topEdge : 0, (constrain ? bottomEdge : bounds.height)-h);
+        note.style.left=x+'px';
+        note.style.top=y+'px';
         // A note can cover a second balloon. A tap on the visible text must
         // dismiss it without selecting the lettering underneath.
         note.onclick=()=>setMode('tap');
     }
-    function update(fromImage=false) {
+    function update() {
         const tapping = mode==='tap' && rows.length>0;
         // A silent page temporarily shows the original, keeping the chosen
         // reading mode for the next page with dialogue.
@@ -262,7 +280,7 @@
             button.disabled = !rows.length && button.id==='tap';
         }
         here('.step').hidden = !tapping || rows.length<=2;
-        paint(fromImage);
+        paint();
         const placed = here('ol').querySelectorAll('.placed').length;
         here('.status').textContent = !rows.length ? ui.empty : mode==='overlay' && placed<rows.length
             ? ui.placed+' '+placed+' / '+rows.length : '';
@@ -287,7 +305,15 @@
     // Only explicit navigation follows the translated text.
     function showSelection() {
         const target = here('.tap-note') || points[current].print?.region;
-        if (!target) return;
+        if (!target) {
+            // An unlocated line has only its transcript. Keep it above the
+            // sticky controls when stepping through lines with the keyboard.
+            const row = rows[current].getBoundingClientRect();
+            const bottom = footer.getBoundingClientRect().top;
+            if (row.top<0 || row.bottom>bottom)
+                window.scrollBy(0, row.top-Math.max(0,(bottom-row.height)/2));
+            return;
+        }
         const area = view.getBoundingClientRect();
         const box = target.getBoundingClientRect();
         function delta(start,end) {
@@ -305,16 +331,17 @@
             window.scrollBy(0, (bounds.top+bounds.bottom-visible)/2-stuck);
         }
     }
-    function read(n,fromImage=false) {
+    function read(n,hit=null) {
         if (n<0 || n>=rows.length) return;
         const focused = document.activeElement;
         const follow = focused?.classList.contains('pair') && focused.matches(':focus-visible');
-        current = fromImage && current===n && mode==='tap' ? -1 : n;
+        current = hit && current===n && mode==='tap' ? -1 : n;
+        tap = current<0 ? null : hit;
         mode = 'tap';
-        update(fromImage);
+        update();
         // A tap must leave the artwork exactly under the reader's finger.
         // Only explicit line navigation may bring another balloon into view.
-        if (fromImage) return;
+        if (hit) return;
         if (follow || (focused?.disabled && focused.closest('.step')))
             rows[n].querySelector('button').focus({preventScroll:true});
         showSelection();
@@ -348,10 +375,11 @@
         });
         const hit=distance<=parseFloat(getComputedStyle(find('#tap')).minHeight)/2;
         if (event.type==='pointermove') image.classList.toggle('hot', hit);
-        else if (hit) read(nearest,true);
+        else if (hit) read(nearest,{x:x/sx,y:y/sy});
         else if (mode==='tap' && current>=0) setMode('tap');
     }
     function zoom(active) {
+        tap = null;
         view.classList.toggle('big',active);
         const control = find('.zoom');
         control.title = active ? ui.reset : ui.zoom;
@@ -452,6 +480,7 @@
     find('#forward').onclick=()=>turn(index+1);
     select.onchange=()=>turn(select.selectedIndex);
     function setMode(next) {
+        tap=null;
         current=-1;
         mode=next;
         update();
