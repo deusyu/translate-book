@@ -51,10 +51,30 @@ Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Kon
 
 Für den Skill muss dein Agent mehrere Unteragenten parallel starten können. [Installiere Python ab Version 3.9, Pandoc und Calibre](docs/guide.md#requirements) unter macOS, Linux oder unter Windows mit WSL. Dein Agent übernimmt die Übersetzung. Für die Nutzung des Modells können Kosten anfallen.
 
-Für die [Comicübersetzung](docs/guide.md#comics) aus einem Bild, einem Bilderordner oder einer CBZ-Datei in interaktives HTML brauchst du Pillow und Unteragenten, die Bilder lesen können.
-
 Abschnitte im englischsprachigen Handbuch<br>
 [Weitere Installationsmöglichkeiten](docs/guide.md#install) · [Befehle für die einzelnen Agenten und Kurztest](docs/guide.md#compatibility) · [Ausgabedateien](docs/guide.md#outputs) · [Fehlerbehebung](docs/guide.md#troubleshooting)
+
+## Comics und Manga übersetzen
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="Zwei Menschen unter einem roten Schirm. In den Sprechblasen wechselt der japanische Text zu senkrecht gesetztem Chinesisch.">
+  </picture>
+</a>
+</p>
+
+**[Comic ausprobieren · vom Japanischen ins Chinesische](https://translate.dyu.sh/demo/comics/)**
+
+Tippe auf eine Sprechblase, um die Übersetzung direkt darin zu lesen. Tippe erneut darauf, um den Originaltext zu sehen.
+
+Für die [Comicübersetzung](docs/guide.md#comics) aus einem Bild, einem Bilderordner oder einer CBZ-Datei in interaktives HTML brauchst du Pillow und Unteragenten, die Bilder lesen können.
+
+> Übersetze den Comic chapter-1.cbz mit translate-book ins Deutsche.
+
+Öffne `book.html` im Browser, um offline zu lesen. Aktiviere JavaScript, um zwischen Original und Übersetzung zu wechseln.
 
 ## Die CLI mit dem eigenen Agenten nutzen
 

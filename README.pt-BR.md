@@ -53,9 +53,29 @@ Peça a versão bilíngue já na primeira execução para que o conversor possa 
 
 A skill requer um agente que consiga executar vários subagentes em paralelo. [Instale o Python 3.9 ou superior, o Pandoc e o Calibre](docs/guide.md#requirements) no macOS, no Linux ou, se usar Windows, no WSL. Seu agente faz a tradução. O uso do modelo pode gerar cobranças.
 
+[Outras formas de instalação](docs/guide.md#install) · [Comandos por agente e teste mínimo](docs/guide.md#compatibility) · [Arquivos de saída](docs/guide.md#outputs) · [Solução de problemas](docs/guide.md#troubleshooting)
+
+## Traduzir quadrinhos e mangás
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="Duas pessoas sob um guarda-chuva vermelho. As falas em japonês dão lugar à tradução em chinês na vertical.">
+  </picture>
+</a>
+</p>
+
+**[Experimentar o leitor de quadrinhos · do japonês para o chinês](https://translate.dyu.sh/demo/comics/)**
+
+Toque em um balão para ler a tradução no lugar do texto original. Toque de novo para voltar ao original.
+
 Para [traduzir quadrinhos](docs/guide.md#comics) a partir de uma imagem, de uma pasta de páginas ou de um arquivo CBZ e gerar um HTML interativo, use o Pillow e subagentes que consigam ler imagens.
 
-[Outras formas de instalação](docs/guide.md#install) · [Comandos por agente e teste mínimo](docs/guide.md#compatibility) · [Arquivos de saída](docs/guide.md#outputs) · [Solução de problemas](docs/guide.md#troubleshooting)
+> Traduza os quadrinhos de chapter-1.cbz para o português brasileiro com o translate-book.
+
+Abra `book.html` no navegador para ler offline. Ative o JavaScript para alternar entre o original e a tradução.
 
 ## Usar a CLI com seu próprio agente
 

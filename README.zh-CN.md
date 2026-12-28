@@ -46,9 +46,29 @@ npx skills add deusyu/translate-book
 
 使用 Skill 的前提是 Agent 能并行启动多个子代理。请在 macOS、Linux 或 Windows 的 WSL 环境中[安装 Python 3.9 及以上版本、Pandoc 和 Calibre](docs/guide.zh-CN.md#requirements)。翻译时会用到你给 Agent 配置的模型，可能产生费用。
 
-要把单张图片、图片文件夹或 CBZ 里的[漫画翻译](docs/guide.zh-CN.md#comics)成可交互的 HTML，请安装 Pillow，并使用能读图的子代理。
-
 [其他安装方式](docs/guide.zh-CN.md#install) · [各 Agent 的调用命令与最小测试](docs/guide.zh-CN.md#compatibility) · [输出文件](docs/guide.zh-CN.md#outputs) · [常见问题](docs/guide.zh-CN.md#troubleshooting)
+
+## 漫画点读
+
+<p>
+<a href="https://translate.dyu.sh/demo/comics/">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/comics/preview-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/comics/in-place.png">
+    <img src="assets/comics/tap.gif" alt="红伞下的两句日文对白在气泡里换成了竖排中文。">
+  </picture>
+</a>
+</p>
+
+**[试读《雨夜问刀》· 日文译中文](https://translate.dyu.sh/demo/comics/)**
+
+点右边的气泡，看她说了什么。点左边，看他怎么回。再点同一个气泡，原文就回来了。
+
+[翻译漫画](docs/guide.zh-CN.md#comics)需要 Pillow 和能看图的子代理。可以用单张图片、图片文件夹或 CBZ。
+
+> 用 translate-book 把 chapter-1.cbz 里的漫画翻成中文。
+
+翻好后用浏览器打开 `book.html` 就能离线读。点读需启用 JavaScript。
 
 ## 自建 Agent 接入
 
