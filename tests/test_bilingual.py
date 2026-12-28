@@ -1431,6 +1431,25 @@ class BuildTests(unittest.TestCase):
                     if bilingual_page:
                         self.assertIn("book_bilingual.html: FAILED", out)
 
+    def test_relative_alias_of_failed_bundled_pandoc_is_not_a_retry_option(self):
+        root = self.temp.parent.resolve()
+        package = root / "site-packages" / "pypandoc"
+        bundled = package / "files" / "pandoc"
+        bundled.parent.mkdir(parents=True)
+        bundled.symlink_to(self.failing_pandoc())
+        spec = SimpleNamespace(origin=str(package / "__init__.py"))
+        with mock.patch("importlib.util.find_spec", return_value=spec):
+            for bilingual_page in (False, True):
+                with self.subTest(bilingual=bilingual_page):
+                    self.temp = root / f"bundled_{bilingual_page}_temp"
+                    write_temp(self.temp, "A short paragraph.\n", numbered=bilingual_page)
+                    code, out = self.main(cwd=root, pandoc_env={"PATH": "./bin"})
+                    self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED if bilingual_page else 0, out)
+                    self.assertIn(str(bundled), out)
+                    self.assertIn("status 17", out)
+                    self.assertNotIn("was skipped", out)
+                    self.assertTrue((self.temp / "book.html").is_file(), out)
+
     @process_guard.needs("pandoc")
     def test_duplicate_failed_pandoc_does_not_hide_a_different_skipped_copy(self):
         failed = self.failing_pandoc()
@@ -1447,6 +1466,29 @@ class BuildTests(unittest.TestCase):
                     self.temp = root / f"other_{repeat_tools}_{bilingual_page}_temp"
                     env = {"PATH": os.pathsep.join(entries)}
                     self.assertPandocRetry(env, bilingual_page=bilingual_page, skipped=other)
+
+    @process_guard.needs("pandoc")
+    def test_disappearing_pandoc_does_not_hide_the_next_copy_or_cache_fallback_html(self):
+        root = self.temp.parent.resolve()
+        program = root / "bin" / "pandoc"
+        program.parent.mkdir()
+        other = root / "tools" / "pandoc"
+        other.parent.mkdir()
+        other.symlink_to(Path(shutil.which("pandoc")).resolve())
+        # The next executable on PATH is also reachable through a skipped entry.
+        path = os.pathsep.join((str(program.parent), "tools", str(other.parent)))
+        for stage in ("probe", "conversion"):
+            for bilingual_page in (False, True):
+                with self.subTest(stage=stage, bilingual=bilingual_page):
+                    self.temp = root / f"{stage}_{bilingual_page}_temp"
+                    program.write_text(
+                        f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+                        f"if {stage!r} == 'conversion' and sys.argv[1:] == ['--version']:\n"
+                        "    sys.exit(0)\n"
+                        "Path(__file__).unlink()\nsys.exit(17)\n", encoding="utf-8")
+                    program.chmod(0o755)
+                    self.assertPandocRetry({"PATH": path}, bilingual_page=bilingual_page, skipped=other)
+                    self.assertFalse(program.exists())
 
     def test_pandoc_on_path_with_missing_interpreter_is_not_absent(self):
         write_temp(self.temp, TRICKY)

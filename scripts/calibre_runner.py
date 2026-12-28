@@ -81,15 +81,11 @@ _CALIBRE_ENV = (
 )
 
 
-def _same_file(left, right):
+def _is_working_directory(directory):
     try:
-        return os.path.samefile(left, right)
+        return os.path.samefile(directory, os.curdir)
     except OSError:
         return False
-
-
-def _is_working_directory(directory):
-    return _same_file(directory, os.curdir)
 
 
 def _tool_directories():
@@ -369,35 +365,41 @@ def _path_candidates(name, directories=None, *, errors=None):
             yield candidate
 
 
-def _first_executable(paths):
-    return next((path for path in paths if shutil.which(path)), None)
-
-
 def find_on_path(name):
-    return _first_executable(_path_candidates(name))
+    return next((path for path in _path_candidates(name) if shutil.which(path)), None)
 
 
-def skipped_on_path(name):
+def skipped_on_path(name, *, selected=None):
     """Describe a skipped copy without running it, or return None."""
-    # Only the first executable was selected. A later copy can still be a
-    # useful alternative even if its directory also has an absolute entry.
-    searched = dict.fromkeys(_path_candidates(name))
-    selected = _first_executable(searched)
+    searched = set(_path_candidates(name))
     for directory in os.get_exec_path():
         candidate = os.path.join(directory or os.curdir, name)
-        if candidate not in searched and shutil.which(candidate):
-            if selected and _same_file(candidate, selected):
-                continue
-            # Resolve directory symlinks before "..", but keep the command's own name.
-            path = os.path.join(os.path.realpath(directory or os.curdir), name)
-            return (f"{path} was skipped because it leads to the working directory "
-                    "or comes from a relative PATH entry")
+        if candidate in searched or not shutil.which(candidate):
+            continue
+        if selected is not None:
+            try:
+                if os.path.samestat(selected, os.stat(candidate)):
+                    continue
+            except OSError:
+                # We cannot establish that this is an alias of the failed copy.
+                pass
+        # Resolve directory symlinks before "..", but keep the command's own name.
+        path = os.path.join(os.path.realpath(directory or os.curdir), name)
+        return (f"{path} was skipped because it leads to the working directory "
+                "or comes from a relative PATH entry")
     return None
 
 
-def skipped_pandoc_message():
+class PandocAttempt:
+    """Keep the last selection for this HTML build, even if the executable disappears."""
+
+    def __init__(self):
+        self.selected = None
+
+
+def skipped_pandoc_message(attempt=None):
     """Explain how to select a skipped copy without ever running it automatically."""
-    skipped = skipped_on_path("pandoc")
+    skipped = skipped_on_path("pandoc", selected=attempt.selected if attempt is not None else None)
     if skipped:
         return f"{skipped}. If you trust it, set PYPANDOC_PANDOC to that path"
     return None
@@ -440,8 +442,11 @@ def _pandoc_path(directories=None, *, raise_on_skipped=False):
     return broken
 
 
-def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
+def run_pandoc(args, *, input_text=None, document=False, on_stderr=None, attempt=None):
     """Supervise both the availability probe and each conversion."""
+    if attempt is not None:
+        # A conversion can choose a different file than the preceding probe.
+        attempt.selected = None
     probe = args == ["--version"]
     timeout = PANDOC_PROBE_TIMEOUT if probe else PANDOC_TIMEOUT
     directories = _tool_directories()
@@ -456,8 +461,11 @@ def run_pandoc(args, *, input_text=None, document=False, on_stderr=None):
     cmd = [path, *args]
     env = _environment(directories=directories)
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode) or not os.access(path, os.X_OK):
+        selected = os.stat(path)
+        if not stat.S_ISREG(selected.st_mode) or not os.access(path, os.X_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        if attempt is not None:
+            attempt.selected = selected
         result = run_tree(cmd, timeout, env=env, input_text=input_text, document=document,
                           on_stderr=on_stderr)
     except OSError as e:

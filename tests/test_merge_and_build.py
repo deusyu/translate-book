@@ -33,7 +33,7 @@ import merge_and_build  # noqa: E402
 
 class ConvertWithPandocTests(unittest.TestCase):
     @staticmethod
-    def make_html(cmd, *, on_stderr, input_text=None):
+    def make_html(cmd, *, on_stderr, input_text=None, attempt=None):
         Path(cmd[cmd.index("-o") + 1]).write_text("<p>test</p>")
 
     def test_renders_tex_math_as_mathml(self):
@@ -54,7 +54,7 @@ class ConvertWithPandocTests(unittest.TestCase):
             "[WARNING] Could not convert TeX math a & b, rendering as TeX:\n  a & b\n    ^\n  unexpected '&'\n"
             "[WARNING] Could not convert TeX math x \\quad \\\\, rendering as TeX:\n  unexpected control sequence \\\\\n"
         )
-        def emit(cmd, *, on_stderr, input_text=None):
+        def emit(cmd, *, on_stderr, input_text=None, attempt=None):
             self.make_html(cmd, on_stderr=on_stderr)
             for byte in stderr.encode("utf-8"):
                 on_stderr(bytes([byte]))

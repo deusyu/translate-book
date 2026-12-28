@@ -32,7 +32,7 @@ from manifest import (chunk_id_from_file_name, list_chunk_files, load_manifest, 
                       read_output_text, validate_for_merge)
 from calibre_html_publish import (EXIT_PDF_BLOCKED, EXIT_TIMED_OUT, OFFSCREEN_NOTICE,
                                   _move_into_place, calibre_timeout)
-from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocConfigurationError, Terminated,
+from calibre_runner import (TERMINATING_SIGNALS, CalibreProblem, PandocAttempt, PandocConfigurationError, Terminated,
                             TimedOut, find_calibre_convert, publisher_environment, run_pandoc, run_tree,
                             skipped_pandoc_message)
 from convert import (Own, OwnDir, _remove_own_file, _write_atomically, check_cover_file, is_remote_media_url,
@@ -714,10 +714,10 @@ class _MathWarnings:
             pos = found + len(marker)
 
 
-def check_pandoc_available(*, raise_on_error=False):
+def check_pandoc_available(*, raise_on_error=False, attempt=None):
     """Allow ordinary HTML to fall back unless the configured command was rejected."""
     try:
-        run_pandoc(['--version'])
+        run_pandoc(['--version'], attempt=attempt)
         return True
     except FileNotFoundError:
         return False
@@ -751,7 +751,7 @@ def _publish_staged(stage, name, output_file):
     _move_into_place(stage, name, output_file)
 
 
-def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=None):
+def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=None, *, attempt=None):
     """Convert markdown to HTML using pandoc"""
     options = [
         '--standalone',
@@ -775,7 +775,7 @@ def convert_with_pandoc(md_file, html_file, title, lang_attr, markdown_input=Non
             name = os.path.basename(html_file)
             source = md_file if markdown_input is None else '-'
             cmd = [source, '-o', os.path.join(stage.path, name), *options]
-            run_pandoc(cmd, input_text=markdown_input, on_stderr=warnings.feed)
+            run_pandoc(cmd, input_text=markdown_input, on_stderr=warnings.feed, attempt=attempt)
             _publish_staged(stage, name, html_file)
         finally:
             stage.remove()
@@ -1163,14 +1163,16 @@ def convert_md_to_html(temp_dir, title, lang_cfg, author=None, overlay=None, *, 
     configured = bool(os.environ.get("PYPANDOC_PANDOC"))
     success = False
     try:
-        if check_pandoc_available(raise_on_error=configured):
-            success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'], markdown_input)
+        attempt = PandocAttempt()
+        if check_pandoc_available(raise_on_error=configured, attempt=attempt):
+            success = convert_with_pandoc(md_file, temp_html_file, title, lang_cfg['lang_attr'],
+                                          markdown_input, attempt=attempt)
         if not success:
             if configured:
                 raise ValueError("PYPANDOC_PANDOC did not produce HTML. Check the configured command and retry.")
             # A candidate can pass the PATH check but fail to start or convert.
             # Do not cache fallback HTML if another copy was skipped.
-            skipped = skipped_pandoc_message()
+            skipped = skipped_pandoc_message(attempt)
             if skipped:
                 raise ValueError(skipped)
     except (TimedOut, ValueError) as e:
