@@ -9,7 +9,7 @@ from pathlib import Path
 STACK_LIMIT = 768
 PRINT_POINTS = 12
 TOKENS = {
-    **{f"space-{n}": f"{n / 4:g}rem" for n in (1, 2, 3, 4, 5, 6, 8, 10, 12)},
+    **{f"space-{n}": f"{n / 4:g}rem" for n in (1, 2, 3, 4, 5, 6, 8, 9, 10, 12)},
     "indent": "2em",
     "compact-indent": "1.5em",
     "radius-inline": "4px",
@@ -27,6 +27,8 @@ TOKENS = {
     "type-print": f"{PRINT_POINTS}pt",
     "leading-heading": "1.4",
     "leading-diagram": "1.1",
+    "leading-balloon": "1.28",
+    "balloon-tracking": "0.04em",
     "leading-reading": "1.8",
     "leading-export": "1.6",
     "leading-print": "1.5",
@@ -41,6 +43,15 @@ TOKENS = {
     "highlight": "#fff4cd",
     "scrim": "rgba(19, 32, 49, 0.32)",
     "shadow": "0 2px 8px rgba(19, 32, 49, 0.12)",
+    "folio-paper": "#fbf8f2",
+    "folio-ink": "#241e1a",
+    "folio-secondary": "#6e6159",
+    "folio-line": "#d3c5b8",
+    "folio-accent": "#b23719",
+    "folio-width": "900px",
+    "folio-actions": "48rem",
+    "folio-tracking": "0.22em",
+    "folio-dot": "8px",
     "page": "700px",
     "spread": "1280px",
     "document": "800px",

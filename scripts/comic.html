@@ -8,22 +8,40 @@
 <style>$styles$</style>
 </head>
 <body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="magnify" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></symbol>
+<symbol id="shrink" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+</svg>
 <header hidden>
-<div class="heading"><span>translate-book</span><h1>$title$</h1></div>
-<nav>
-<button id="back" data-ui="back"></button>
+<button class="zoom" data-label="zoom" aria-pressed="false"><svg aria-hidden="true"><use href="#magnify"/></svg></button>
+<div class="heading">
+<h1$tracking$>$title$</h1>
+<nav hidden>
+<button id="back" data-label="back"><svg aria-hidden="true"><use href="#left"/></svg></button>
+<div class="picker">
+<span id="count" aria-hidden="true"></span><svg aria-hidden="true"><use href="#down"/></svg>
 <select id="index" aria-label="Pages"></select>
-<button id="forward" data-ui="forward"></button>
+</div>
+<button id="forward" data-label="forward"><svg aria-hidden="true"><use href="#right"/></svg></button>
 </nav>
+</div>
+<a class="save" data-label="save"><svg aria-hidden="true"><use href="#download"/></svg></a>
 </header>
 <main>
-<div class="modes" role="group" hidden>
+$pages$
+</main>
+<footer hidden>
+<div class="modes" role="group">
 <button id="original" data-ui="original"></button>
 <button id="overlay" data-ui="overlay"></button>
 <button id="tap" data-ui="tap"></button>
 </div>
-$pages$
-</main>
+<button class="focus-line" hidden><svg aria-hidden="true"><use href="#magnify"/></svg><span></span></button>
+</footer>
 <script>$script$</script>
 </body>
 </html>
