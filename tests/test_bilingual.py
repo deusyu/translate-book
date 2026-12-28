@@ -1396,6 +1396,58 @@ class BuildTests(unittest.TestCase):
         self.assertPandocRetry({"PATH": str(program.parent), "PYPANDOC_PANDOC": "pandoc"})
         self.assertFalse(program.exists())
 
+    def failing_pandoc(self):
+        program = self.temp.parent.resolve() / "bin" / "pandoc"
+        program.parent.mkdir()
+        program.write_bytes(b"#!/bin/sh\nexit 17\n")
+        program.chmod(0o755)
+        return program
+
+    def test_duplicate_path_to_failed_pandoc_preserves_the_normal_fallback(self):
+        program = self.failing_pandoc()
+        root = program.parent.parent
+        (root / "symlink").mkdir()
+        (root / "symlink" / "pandoc").symlink_to(program)
+        (root / "hardlink").mkdir()
+        os.link(program, root / "hardlink" / "pandoc")
+        absolute = str(program.parent)
+        paths = (("./bin", absolute), (absolute, "./bin"), ("symlink", absolute), ("hardlink", absolute))
+        for i, entries in enumerate(paths):
+            for bilingual_page in (False, True):
+                with self.subTest(entries=entries, bilingual=bilingual_page):
+                    stem = f"duplicate_{i}_{bilingual_page}"
+                    self.temp = root / f"{stem}_temp"
+                    write_temp(self.temp, "A short paragraph.\n", numbered=bilingual_page,
+                               translation=lambda text: text)
+                    env = {"PATH": os.pathsep.join(entries)}
+                    code, out = self.main("--export-folder", cwd=root, pandoc_env=env)
+                    self.assertEqual(code, merge_and_build.EXIT_FORMATS_FAILED if bilingual_page else 0, out)
+                    self.assertIn(str(program), out)
+                    self.assertIn("status 17", out)
+                    self.assertNotIn("was skipped", out)
+                    self.assertNotIn("PYPANDOC_PANDOC", out)
+                    page = root / f"{stem}_translated" / "book.html"
+                    self.assertIn("A short paragraph.", page.read_text(encoding="utf-8"))
+                    if bilingual_page:
+                        self.assertIn("book_bilingual.html: FAILED", out)
+
+    @process_guard.needs("pandoc")
+    def test_duplicate_failed_pandoc_does_not_hide_a_different_skipped_copy(self):
+        failed = self.failing_pandoc()
+        root = failed.parent.parent
+        other = root / "tools" / "pandoc"
+        other.parent.mkdir()
+        other.symlink_to(shutil.which("pandoc"))
+        for repeat_tools in (False, True):
+            entries = ["./bin", str(failed.parent), "tools"]
+            if repeat_tools:
+                entries.append(str(other.parent))
+            for bilingual_page in (False, True):
+                with self.subTest(entries=entries, bilingual=bilingual_page):
+                    self.temp = root / f"other_{repeat_tools}_{bilingual_page}_temp"
+                    env = {"PATH": os.pathsep.join(entries)}
+                    self.assertPandocRetry(env, bilingual_page=bilingual_page, skipped=other)
+
     def test_pandoc_on_path_with_missing_interpreter_is_not_absent(self):
         write_temp(self.temp, TRICKY)
         program = self.temp.parent / "pandoc"

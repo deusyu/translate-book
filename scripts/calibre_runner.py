@@ -81,11 +81,15 @@ _CALIBRE_ENV = (
 )
 
 
-def _is_working_directory(directory):
+def _same_file(left, right):
     try:
-        return os.path.samefile(directory, os.curdir)
+        return os.path.samefile(left, right)
     except OSError:
         return False
+
+
+def _is_working_directory(directory):
+    return _same_file(directory, os.curdir)
 
 
 def _tool_directories():
@@ -365,19 +369,25 @@ def _path_candidates(name, directories=None, *, errors=None):
             yield candidate
 
 
+def _first_executable(paths):
+    return next((path for path in paths if shutil.which(path)), None)
+
+
 def find_on_path(name):
-    return next((path for path in _path_candidates(name) if shutil.which(path)), None)
+    return _first_executable(_path_candidates(name))
 
 
 def skipped_on_path(name):
-    """After a search found nothing, say which copy it skipped, or return None if there is none.
-
-    The copy is only looked at, never run.
-    """
-    searched = set(_path_candidates(name))
+    """Describe a skipped copy without running it, or return None."""
+    # Only the first executable was selected. A later copy can still be a
+    # useful alternative even if its directory also has an absolute entry.
+    searched = dict.fromkeys(_path_candidates(name))
+    selected = _first_executable(searched)
     for directory in os.get_exec_path():
         candidate = os.path.join(directory or os.curdir, name)
         if candidate not in searched and shutil.which(candidate):
+            if selected and _same_file(candidate, selected):
+                continue
             # Resolve directory symlinks before "..", but keep the command's own name.
             path = os.path.join(os.path.realpath(directory or os.curdir), name)
             return (f"{path} was skipped because it leads to the working directory "
