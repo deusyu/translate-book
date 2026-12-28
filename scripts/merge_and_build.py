@@ -2597,7 +2597,8 @@ _CSS_ATTRIBUTES = frozenset((
 # Match runs of ordinary characters together, even for large inline images.
 _CSS_TOKEN_RE = re.compile(
     r'''/\*.*?(?:\*/|\Z)|'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*"'''
-    r'''|\burl\(\s*([^\s"')]+)?|\bimage-set\(|@import\b|@namespace\b|[(),;]''',
+    r'''|\burl\(\s*([^\s"')\\]*(?:\\.[^\s"')\\]*)*)'''  # Escaped quotes and ')' belong to the URL.
+    r'''|\bimage-set\(|\bvar\(|@import\b|@namespace\b|[(),;]''',
     re.IGNORECASE | re.DOTALL)
 # <meta http-equiv="refresh" content="0; url=...">, where "url=" and the quotes are optional.
 _REFRESH_RE = re.compile(r'''\s*[\d.]+(?:\s*[;,]|\s)\s*(?:url\s*=\s*)?["']?([^"']+)''', re.IGNORECASE)
@@ -2624,7 +2625,9 @@ class _ReaderMedia(HTMLParser):
             self.refs.append(src)
 
     def _record_css(self, css):
-        functions = []
+        # Track whether a comma at each depth can introduce an image-set
+        # candidate. Only var() in a candidate position inherits this rule.
+        image_lists = [False]
         namespace = False
         expect_url = False
         for match in _CSS_TOKEN_RE.finditer(css):
@@ -2644,12 +2647,12 @@ class _ReaderMedia(HTMLParser):
             if match[1]:  # Unquoted url(...)
                 self._record(match[1])
             if token.endswith("("):
-                functions.append(token)
-            elif token == ")" and functions:
-                functions.pop()
-            # An image-set candidate can start with a bare string. Ignore nested commas.
+                image_lists.append(token == "image-set("
+                                   or token == "var(" and expect_url and image_lists[-1])
+            elif token == ")" and len(image_lists) > 1:
+                image_lists.pop()
             expect_url = (token in ("@import", "url(", "image-set(")
-                          or token == "," and functions[-1:] == ["image-set("])
+                          or token == "," and image_lists[-1])
 
     def handle_starttag(self, tag, attrs):
         if tag == "style":
