@@ -6,6 +6,23 @@ from PIL import Image, ImageDraw, ImageFont
 import comic_reader
 
 
+def _check_first_glyph(label, path):
+    # The text range can be correct even when a fallback font paints the
+    # first character one cell too low, on top of the two upright digits.
+    x, y, radius = label.evaluate("""el => {
+        const range = document.createRange();
+        const first = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+        range.setStart(first, 0);
+        range.setEnd(first, 1);
+        const r = range.getBoundingClientRect();
+        return [r.left+r.width/2, r.top+r.height/2, Math.min(r.width, r.height)*0.3];
+    }""")
+    assert radius > 1, (path, 'collapsed first vertical cell')
+    with Image.open(path) as shot:
+        cell = shot.crop((x-radius, y-radius, x+radius, y+radius))
+        assert cell.convert('L').getextrema()[0] < 128, (path, 'missing ink in first vertical cell')
+
+
 def check_comic_type(browser, folder, capture):
     image = Image.new('L', (800, 360), 'white')
     draw = ImageDraw.Draw(image)
@@ -54,8 +71,9 @@ def check_comic_type(browser, folder, capture):
         assert label.text_content() == text
         assert label.locator('.digits').all_text_contents() == ['23'], lang
         assert label.locator('.digits').evaluate('e => getComputedStyle(e).textCombineUpright') == 'all'
-        if lang in ('ja', 'zh'):
-            capture(page, folder / f'comic-type-{lang}.png')
+        path = folder / f'comic-type-{lang}.png'
+        capture(page, path)
+        _check_first_glyph(label, path)
         # At twice the normal type size, even a wide window may not have
         # enough space for the reset control beside the three modes.
         page.evaluate("document.documentElement.style.fontSize = '200%'")

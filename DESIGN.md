@@ -121,7 +121,9 @@ end. Reserve the measured height of the mode bar for keyboard focus.
 Overlay positions and type sizes use source pixels, measured with
 the browser font before scaling. Start at the original estimated em. Reduce
 it only if the browser cannot fit the wrapped text in the safe area.
-Vertical CJK runs start on the right. Only standalone two-digit numbers
+Vertical CJK runs start on the right. Prefer a locally installed Noto Sans
+CJK variant for the target language so ideographs and Latin text share
+vertical metrics. Fall back to the system font. Only standalone two-digit numbers
 occupy one upright cell. Keep amounts, decimals and Latin codes in one
 orientation. When space permits, use 1.28 leading (leading-balloon) and 0.04 em
 tracking (balloon-tracking) to give vertical strokes more separation.

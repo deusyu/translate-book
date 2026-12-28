@@ -107,6 +107,7 @@ article + article { margin-top: $tb-space-8$; }
     writing-mode: vertical-rl; text-orientation: mixed;
     font-size: $tb-type-secondary$; padding-inline: $tb-space-2$; padding-block: $tb-space-2$;
 }
+.vertical b, .tap-note.upright { font-family: $vertical$; }
 .dialogue { container-type: inline-size; }
 .caption { justify-content: space-between; gap: $tb-space-1$; flex-wrap: wrap; }
 .status, .credit, aside, .number { color: $tb-folio-secondary$; font-size: $tb-type-small$; }

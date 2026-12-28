@@ -65,10 +65,20 @@ def render(title, target, pages, inline):
     template = expand_tokens(asset('comic.html').replace('$styles$', asset('comic.css'))
                              .replace('$script$', asset('comic.js')))
     family = lang['font_family']
-    if lang['lang_attr'].startswith('zh'):
-        script = 'Hant' if _is_traditional_chinese(target) else 'Hans'
+    tag = lang['lang_attr']
+    primary = tag.split('-')[0].lower()
+    region = {'ja': 'JP', 'ko': 'KR'}.get(primary)
+    if primary == 'zh':
+        script = 'Hant' if _is_traditional_chinese(tag) else 'Hans'
         family = _CHINESE_SERIF_FALLBACKS[script] + ', serif'
-    template = template.replace('$lang$', lang['lang_attr']).replace('$family$', family)
+        region = 'TC' if script == 'Hant' else 'SC'
+    # On Linux a system-ui fallback can give CJK a zero vertical advance
+    # next to Latin text. Prefer one local font covering both scripts.
+    vertical = 'system-ui, sans-serif'
+    if region:
+        vertical = f"'Noto Sans CJK {region}', 'Noto Sans {region}', {vertical}"
+    template = template.replace('$lang$', tag).replace('$family$', family)
+    template = template.replace('$vertical$', vertical)
     template = template.replace('$japanese$', get_lang_config('ja')['font_family'])
     # Insert book data last, once. Neither titles nor dialogue can expand
     # template markers, introduce markup, or become executable JavaScript.
