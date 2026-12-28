@@ -15,16 +15,21 @@ O `translate-book` é um projeto de código aberto que reúne uma Agent Skill e 
 Importe um livro em EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou [outro formato compatível](docs/guide.md#input-formats). Compare a tradução com o original, parágrafo por parágrafo, em uma página HTML bilíngue ou exporte a tradução em EPUB, Word ou PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/andorinha/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="Leia um trecho de Alice no País das Maravilhas em inglês e chinês. White Rabbit é traduzido como 白兔 tanto no capítulo I quanto no XII.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/andorinha/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/andorinha/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/andorinha/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/andorinha/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/andorinha/demo-dark.gif">
+    <img src="assets/andorinha/demo.gif" alt="A andorinha leva um rubi à costureira e uma safira ao jovem escritor. O chamado do príncipe mantém o ritmo nas duas noites.">
   </picture>
 </a>
 </p>
 
-**[Leia o capítulo I de Alice no País das Maravilhas (inglês e chinês)](https://translate.dyu.sh/en/demo/alice/)** · [EPUB em inglês](assets/alice/alice-ch01.epub?raw=true)
+**[Ler O Príncipe Feliz em inglês e português](assets/andorinha/README.md)** · [Amostra em inglês (Markdown)](assets/andorinha/andorinha.md?raw=true)
+
+O chamado vem do conto de Oscar Wilde. Os títulos e as frases que resumem as entregas foram escritos para esta demonstração.
 
 ## Primeiros passos
 
@@ -34,14 +39,15 @@ Use a skill no Claude Code, Codex, Cursor, OpenClaw ou em outros agentes compat�
 npx skills add deusyu/translate-book
 ```
 
-Salve [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) na pasta de trabalho e envie o pedido abaixo ao agente.
+Salve [andorinha.md](assets/andorinha/andorinha.md?raw=true) na pasta de trabalho e envie o pedido abaixo ao agente.
 
 ```text
-Use translate-book para traduzir alice-ch01.epub para o português do Brasil.
-Inclua uma página HTML bilíngue com cada parágrafo ao lado da tradução.
+Use translate-book para traduzir andorinha.md para o português do Brasil.
+Mantenha as três partes do chamado e a repetição nas duas noites.
+Gere também um HTML bilíngue com o original ao lado da tradução.
 ```
 
-Peça a versão bilíngue já na primeira execução para que o conversor possa marcar os limites de cada parágrafo. Quando o processo terminar, abra na pasta `alice-ch01_translated/` o arquivo cujo nome termina em `_bilingual.html`.
+Peça a versão bilíngue já na primeira execução para que o conversor possa marcar os limites de cada parágrafo. Quando o processo terminar, abra na pasta `andorinha_translated/` o arquivo cujo nome termina em `_bilingual.html`.
 
 ### Compatibilidade
 

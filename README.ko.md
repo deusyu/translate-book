@@ -15,16 +15,21 @@
 EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown 등 [다양한 형식](docs/guide.md#input-formats)의 책을 불러와 HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽거나 번역문을 EPUB, Word 문서, PDF로 내보낼 수 있습니다.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/watson/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="『이상한 나라의 앨리스』 영어·중국어 대역본 미리 보기. 1장과 12장 모두 White Rabbit을 白兔로 번역합니다.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/watson/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/watson/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/watson/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/watson/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/watson/demo-dark.gif">
+    <img src="assets/watson/demo.gif" alt="1장에서는 홈즈가 왓슨에게, 12장에서는 왓슨이 홈즈에게 묻는다. 두 사람은 서로 하오체를 쓴다.">
   </picture>
 </a>
 </p>
 
-**[『이상한 나라의 앨리스』 1장 미리 읽기 · 영어 원문과 중국어 번역](https://translate.dyu.sh/en/demo/alice/)** · [영어 원문 EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[『바스커빌 가의 개』 영어·한국어 대역본 읽기](assets/watson/README.md)** · [영어 원문 (Markdown)](assets/watson/watson.md?raw=true)
+
+1장과 12장에서 두 친구가 서로에게 던지는 질문을 한 대목씩 골랐습니다. 이번 번역에서는 두 사람이 서로 하오체를 쓰도록 했습니다.
 
 ## 빠른 시작
 
@@ -34,14 +39,15 @@ Claude Code, Codex, Cursor, OpenClaw 등 호환되는 에이전트에 스킬을 
 npx skills add deusyu/translate-book
 ```
 
-[alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true)을 작업 폴더에 저장하고 에이전트에 다음과 같이 요청하세요.
+[watson.md](assets/watson/watson.md?raw=true)를 작업 폴더에 저장하고 에이전트에 다음과 같이 요청하세요.
 
 ```text
-translate-book으로 alice-ch01.epub을 한국어로 번역해 주세요.
-영어 원문과 한국어 번역문을 문단별로 나란히 보여 주는 HTML 페이지도 만들어 주세요.
+translate-book으로 watson.md를 영어에서 한국어로 번역해 주세요.
+홈즈와 왓슨이 서로 하오체로 말하도록 하고 두 사람의 말투 차이를 살려 주세요.
+영어 원문과 한국어 번역문을 문단별로 나란히 보여 주는 HTML 파일도 만들어 주세요.
 ```
 
-원문과 번역문을 함께 읽으려면 처음부터 대역 HTML을 요청하세요. 파일을 변환할 때 문단의 경계를 표시해야 하기 때문입니다. 번역이 끝나면 `alice-ch01_translated/` 폴더에서 이름이 `_bilingual.html`로 끝나는 파일을 여세요.
+원문과 번역문을 함께 읽으려면 처음부터 대역 HTML을 요청하세요. 파일을 변환할 때 문단의 경계를 표시해야 하기 때문입니다. 번역이 끝나면 `watson_translated/` 폴더에서 이름이 `_bilingual.html`로 끝나는 파일을 여세요.
 
 ### 호환성
 

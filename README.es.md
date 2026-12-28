@@ -15,16 +15,21 @@
 Importa un libro en EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown u [otro formato compatible](docs/guide.md#input-formats). Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/scrooge/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="Leer Alicia en el país de las maravillas en inglés y chino. White Rabbit se traduce como 白兔 tanto en el capítulo I como en el XII.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/scrooge/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/scrooge/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/scrooge/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/scrooge/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/scrooge/demo-dark.gif">
+    <img src="assets/scrooge/demo.gif" alt="Antes de la visita de Marley, Scrooge dice «¡Paparruchas!». Después apenas consigue pronunciar la primera sílaba.">
   </picture>
 </a>
 </p>
 
-**[Leer el capítulo I de Alicia en el país de las maravillas (inglés y chino)](https://translate.dyu.sh/en/demo/alice/)** · [EPUB en inglés](assets/alice/alice-ch01.epub?raw=true)
+**[Leer «Cuento de Navidad» en inglés y español](assets/scrooge/README.md)** · [Original en inglés (Markdown)](assets/scrooge/scrooge.md?raw=true)
+
+Dos pasajes de la primera estrofa. El narrador describe la interrupción. «¡Pa…!» es una recreación visual de ese instante.
 
 ## Primeros pasos
 
@@ -34,14 +39,15 @@ Instala la skill en Claude Code, Codex, Cursor, OpenClaw y otros agentes compati
 npx skills add deusyu/translate-book
 ```
 
-Guarda [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) en tu directorio de trabajo y envía esta petición al agente.
+Guarda [scrooge.md](assets/scrooge/scrooge.md?raw=true) en tu directorio de trabajo y envía esta petición al agente.
 
 ```text
-Usa translate-book para traducir alice-ch01.epub al español.
-Incluye una página HTML bilingüe con cada párrafo junto a su traducción.
+Traduce scrooge.md del inglés al español con translate-book.
+Usa «paparruchas» para «humbug» y conserva la interrupción que describe el narrador.
+Genera también un HTML bilingüe con el original junto a la traducción.
 ```
 
-Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre en `alice-ch01_translated/` el archivo cuyo nombre termina en `_bilingual.html`.
+Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre en `scrooge_translated/` el archivo cuyo nombre termina en `_bilingual.html`.
 
 ### Compatibilidad
 

@@ -15,16 +15,21 @@
 Importez un livre au format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou dans un [autre format pris en charge](docs/guide.md#input-formats). Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/souris/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="Lire un extrait d’Alice au pays des merveilles en anglais et en chinois. Au chapitre I comme au chapitre XII, White Rabbit se traduit par 白兔.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/souris/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/souris/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/souris/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/souris/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/souris/demo-dark.gif">
+    <img src="assets/souris/demo.gif" alt="La Souris raconte une histoire, mais Alice regarde sa queue. En anglais, tale et tail se prononcent de la même façon.">
   </picture>
 </a>
 </p>
 
-**[Lire le premier chapitre d’Alice au pays des merveilles en anglais et en chinois](https://translate.dyu.sh/en/demo/alice/)** · [EPUB en anglais](assets/alice/alice-ch01.epub?raw=true)
+**[Lire Alice au pays des merveilles en anglais et en français](assets/souris/README.md)** · [Original anglais (Markdown)](assets/souris/souris.md?raw=true)
+
+Deux répliques du chapitre III. Le texte en forme de queue et l’explication du jeu de mots font partie de l’illustration. La lecture bilingue permet de retrouver les deux mots anglais.
 
 ## Démarrage rapide
 
@@ -34,14 +39,15 @@ Installez le skill dans Claude Code, Codex, Cursor, OpenClaw ou tout autre agent
 npx skills add deusyu/translate-book
 ```
 
-Enregistrez [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) dans votre dossier de travail, puis envoyez cette demande à votre agent.
+Enregistrez [souris.md](assets/souris/souris.md?raw=true) dans votre dossier de travail, puis envoyez cette demande à votre agent.
 
 ```text
-Utilise translate-book pour traduire alice-ch01.epub en français.
-Crée aussi une page HTML bilingue avec chaque paragraphe en anglais à côté de sa traduction.
+Traduis souris.md de l’anglais vers le français avec translate-book.
+Distingue « tale » (histoire) de « tail » (queue) dans le dialogue.
+Crée aussi une page HTML bilingue avec les deux textes en regard.
 ```
 
-Demandez la version bilingue dès la première conversion pour que l’outil repère les limites de chaque paragraphe. Une fois la traduction terminée, ouvrez dans `alice-ch01_translated/` le fichier dont le nom se termine par `_bilingual.html`.
+Demandez la version bilingue dès la première conversion pour que l’outil repère les limites de chaque paragraphe. Une fois la traduction terminée, ouvrez dans `souris_translated/` le fichier dont le nom se termine par `_bilingual.html`.
 
 ### Compatibilité
 
