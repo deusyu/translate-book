@@ -15,16 +15,21 @@
 Загрузите книгу в формате EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown или [другом поддерживаемом формате](docs/guide.md#input-formats). На двуязычной HTML-странице можно сверить перевод с оригиналом абзац за абзацем. Перевод можно сохранить в формате EPUB, Word или PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/edmond/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="Прочитать отрывок из «Алисы в Стране чудес» на английском и китайском. В первой и двенадцатой главах White Rabbit переведено одинаково — 白兔.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/edmond/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/edmond/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/edmond/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/edmond/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/edmond/demo-dark.gif">
+    <img src="assets/edmond/demo.gif" alt="Мерседес обращается к графу по имени. В подписи к письму сохранены и полное имя, и титул.">
   </picture>
 </a>
 </p>
 
-**[Читать первую главу «Алисы в Стране чудес» на английском и китайском](https://translate.dyu.sh/en/demo/alice/)** · [EPUB на английском](assets/alice/alice-ch01.epub?raw=true)
+**[«Граф Монте-Кристо» на французском и русском языках](assets/edmond/README.md)** · [Оригинал на французском (Markdown)](assets/edmond/edmond.md?raw=true)
+
+Второй отрывок раскрывает финал романа. В первом отрывке Мерседес обращается к герою по имени. В последней главе он подписывает письмо и именем, и титулом.
 
 ## Быстрый старт
 
@@ -34,14 +39,15 @@
 npx skills add deusyu/translate-book
 ```
 
-Сохраните [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) в рабочей папке и отправьте агенту такой запрос.
+Сохраните [edmond.md](assets/edmond/edmond.md?raw=true) в рабочей папке и отправьте агенту такой запрос.
 
 ```text
-Переведи alice-ch01.epub на русский язык с помощью translate-book.
-Создай также двуязычную HTML-страницу, где рядом с каждым абзацем оригинала будет его перевод.
+Переведи edmond.md с французского на русский с помощью translate-book.
+Сохрани различие между личным именем и титулом, а также две строки подписи.
+Создай двуязычную HTML-страницу с оригиналом и переводом рядом.
 ```
 
-Попросите о двуязычной версии при первом запуске, чтобы конвертер отметил границы абзацев. Когда перевод будет готов, откройте в папке `alice-ch01_translated/` файл, имя которого заканчивается на `_bilingual.html`.
+Попросите о двуязычной версии при первом запуске, чтобы конвертер отметил границы абзацев. Когда перевод будет готов, откройте в папке `edmond_translated/` файл, имя которого заканчивается на `_bilingual.html`.
 
 ### Совместимость
 

@@ -15,16 +15,19 @@ Das Open-Source-Projekt `translate-book` bietet einen Agent Skill und CLI-Tools,
 Importiere ein Buch im Format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown oder in einem [weiteren unterstützten Format](docs/guide.md#input-formats). Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
 
 <p>
-<a href="https://translate.dyu.sh/en/demo/alice/">
+<a href="assets/reise/README.md">
   <picture>
-    <source media="(max-width: 600px)" srcset="assets/alice/preview-mobile.jpg">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/alice/preview.jpg">
-    <img src="assets/alice/white-rabbit-en.gif" alt="Leseprobe aus „Alice im Wunderland“ auf Englisch und Chinesisch. In Kapitel I und Kapitel XII wird White Rabbit einheitlich mit 白兔 übersetzt.">
+    <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="assets/reise/preview-mobile-dark.png">
+    <source media="(max-width: 600px)" srcset="assets/reise/preview-mobile.png">
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/reise/preview-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/reise/preview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/reise/demo-dark.gif">
+    <img src="assets/reise/demo.gif" alt="In Jules Vernes „In 80 Tagen um die Welt“ wird Calcutta im Fahrplan in Kapitel III und bei der Ankunft in Kapitel XIV mit Kalkutta übersetzt.">
   </picture>
 </a>
 </p>
 
-**[„Alice im Wunderland“ lesen · Kapitel I auf Englisch und Chinesisch](https://translate.dyu.sh/en/demo/alice/)** · [Englisches EPUB](assets/alice/alice-ch01.epub?raw=true)
+**[In 80 Tagen um die Welt · Französisch und Deutsch im Vergleich](assets/reise/README.md)** · [Französischer Text (Markdown)](assets/reise/reise.md?raw=true)
 
 ## Schnellstart
 
@@ -34,14 +37,15 @@ Du kannst den Skill in Claude Code, Codex, Cursor, OpenClaw und anderen kompatib
 npx skills add deusyu/translate-book
 ```
 
-Speichere [alice-ch01.epub](assets/alice/alice-ch01.epub?raw=true) in deinem Arbeitsverzeichnis und schicke deinem Agenten folgende Anfrage.
+Speichere [reise.md](assets/reise/reise.md?raw=true) in deinem Arbeitsverzeichnis und schicke deinem Agenten folgende Anfrage.
 
 ```text
-Übersetze alice-ch01.epub mit translate-book ins Deutsche.
-Erstelle auch eine zweisprachige HTML-Seite, auf der neben jedem Absatz des Originals die Übersetzung steht.
+Übersetze reise.md mit translate-book aus dem Französischen ins Deutsche.
+Verwende für „Calcutta“ im Fahrplan und im Fließtext einheitlich „Kalkutta“.
+Behalte die Tabellenstruktur bei und erstelle zusätzlich eine zweisprachige HTML-Seite mit Original und Übersetzung.
 ```
 
-Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung im Ordner `alice-ch01_translated/` die Datei, deren Name auf `_bilingual.html` endet.
+Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung im Ordner `reise_translated/` die Datei, deren Name auf `_bilingual.html` endet.
 
 ### Kompatibilität
 
