@@ -74,13 +74,26 @@ def check_comic_type(browser, folder, capture):
         path = folder / f'comic-type-{lang}.png'
         capture(page, path)
         _check_first_glyph(label, path)
-        # At twice the normal type size, even a wide window may not have
-        # enough space for the reset control beside the three modes.
-        page.evaluate("document.documentElement.style.fontSize = '200%'")
+        # The same window has room for a reset label at normal size, but
+        # needs the icon alone when the reader doubles the text size.
         page.locator('.zoom').click()
-        assert page.locator('.focus-line').evaluate("""el => {
-            const box = el.getBoundingClientRect();
-            return box.width > 0 && box.right <= innerWidth &&
-                   box.left >= document.querySelector('#tap').getBoundingClientRect().right;
-        }"""), (lang, 'zoom control overlaps reading modes')
+        reset = page.locator('.focus-line')
+        assert reset.locator('span').is_visible()
+        page.evaluate("document.documentElement.style.fontSize = '200%'")
+        for width in (800, 1000):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            assert reset.locator('span').is_hidden() and reset.get_attribute('aria-label')
+            assert reset.evaluate("""el => {
+                const box = el.getBoundingClientRect();
+                return box.width > 0 && box.right <= innerWidth &&
+                       box.left >= document.querySelector('#tap').getBoundingClientRect().right;
+            }"""), (lang, width, 'zoom control overlaps reading modes')
+            assert page.locator('.modes button').evaluate_all("""buttons => buttons.every(button => {
+                const range = document.createRange();
+                range.selectNodeContents(button);
+                return range.getClientRects().length === 1;
+            })"""), (lang, width, 'mode label wraps with enlarged text')
+            if width == 800 and lang == 'ja':
+                capture(page, folder / 'comic-modes-large.png')
+        page.set_viewport_size({'width': 1000, 'height': 844})
     page.close()

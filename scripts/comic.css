@@ -28,7 +28,10 @@ header {
 .heading { flex-wrap: wrap; gap: 0 $tb-space-5$; min-width: 0; }
 h1, h2 {
     font: 500 $tb-type-section$/$tb-leading-heading$ $family$;
-    text-align: center; letter-spacing: $tb-folio-tracking$;
+    text-align: center;
+}
+h1[data-tracking], h2[data-tracking] {
+    letter-spacing: $tb-folio-tracking$;
     padding-inline-start: $tb-folio-tracking$;
 }
 h2 { margin-block: $tb-space-4$; }
@@ -142,12 +145,10 @@ ol li { counter-increment: phrase; border-bottom: var(--rule); }
         grid-row: 1; font: $tb-type-subhead$/$tb-leading-heading$ system-ui, sans-serif; text-align: start; padding-inline-start: $tb-space-4$;
     }
     .source { color: var(--ink); font-size: $tb-type-subhead$; }
-    .source[lang=ja] { font-size: $tb-type-section$; letter-spacing: $tb-hairline$; }
-    .translated { letter-spacing: $tb-hairline$; font-weight: 500; }
+    .source[lang=ja] { font-size: $tb-type-section$; }
+    .translated { font-weight: 500; }
+    bdi[data-tracking] { letter-spacing: $tb-hairline$; }
 }
-/* Extra tracking breaks cursive joins in WebKit. Drop its balancing inset too. */
-html:is(:lang(ar), :lang(fa), :lang(ur), :lang(ps), :lang(sd), :lang(ug), :lang(ckb), :lang(syr), [lang*="-Arab" i])
-    :is(h1, h2, .translated) { letter-spacing: normal; padding-inline-start: 0; }
 .credit:not(:empty), aside { margin-top: $tb-space-4$; }
 aside ul { padding-left: $tb-space-5$; }
 footer {
@@ -156,17 +157,21 @@ footer {
     position: sticky; bottom: 0; background: var(--paper);
     padding: calc(var(--edge) + $tb-space-1$) 0 calc(var(--edge) + env(safe-area-inset-bottom));
 }
-.modes { flex: auto; gap: $tb-space-10$; }
-/* Center the modes independently only when there is room on both sides. */
-@container (min-width: $tb-folio-actions$) {
-    .focus-line { position: absolute; right: 0; }
+.modes { flex: auto; gap: $tb-space-5$; }
+.modes button {
+    position: relative; min-height: $tb-control$; padding: $tb-space-1$;
+    font-size: $tb-type-base$; font-weight: 400; border-radius: $tb-radius-block$;
 }
-@container (width < $tb-compact$) {
+/* Size the labels and their gaps with the room left at the reader's text size. */
+@container (width < $tb-folio-actions$) {
     .focus-line span { display: none; }
 }
-.modes button {
-    position: relative; min-height: $tb-bar$; padding: 0 $tb-space-3$;
-    font-size: $tb-type-subhead$; font-weight: 400; border-radius: $tb-radius-block$;
+@container (min-width: $tb-folio-actions$) {
+    .focus-line { position: absolute; right: 0; }
+    @media (height > $tb-page$) {
+        .modes { gap: $tb-space-10$; }
+        .modes button { font-size: $tb-type-subhead$; min-height: $tb-bar$; padding-inline: $tb-space-3$; }
+    }
 }
 .modes [aria-pressed=true] { font-weight: 600; }
 .modes [aria-pressed=true]::after {
@@ -192,8 +197,6 @@ button:enabled:active, .save:active, .picker:active {
     header { margin-bottom: $tb-space-5$; }
     h1, h2 { font-size: $tb-type-subhead$; }
     .zoom svg, .save svg { width: $tb-icon$; height: $tb-icon$; }
-    .modes { gap: $tb-space-5$; }
-    .modes button { font-size: $tb-type-base$; min-height: $tb-control$; padding-inline: $tb-space-1$; }
     .spread { gap: $tb-space-3$; }
 }
 @media (max-width: $tb-compact$) {

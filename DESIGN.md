@@ -102,8 +102,9 @@ and vermilion accent. The 900 px width cap, 36 px inset (space-9), 0.22 em
 title tracking and 8 px active dot leave the illustration visually dominant.
 A short landscape screen and a portrait comic in a wide window can put art
 and dialogue side by side. Reserve three fifths of that spread for the art.
-Keep the art in view while the dialogue scrolls. Skip tracking and the
-balancing title inset for scripts with joined letters.
+Keep the art in view while the dialogue scrolls. Choose tracking from each
+title or line of dialogue, since the filename may use another language.
+Omit tracking and the balancing title inset if any letters need to join.
 
 Use an equal source and translation column when the dialogue has at least
 700 px. Otherwise stack the two within one selectable row, source first.
@@ -132,12 +133,15 @@ Never split a word to make it fit. If letters would cross a border or a glyph
 touches the balloon outline, leave the original in full overlay mode. For
 tap mode, show a temporary translation centered over the source text when
 the lettering cannot fit safely or the tapped text is clipped by the viewport.
+Once a complete note fits over its source, keep it anchored to the page.
+Scrolling past it during a window resize must not reposition it.
 If the page scale makes a placed translation smaller than the secondary
 caption (type-small), offer a closer view centered on that line. Keep the
 whole panel and its typography at the same scale. Keep the action in the
 sticky mode bar. At 48 rem (folio-actions) the bar has room for the three
-centered modes and a separate action on the right. When space is tight use
-a labelled magnifier icon. Changing just the height of the window must
+centered modes and a separate action on the right. Below that width use
+compact mode buttons and a labelled magnifier icon. Measure the bar at
+the reader's current text size. Changing just the height of the window must
 preserve the reading position and pan.
 Keep the complete transcript available, including lines without coordinates.
 Art taller than the window scrolls to its last row and stays there, so every

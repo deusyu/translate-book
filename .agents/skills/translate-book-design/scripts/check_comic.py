@@ -168,6 +168,27 @@ def _check_tap_edges(browser, folder, capture, url):
     img.evaluate('i => i.decode()')
     box = img.bounding_box()
     scale = box['width'] / 600
+    # The long announcement only fits in a note. Once placed, it must
+    # stay anchored to STOP even if a toolbar resizes the window mid-scroll.
+    y = box['y'] + 300*scale
+    page.touchscreen.tap(box['x'] + 198*scale, y)
+    note = page.locator('.tap-note')
+    _selection_in_view(page)
+    start = note.bounding_box()
+    page.evaluate('y => scrollTo(0,y)', y - 4)
+    assert note.bounding_box()['y'] < 0
+    page.set_viewport_size({'width': 390, 'height': 420})
+    _settle(page)
+    page.evaluate('scrollTo(0,0)')
+    _settle(page)
+    end = note.bounding_box()
+    assert all(abs(start[k] - end[k]) <= 1 for k in start), ('note drifted', start, end)
+    _selection_in_view(page)
+    capture(page, folder / 'comic-tap-return.png')
+    page.keyboard.press('Escape')
+    page.set_viewport_size({'width': 390, 'height': 400})
+    _settle(page)
+
     # Only the bottom margin of the first balloon is visible. A locator
     # tap would scroll the source back into view and conceal the bug.
     page.evaluate('y => scrollTo(0,y)', box['y'] + 148*scale)

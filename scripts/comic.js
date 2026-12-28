@@ -271,10 +271,16 @@
         // grid item would change the column count and shift the note sideways.
         const {width:w,height:h}=note.getBoundingClientRect();
         const clamp=(value,low,high)=>Math.max(low,Math.min(value,high));
-        const x=clamp((left+right-w)/2, constrain ? leftEdge : 0, (constrain ? rightEdge : bounds.width)-w);
-        const y=clamp((top+bottom-h)/2, constrain ? topEdge : 0, (constrain ? bottomEdge : bounds.height)-h);
-        note.style.left=x+'px';
-        note.style.top=y+'px';
+        const x=clamp((left+right-w)/2, 0, bounds.width-w);
+        const y=clamp((top+bottom-h)/2, 0, bounds.height-h);
+        // A note that fits at its natural position belongs to the sheet.
+        // Keep the tap only for an edge placement that still needs it.
+        // Allow for integer client sizes on a fractionally scaled image.
+        if (constrain && !point.print && x>=leftEdge-1 && x+w<=rightEdge+1 &&
+            y>=topEdge-1 && y+h<=bottomEdge+1 && note.scrollHeight<=note.clientHeight+1 &&
+            note.scrollWidth<=note.clientWidth+1) tap=null;
+        note.style.left=(constrain ? clamp(x,leftEdge,rightEdge-w) : x)+'px';
+        note.style.top=(constrain ? clamp(y,topEdge,bottomEdge-h) : y)+'px';
         // A note can cover a second balloon. A tap on the visible text must
         // dismiss it without selecting the lettering underneath.
         note.onclick=()=>setMode('tap');

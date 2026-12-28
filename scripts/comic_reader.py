@@ -1,6 +1,7 @@
 """One portable HTML reader. Large books use the standard relative images/ export."""
 import base64
 import json
+import unicodedata
 from html import escape
 from pathlib import Path
 
@@ -9,6 +10,16 @@ from design_tokens import expand_tokens
 from merge_and_build import _CHINESE_SERIF_FALLBACKS, _is_traditional_chinese, get_lang_config
 
 ASSETS = Path(__file__).parent
+
+
+def _tracking(text):
+    # A filename or mixed line need not use the target language. Extra
+    # spacing can break joins, so opt in only for known non-joining letters.
+    safe = ('LATIN ', 'CJK ', 'IDEOGRAPHIC ', 'HIRAGANA ', 'KATAKANA', 'HANGUL ')
+    for char in unicodedata.normalize('NFKC', text):
+        if char.isalpha() and not unicodedata.name(char, '').startswith(safe):
+            return ''
+    return ' data-tracking'
 
 
 def _panel(item, data, target, inline):
@@ -26,16 +37,19 @@ def _panel(item, data, target, inline):
         attrs = escape(json.dumps(dict(boxes=entry['boxes'], plan=plans.get(i),
                                        outline=outlines.get(i), vertical=vertical)))
         # Kana in the source disambiguates Mincho glyphs for a bilingual row.
-        language = ' lang="ja"' if any('ぁ' <= c <= 'ヿ' for c in entry['source']) else ''
+        language = ''
+        if any('ぁ' <= c <= 'ヿ' for c in entry['source']):
+            language = ' lang="ja"' + _tracking(entry['source'])
         rows.append(f'<li data-location="{attrs}"><bdi class="source" dir="auto"{language}>'
-                    f'{escape(entry["source"])}</bdi><bdi class="translated" dir="auto">'
+                    f'{escape(entry["source"])}</bdi>'
+                    f'<bdi class="translated" dir="auto"{_tracking(entry["translation"])}>'
                     f'{escape(entry["translation"])}</bdi></li>')
     unreadable = ''.join(f'<li>{escape(s)}</li>' for s in page['unreadable'])
     missing = f'<aside><strong data-ui="unclear"></strong><ul>{unreadable}</ul></aside>' if unreadable else ''
     title = escape(page['title'])
     orientation = 'tall' if item['height'] > item['width'] else 'wide'
     return f'''<article class="{orientation}" data-name="{Path(item['file']).name}">
-<h2>{title}</h2>
+<h2{_tracking(page['title'])}>{title}</h2>
 <div class="spread">
 <div class="art">
 <div class="viewport"><div class="sheet"><img alt="{title}"
@@ -79,6 +93,7 @@ def render(title, target, pages, inline):
         vertical = f"'Noto Sans CJK {region}', 'Noto Sans {region}', {vertical}"
     template = template.replace('$lang$', tag).replace('$family$', family)
     template = template.replace('$vertical$', vertical)
+    template = template.replace('$tracking$', _tracking(title))
     template = template.replace('$japanese$', get_lang_config('ja')['font_family'])
     # Insert book data last, once. Neither titles nor dialogue can expand
     # template markers, introduce markup, or become executable JavaScript.
