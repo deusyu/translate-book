@@ -49,7 +49,9 @@ npx skills add deusyu/translate-book
 
 Попросите о двуязычной версии при первом запуске, чтобы конвертер отметил границы абзацев. Когда перевод будет готов, откройте в папке `edmond_translated/` файл, имя которого заканчивается на `_bilingual.html`.
 
-[Как перевести целую книгу в формате EPUB и сверить перевод с оригиналом по абзацам (на английском)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Как перевести целую книгу в формате EPUB и сверить перевод с оригиналом по абзацам (на английском)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Сравнение четырёх ИИ-инструментов для перевода книг (на английском)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [Затраты времени и токенов на десять переводов одной книги в формате EPUB (на английском)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Совместимость
 

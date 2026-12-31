@@ -49,7 +49,9 @@ Genera también un HTML bilingüe con el original junto a la traducción.
 
 Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre en `scrooge_translated/` el archivo cuyo nombre termina en `_bilingual.html`.
 
-[Cómo traducir un EPUB completo y cotejar cada párrafo con el original (en inglés)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Cómo traducir un EPUB completo y cotejar cada párrafo con el original (en inglés)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Comparativa de cuatro herramientas de IA para traducir libros (en inglés)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [Tiempo y consumo de tokens al traducir el mismo EPUB diez veces (en inglés)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Compatibilidad
 

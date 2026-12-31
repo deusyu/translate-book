@@ -44,7 +44,9 @@ translate-book を使って cat.md を日本語に訳してください。
 
 変換時に段落の境界を記録するため、対訳が必要な場合は最初の依頼で指定してください。翻訳が終わったら `cat_translated/` 内のファイル名が `_bilingual.html` で終わるファイルを開きます。
 
-[EPUB を一冊まるごと翻訳し、段落ごとに原文と照らし合わせる方法（英語）](https://translate.dyu.sh/en/guides/translate-epub/)
+- [EPUB を一冊まるごと翻訳し、段落ごとに原文と照らし合わせる方法（英語）](https://translate.dyu.sh/en/guides/translate-epub/)
+- [本の翻訳に使える AI ツール4種を比較（英語）](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [同じ EPUB を10回翻訳して、所要時間とトークン使用量を実測（英語）](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### 互換性
 

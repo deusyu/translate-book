@@ -49,7 +49,9 @@ translate-book으로 watson.md를 영어에서 한국어로 번역해 주세요.
 
 원문과 번역문을 함께 읽으려면 처음부터 대역 HTML을 요청하세요. 파일을 변환할 때 문단의 경계를 표시해야 하기 때문입니다. 번역이 끝나면 `watson_translated/` 폴더에서 이름이 `_bilingual.html`로 끝나는 파일을 여세요.
 
-[EPUB 한 권을 번역하고 문단별로 원문과 대조하는 방법(영어)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [EPUB 한 권을 번역하고 문단별로 원문과 대조하는 방법(영어)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [책 번역용 AI 도구 4종 비교(영어)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [같은 EPUB을 10번 번역해 측정한 소요 시간과 토큰 사용량(영어)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### 호환성
 
