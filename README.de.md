@@ -9,7 +9,7 @@
 [![Deutsch (aktuelle Sprache)](https://img.shields.io/badge/Deutsch-97b8dc)](#rainman-translate-book)
 [![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
 [![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
-[![Website · translate.dyu.sh/en](https://img.shields.io/badge/Website-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Anleitung auf Englisch](https://img.shields.io/badge/Anleitung%20auf%20Englisch-48698b)](docs/guide.md)
+[![Website · translate.dyu.sh/de](https://img.shields.io/badge/Website-translate.dyu.sh%2Fde-97b8dc?labelColor=18263a)](https://translate.dyu.sh/de/) [![Anleitung auf Englisch](https://img.shields.io/badge/Anleitung%20auf%20Englisch-48698b)](docs/guide.md)
 
 Das Open-Source-Projekt `translate-book` bietet einen Agent Skill und CLI-Tools, mit denen du ganze Bücher mit KI übersetzen kannst.<br>
 Importiere ein Buch im Format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown oder in einem [weiteren unterstützten Format](docs/guide.md#input-formats). Vergleiche die Übersetzung Absatz für Absatz mit dem Original auf einer zweisprachigen HTML-Seite oder exportiere sie als EPUB, Word-Dokument oder PDF.
@@ -46,6 +46,8 @@ Behalte die Tabellenstruktur bei und erstelle zusätzlich eine zweisprachige HTM
 ```
 
 Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung im Ordner `reise_translated/` die Datei, deren Name auf `_bilingual.html` endet.
+
+[Ein ganzes EPUB übersetzen und Absatz für Absatz mit dem Original vergleichen (auf Englisch)](https://translate.dyu.sh/en/guides/translate-epub/)
 
 ### Kompatibilität
 
@@ -85,7 +87,7 @@ Nutze die [CLI-Werkzeuge](scripts/), um das Buch mit `convert.py` in Textblöcke
 ## Lange Bücher übersetzen
 
 - **Nach einer Pause weiterarbeiten.** Der Fortschritt wird für jeden Textblock einzeln gespeichert. Beim nächsten Durchlauf lassen sich noch gültige Übersetzungen wiederverwenden.
-- **Namen kapitelübergreifend ändern.** Halte Namen und Fachbegriffe in einem gemeinsamen Glossar fest. Wenn du einen Eintrag änderst, kannst du vor der erneuten Übersetzung prüfen, welche Textblöcke betroffen sind.
+- **Namen kapitelübergreifend ändern.** Halte Namen und Fachbegriffe in einem gemeinsamen Glossar fest. Wenn du einen Eintrag änderst, kannst du vor der erneuten Übersetzung prüfen, welche Textblöcke betroffen sind. [Beispiel mit dem Weißen Kaninchen (auf Englisch)](https://translate.dyu.sh/en/notes/rename/)
 - **Einzelne Abschnitte im Original belassen.** Bitte den Agenten zum Beispiel, den Haupttext zu übersetzen und die Seite mit den Urheberrechtshinweisen sowie das Register auf Englisch zu belassen. [Diese Funktion ist nur für EPUB, PDF, DOCX und Markdown verfügbar](docs/guide.md#sections).
 - **Komplexe PDFs vorbereiten.** Für Scans brauchst du eine Texterkennung (OCR). Bei umfangreichen Tabellen oder vielen Formeln solltest du die Datei zuerst mit einem Parser, der das Seitenlayout berücksichtigt, [in Markdown umwandeln](docs/guide.md#convert). Dabei kann sich das Layout ändern.
 

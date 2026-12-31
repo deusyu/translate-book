@@ -9,7 +9,7 @@
 [![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
 [![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
 [![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
-[![공식 사이트 · translate.dyu.sh/en](https://img.shields.io/badge/%EA%B3%B5%EC%8B%9D%20%EC%82%AC%EC%9D%B4%ED%8A%B8-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![사용 가이드(영어)](https://img.shields.io/badge/%EC%82%AC%EC%9A%A9%20%EA%B0%80%EC%9D%B4%EB%93%9C%28%EC%98%81%EC%96%B4%29-48698b)](docs/guide.md)
+[![공식 사이트 · translate.dyu.sh/ko](https://img.shields.io/badge/%EA%B3%B5%EC%8B%9D%20%EC%82%AC%EC%9D%B4%ED%8A%B8-translate.dyu.sh%2Fko-97b8dc?labelColor=18263a)](https://translate.dyu.sh/ko/) [![사용 가이드(영어)](https://img.shields.io/badge/%EC%82%AC%EC%9A%A9%20%EA%B0%80%EC%9D%B4%EB%93%9C%28%EC%98%81%EC%96%B4%29-48698b)](docs/guide.md)
 
 `translate-book`은 AI로 책 한 권을 통째로 번역할 수 있는 에이전트 스킬(Agent Skill)과 CLI 도구를 제공하는 오픈 소스 프로젝트입니다.<br>
 EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown 등 [다양한 형식](docs/guide.md#input-formats)의 책을 불러와 HTML 페이지에서 원문과 번역문을 문단별로 나란히 읽거나 번역문을 EPUB, Word 문서, PDF로 내보낼 수 있습니다.
@@ -49,6 +49,8 @@ translate-book으로 watson.md를 영어에서 한국어로 번역해 주세요.
 
 원문과 번역문을 함께 읽으려면 처음부터 대역 HTML을 요청하세요. 파일을 변환할 때 문단의 경계를 표시해야 하기 때문입니다. 번역이 끝나면 `watson_translated/` 폴더에서 이름이 `_bilingual.html`로 끝나는 파일을 여세요.
 
+[EPUB 한 권을 번역하고 문단별로 원문과 대조하는 방법(영어)](https://translate.dyu.sh/en/guides/translate-epub/)
+
 ### 호환성
 
 이 스킬을 사용하려면 에이전트가 여러 하위 에이전트를 병렬로 실행할 수 있어야 합니다. macOS, Linux 또는 Windows의 WSL 환경에 [Python 3.9 이상, Pandoc, Calibre를 설치](docs/guide.md#requirements)하세요. 번역에는 에이전트에 설정된 모델을 사용하므로 사용료가 발생할 수 있습니다.
@@ -86,7 +88,7 @@ translate-book으로 watson.md를 영어에서 한국어로 번역해 주세요.
 ## 분량이 많은 책을 번역할 때
 
 - **중단한 곳부터 이어서 번역하기.** 청크별로 진행 상황을 저장하므로 다시 실행해도 여전히 유효한 번역문은 그대로 쓸 수 있습니다.
-- **여러 장에 걸쳐 이름 표기 통일하기.** 인명과 지명, 전문 용어를 공통 용어집에 정리합니다. 번역어를 바꾸면 어떤 청크에 영향을 주는지 확인한 뒤 다시 번역할 범위를 정할 수 있습니다.
+- **여러 장에 걸쳐 이름 표기 통일하기.** 인명과 지명, 전문 용어를 공통 용어집에 정리합니다. 번역어를 바꾸면 어떤 청크에 영향을 주는지 확인한 뒤 다시 번역할 범위를 정할 수 있습니다. [흰 토끼의 이름을 바꾼 예시(영어)](https://translate.dyu.sh/en/notes/rename/)
 - **일부는 원문으로 남기기.** “본문은 번역하되 저작권 표시 페이지와 색인은 영어로 남겨 주세요”라고 요청할 수 있습니다. [선택 번역](docs/guide.md#sections)은 EPUB, PDF, DOCX, Markdown에서만 지원됩니다.
 - **복잡한 PDF 번역하기.** 스캔한 PDF는 문자 인식(OCR)이 필요합니다. 표나 수식이 많다면 페이지 구성을 분석하는 도구를 사용해 먼저 [Markdown으로 변환](docs/guide.md#convert)하세요. 변환 과정에서 페이지 레이아웃이 달라질 수 있습니다.
 

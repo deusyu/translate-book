@@ -9,7 +9,7 @@
 [![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
 [![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
 [![Português (BR) (idioma atual)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-97b8dc)](#rainman-translate-book)<br>
-[![Site · translate.dyu.sh/en](https://img.shields.io/badge/Site-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guia em inglês](https://img.shields.io/badge/Guia%20em%20ingl%C3%AAs-48698b)](docs/guide.md)
+[![Site · translate.dyu.sh/pt-br](https://img.shields.io/badge/Site-translate.dyu.sh%2Fpt--br-97b8dc?labelColor=18263a)](https://translate.dyu.sh/pt-br/) [![Guia em inglês](https://img.shields.io/badge/Guia%20em%20ingl%C3%AAs-48698b)](docs/guide.md)
 
 O `translate-book` é um projeto de código aberto que reúne uma Agent Skill e ferramentas de linha de comando (CLI) para traduzir livros inteiros com IA.<br>
 Importe um livro em EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou [outro formato compatível](docs/guide.md#input-formats). Compare a tradução com o original, parágrafo por parágrafo, em uma página HTML bilíngue ou exporte a tradução em EPUB, Word ou PDF.
@@ -49,6 +49,8 @@ Gere também um HTML bilíngue com o original ao lado da tradução.
 
 Peça a versão bilíngue já na primeira execução para que o conversor possa marcar os limites de cada parágrafo. Quando o processo terminar, abra na pasta `andorinha_translated/` o arquivo cujo nome termina em `_bilingual.html`.
 
+[Como traduzir um EPUB inteiro e comparar cada parágrafo com o original (em inglês)](https://translate.dyu.sh/en/guides/translate-epub/)
+
 ### Compatibilidade
 
 A skill requer um agente que consiga executar vários subagentes em paralelo. [Instale o Python 3.9 ou superior, o Pandoc e o Calibre](docs/guide.md#requirements) no macOS, no Linux ou, se usar Windows, no WSL. Seu agente faz a tradução. O uso do modelo pode gerar cobranças.
@@ -86,7 +88,7 @@ Com as [ferramentas de linha de comando](scripts/), você pode dividir o livro e
 ## Como trabalhar com livros longos
 
 - **Continue de onde parou.** O progresso é salvo por trecho. Ao retomar o trabalho, o agente pode reaproveitar as traduções que continuam válidas.
-- **Altere um nome em vários capítulos.** Mantenha os nomes e termos em um glossário compartilhado. Ao mudar a tradução de uma entrada, você pode conferir quais trechos serão afetados antes de traduzi-los de novo.
+- **Altere um nome em vários capítulos.** Mantenha os nomes e termos em um glossário compartilhado. Ao mudar a tradução de uma entrada, você pode conferir quais trechos serão afetados antes de traduzi-los de novo. [Exemplo com o Coelho Branco (em inglês)](https://translate.dyu.sh/en/notes/rename/)
 - **Mantenha algumas seções no idioma original.** Você pode pedir ao agente que traduza o corpo do livro e mantenha a página de direitos autorais e o índice remissivo em inglês. [Esta opção está disponível apenas para EPUB, PDF, DOCX e Markdown](docs/guide.md#sections).
 - **Prepare PDFs complexos.** Documentos digitalizados precisam de reconhecimento óptico de caracteres (OCR). Se houver tabelas ou equações complexas, primeiro [converta o PDF para Markdown](docs/guide.md#convert) com uma ferramenta que reconheça a estrutura da página. A diagramação pode mudar.
 

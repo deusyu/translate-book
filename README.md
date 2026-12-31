@@ -44,6 +44,8 @@ Include a bilingual HTML page with each paragraph next to its translation.
 
 Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open the file ending in `_bilingual.html` in `journey_translated/`.
 
+[How to translate a whole EPUB and check it paragraph by paragraph](https://translate.dyu.sh/en/guides/translate-epub/)
+
 ### Compatibility
 
 Your agent must be able to run subagents in parallel. [Install Python 3.9 or later, Pandoc and Calibre](docs/guide.md#requirements) on macOS, Linux or Windows with WSL. Your agent’s model provider may charge for the translation.
@@ -81,7 +83,7 @@ Use the [CLI tools](scripts/) to split the book with `convert.py` and identify c
 ## Working with long books
 
 - **Pick up where you left off.** Progress is saved per chunk. A new run can reuse translations that are still valid.
-- **Revise a name across chapters.** Keep names and terms in a shared glossary. When you change an entry, you can see which chunks it affects before translating them again.
+- **Revise a name across chapters.** Keep names and terms in a shared glossary. When you change an entry, you can see which chunks it affects before translating them again. See [which chunks need retranslation when you rename the White Rabbit](https://translate.dyu.sh/en/notes/rename/).
 - **Keep selected sections in the original language.** Ask to translate the main text and leave the copyright page and index in English. [Available for EPUB, PDF, DOCX and Markdown](docs/guide.md#sections).
 - **Handle complex PDFs.** Scans need OCR. For dense tables or equations, [convert to Markdown](docs/guide.md#convert) with a layout-aware parser first. Page layout can change.
 

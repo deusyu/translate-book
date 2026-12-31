@@ -468,6 +468,8 @@ YAML front matter（`title`、`author`、`lang`）会写入 `config.txt`，不�
 
 可在两次运行之间编辑 `glossary.json` 修正译法。已存在的 `glossary.json` 不会被覆盖 — 删除它才会重建。`scripts/run_state.py` 会记录每个 chunk 用到的术语及其 `target`，所以之后修改术语表，重译的主要是出现了改动术语的 chunk。译成中文、日文、韩文时（按 `output_lang` 的主子标签判断），会拿这些 chunk 的译文和改动的术语对照；`target` 是空白或单个汉字、假名、韩文音节的没法对照，直接重译。译成其他语言，或读不到 `output_lang` 时，不对照，直接重译这些 chunk。新增别名、大小写、旧版本写入的记录等细则见 SKILL.md 的 Step 3.7 之前。
 
+以[《爱丽丝梦游仙境》第一章的改名实验](https://translate.dyu.sh/notes/rename/)为例。改“白兔”的译名时，重译计划里只有第一块。改“爱丽丝”的译名时，三块都在清单里。
+
 ### 第二步：翻译（并行 subagent）
 
 Skill 分批启动 subagent（默认 8 路并发）。每个 subagent：

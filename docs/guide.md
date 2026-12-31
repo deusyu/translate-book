@@ -488,6 +488,8 @@ Existing v1 `glossary.json` files upgrade to v2 on first load. If two entries sh
 
 Edit `glossary.json` between runs to fix translations; existing `glossary.json` is never overwritten — delete it to rebuild from scratch. `scripts/run_state.py` records which glossary terms each chunk used and their `target`s, so a glossary edit on a later run re-translates mainly the chunks where an edited term occurs. For Chinese, Japanese and Korean (going by the primary subtag of `output_lang`), the planner compares those chunks' output with the edited terms; a `target` that is blank or a single Chinese character, kana or Hangul syllable cannot be compared, so it re-translates the chunk. For other languages, or when `output_lang` cannot be read, it re-translates those chunks without comparing. The exact rules, including new aliases, letter case and chunks recorded by older versions, are in SKILL.md before Step 3.7.
 
+We tried [changing two names in Chapter I of *Alice’s Adventures in Wonderland*](https://translate.dyu.sh/en/notes/rename/), one at a time. Changing the White Rabbit’s Chinese name queued only the first chunk for retranslation. Changing Alice’s name queued all three.
+
 ### Step 2: Translate (parallel subagents)
 
 The skill launches subagents in batches (default: 8 concurrent). Each subagent:

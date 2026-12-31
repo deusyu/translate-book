@@ -9,7 +9,7 @@
 [![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
 [![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
 [![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
-[![公式サイト · translate.dyu.sh/en](https://img.shields.io/badge/%E5%85%AC%E5%BC%8F%E3%82%B5%E3%82%A4%E3%83%88-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![使い方](https://img.shields.io/badge/%E4%BD%BF%E3%81%84%E6%96%B9-48698b)](docs/guide.ja.md)
+[![公式サイト · translate.dyu.sh/ja](https://img.shields.io/badge/%E5%85%AC%E5%BC%8F%E3%82%B5%E3%82%A4%E3%83%88-translate.dyu.sh%2Fja-97b8dc?labelColor=18263a)](https://translate.dyu.sh/ja/) [![使い方](https://img.shields.io/badge/%E4%BD%BF%E3%81%84%E6%96%B9-48698b)](docs/guide.ja.md)
 
 `translate-book` は、AI で本を一冊丸ごと翻訳するためのオープンソースの Agent Skill と CLI ツールを提供します。<br>
 EPUB、MOBI、AZW3、PDF、DOCX、TXT、Markdown などの[入力形式](docs/guide.ja.md#input-formats)に対応。対訳 HTML で原文と訳文を段落ごとに見比べられます。訳文は EPUB、Word、PDF で出力できます。
@@ -43,6 +43,8 @@ translate-book を使って cat.md を日本語に訳してください。
 ```
 
 変換時に段落の境界を記録するため、対訳が必要な場合は最初の依頼で指定してください。翻訳が終わったら `cat_translated/` 内のファイル名が `_bilingual.html` で終わるファイルを開きます。
+
+[EPUB を一冊まるごと翻訳し、段落ごとに原文と照らし合わせる方法（英語）](https://translate.dyu.sh/en/guides/translate-epub/)
 
 ### 互換性
 
@@ -81,7 +83,7 @@ translate-book を使って cat.md を日本語に訳してください。
 ## 長い本を訳すときに
 
 - **中断したところから再開。** チャンクごとに進捗を記録するので、再開時には有効な訳文をそのまま使えます。
-- **人名や地名の訳を統一。** 共通の用語集で訳語を変更したら、影響を受けるチャンクを確認して再翻訳の範囲を決められます。
+- **人名や地名の訳を統一。** 共通の用語集で訳語を変更したら、影響を受けるチャンクを確認して再翻訳の範囲を決められます。[白ウサギの訳名を変えた例（英語）](https://translate.dyu.sh/en/notes/rename/)
 - **一部を原文のまま残す。** 「本文を訳して、著作権表示と索引は英語のまま残して」と依頼できます。[選択翻訳](docs/guide.ja.md#sections)は EPUB、PDF、DOCX、Markdown でのみ使えます。
 - **複雑な PDF を訳す。** スキャンした PDF には OCR が必要です。数式や表が多い場合は、レイアウトを解析できるツールで先に [Markdown に変換](docs/guide.ja.md#convert)できます。変換後はレイアウトが変わることがあります。
 
