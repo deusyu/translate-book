@@ -47,7 +47,9 @@ Behalte die Tabellenstruktur bei und erstelle zusätzlich eine zweisprachige HTM
 
 Fordere die zweisprachige Ausgabe gleich beim ersten Durchlauf an, damit der Konverter die Absatzgrenzen markieren kann. Öffne nach der Übersetzung im Ordner `reise_translated/` die Datei, deren Name auf `_bilingual.html` endet.
 
-[Ein ganzes EPUB übersetzen und Absatz für Absatz mit dem Original vergleichen (auf Englisch)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Ein ganzes EPUB übersetzen und Absatz für Absatz mit dem Original vergleichen (auf Englisch)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Vier KI-Tools für die Buchübersetzung im Vergleich (auf Englisch)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [Zehn Übersetzungen desselben EPUBs im Test – Zeitaufwand und Tokenverbrauch (auf Englisch)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Kompatibilität
 

@@ -49,7 +49,9 @@ Gere também um HTML bilíngue com o original ao lado da tradução.
 
 Peça a versão bilíngue já na primeira execução para que o conversor possa marcar os limites de cada parágrafo. Quando o processo terminar, abra na pasta `andorinha_translated/` o arquivo cujo nome termina em `_bilingual.html`.
 
-[Como traduzir um EPUB inteiro e comparar cada parágrafo com o original (em inglês)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Como traduzir um EPUB inteiro e comparar cada parágrafo com o original (em inglês)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Comparação de quatro ferramentas de IA para traduzir livros (em inglês)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [Tempo e consumo de tokens em dez traduções do mesmo EPUB (em inglês)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Compatibilidade
 

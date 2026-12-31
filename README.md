@@ -44,7 +44,9 @@ Include a bilingual HTML page with each paragraph next to its translation.
 
 Ask for bilingual output on the first run so the converter can mark paragraph boundaries. When the translation is ready, open the file ending in `_bilingual.html` in `journey_translated/`.
 
-[How to translate a whole EPUB and check it paragraph by paragraph](https://translate.dyu.sh/en/guides/translate-epub/)
+- [How to translate a whole EPUB and check it paragraph by paragraph](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Compare four AI tools for translating books](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [How long does a full translation take? Time and token counts for ten runs on one EPUB](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Compatibility
 

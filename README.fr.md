@@ -49,7 +49,9 @@ Crée aussi une page HTML bilingue avec les deux textes en regard.
 
 Demandez la version bilingue dès la première conversion pour que l’outil repère les limites de chaque paragraphe. Une fois la traduction terminée, ouvrez dans `souris_translated/` le fichier dont le nom se termine par `_bilingual.html`.
 
-[Traduire un EPUB entier et comparer chaque paragraphe à l’original (en anglais)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Traduire un EPUB entier et comparer chaque paragraphe à l’original (en anglais)](https://translate.dyu.sh/en/guides/translate-epub/)
+- [Comparatif de quatre outils d’IA pour traduire des livres (en anglais)](https://translate.dyu.sh/en/guides/book-translation-tools/)
+- [Temps et nombre de tokens pour dix traductions du même EPUB (en anglais)](https://translate.dyu.sh/en/notes/sleepy-hollow/)
 
 ### Compatibilité
 

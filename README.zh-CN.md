@@ -42,7 +42,9 @@ npx skills add deusyu/translate-book
 
 想要双语版，第一次就要告诉 Agent，这样拆书时才能标记每一段的位置。翻译完成后，打开 `alice-ch01_translated/` 里以 `_bilingual.html` 结尾的文件就能对照阅读。
 
-[怎样翻译整本 EPUB，逐段核对原文和译文？](https://translate.dyu.sh/guides/translate-epub/)
+- [怎样翻译整本 EPUB，逐段核对原文和译文？](https://translate.dyu.sh/guides/translate-epub/)
+- [翻译整本书，四款 AI 工具怎么选？](https://translate.dyu.sh/guides/book-translation-tools/)
+- [翻一本书要多久、用多少 token？《睡谷传奇》10 次实测](https://translate.dyu.sh/notes/sleepy-hollow/)
 
 ### 兼容性
 
