@@ -9,7 +9,7 @@
 [![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
 [![Français (langue actuelle)](https://img.shields.io/badge/Fran%C3%A7ais-97b8dc)](#rainman-translate-book)
 [![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
-[![Site web · translate.dyu.sh/en](https://img.shields.io/badge/Site%20web-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guide en anglais](https://img.shields.io/badge/Guide%20en%20anglais-48698b)](docs/guide.md)
+[![Site web · translate.dyu.sh/fr](https://img.shields.io/badge/Site%20web-translate.dyu.sh%2Ffr-97b8dc?labelColor=18263a)](https://translate.dyu.sh/fr/) [![Guide en anglais](https://img.shields.io/badge/Guide%20en%20anglais-48698b)](docs/guide.md)
 
 `translate-book` est un projet open source qui propose un Agent Skill et des outils en ligne de commande (CLI) pour traduire des livres entiers avec l’IA.<br>
 Importez un livre au format EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown ou dans un [autre format pris en charge](docs/guide.md#input-formats). Comparez chaque paragraphe à l’original sur une page HTML bilingue ou exportez la traduction au format EPUB, Word ou PDF.
@@ -49,6 +49,8 @@ Crée aussi une page HTML bilingue avec les deux textes en regard.
 
 Demandez la version bilingue dès la première conversion pour que l’outil repère les limites de chaque paragraphe. Une fois la traduction terminée, ouvrez dans `souris_translated/` le fichier dont le nom se termine par `_bilingual.html`.
 
+[Traduire un EPUB entier et comparer chaque paragraphe à l’original (en anglais)](https://translate.dyu.sh/en/guides/translate-epub/)
+
 ### Compatibilité
 
 Votre agent doit pouvoir lancer plusieurs sous-agents en parallèle. [Installez Python 3.9 ou une version ultérieure, Pandoc et Calibre](docs/guide.md#requirements) sous macOS, Linux ou WSL sous Windows. La traduction utilise le modèle de votre agent, ce qui peut entraîner des frais.
@@ -86,7 +88,7 @@ Parmi les [outils en ligne de commande](scripts/), `convert.py` découpe le livr
 ## Traduire un livre long
 
 - **Reprendre après une interruption.** L’outil suit la progression segment par segment. À la reprise, il peut réutiliser les traductions encore valides.
-- **Harmoniser les noms d’un chapitre à l’autre.** Les noms et les termes sont réunis dans un glossaire commun. Si vous modifiez une entrée, vous pouvez voir quels segments sont concernés avant de les retraduire.
+- **Harmoniser les noms d’un chapitre à l’autre.** Les noms et les termes sont réunis dans un glossaire commun. Si vous modifiez une entrée, vous pouvez voir quels segments sont concernés avant de les retraduire. [Exemple du Lapin blanc (en anglais)](https://translate.dyu.sh/en/notes/rename/)
 - **Garder certaines sections dans la langue d’origine.** Vous pouvez demander de traduire le corps du texte et de laisser la page de copyright et l’index en anglais. [Cette option est réservée aux formats EPUB, PDF, DOCX et Markdown](docs/guide.md#sections).
 - **Traiter les PDF complexes.** Les documents numérisés nécessitent une reconnaissance optique de caractères (OCR). Si le livre contient beaucoup de tableaux ou de formules, vous pouvez d’abord le [convertir en Markdown](docs/guide.md#convert) avec un outil qui analyse la mise en page. Celle-ci peut changer lors de la conversion.
 

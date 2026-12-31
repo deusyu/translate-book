@@ -9,7 +9,7 @@
 [![Deutsch](https://img.shields.io/badge/Deutsch-48698b)](README.de.md)
 [![Français](https://img.shields.io/badge/Fran%C3%A7ais-48698b)](README.fr.md)
 [![Português (BR)](https://img.shields.io/badge/Portugu%C3%AAs%20%28BR%29-48698b)](README.pt-BR.md)<br>
-[![Sitio web · translate.dyu.sh/en](https://img.shields.io/badge/Sitio%20web-translate.dyu.sh%2Fen-97b8dc?labelColor=18263a)](https://translate.dyu.sh/en/) [![Guía en inglés](https://img.shields.io/badge/Gu%C3%ADa%20en%20ingl%C3%A9s-48698b)](docs/guide.md)
+[![Sitio web · translate.dyu.sh/es](https://img.shields.io/badge/Sitio%20web-translate.dyu.sh%2Fes-97b8dc?labelColor=18263a)](https://translate.dyu.sh/es/) [![Guía en inglés](https://img.shields.io/badge/Gu%C3%ADa%20en%20ingl%C3%A9s-48698b)](docs/guide.md)
 
 `translate-book` es un proyecto de código abierto que incluye una Agent Skill y herramientas de línea de comandos (CLI) para traducir libros enteros con IA.<br>
 Importa un libro en EPUB, MOBI, AZW3, PDF, DOCX, TXT, Markdown u [otro formato compatible](docs/guide.md#input-formats). Puedes comparar cada párrafo con el original en una página HTML bilingüe o exportar la traducción como EPUB, documento de Word o PDF.
@@ -49,6 +49,8 @@ Genera también un HTML bilingüe con el original junto a la traducción.
 
 Pide la versión bilingüe desde el primer momento para que el conversor pueda marcar los límites de cada párrafo. Cuando termine el proceso, abre en `scrooge_translated/` el archivo cuyo nombre termina en `_bilingual.html`.
 
+[Cómo traducir un EPUB completo y cotejar cada párrafo con el original (en inglés)](https://translate.dyu.sh/en/guides/translate-epub/)
+
 ### Compatibilidad
 
 La skill necesita un agente que pueda ejecutar varios subagentes en paralelo. [Instala Python 3.9 o posterior, Pandoc y Calibre](docs/guide.md#requirements) en macOS, Linux o, si usas Windows, en WSL. Tu agente se encarga de la traducción. El uso del modelo puede generar cargos.
@@ -86,7 +88,7 @@ Con las [herramientas de línea de comandos](scripts/), usa `convert.py` para di
 ## Cómo trabajar con libros largos
 
 - **Retoma la traducción donde la dejaste.** El progreso se guarda por fragmento. Al reanudar el trabajo, el agente puede reutilizar las traducciones que siguen siendo válidas.
-- **Cambia un nombre en varios capítulos.** Guarda los nombres y términos en un glosario compartido. Si cambias la traducción de una entrada, puedes ver a qué fragmentos afecta antes de volver a traducirlos.
+- **Cambia un nombre en varios capítulos.** Guarda los nombres y términos en un glosario compartido. Si cambias la traducción de una entrada, puedes ver a qué fragmentos afecta antes de volver a traducirlos. [Ejemplo con el Conejo Blanco (en inglés)](https://translate.dyu.sh/en/notes/rename/)
 - **Conserva algunas secciones en el idioma original.** Puedes pedirle al agente que traduzca el cuerpo del libro y deje en inglés la página de derechos de autor y el índice alfabético. [Esta opción solo está disponible para EPUB, PDF, DOCX y Markdown](docs/guide.md#sections).
 - **Prepara los PDF complejos.** Los documentos escaneados requieren reconocimiento óptico de caracteres (OCR). Si hay tablas o ecuaciones complejas, primero [convierte el PDF a Markdown](docs/guide.md#convert) con una herramienta que reconozca la estructura de la página. La maquetación puede cambiar.
 

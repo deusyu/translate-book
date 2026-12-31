@@ -40,7 +40,9 @@ npx skills add deusyu/translate-book
 用 translate-book 把 alice-ch01.epub 翻成中文，生成逐段双语对照网页。
 ```
 
-想要双语版，第一次就要告诉 Agent，这样拆书时才能标记每一段的位置。翻译完成后，打开 `alice-ch01_translated/` 里以 `_bilingual.html` 结尾的文件 就能对照阅读。
+想要双语版，第一次就要告诉 Agent，这样拆书时才能标记每一段的位置。翻译完成后，打开 `alice-ch01_translated/` 里以 `_bilingual.html` 结尾的文件就能对照阅读。
+
+[怎样翻译整本 EPUB，逐段核对原文和译文？](https://translate.dyu.sh/guides/translate-epub/)
 
 ### 兼容性
 
@@ -79,7 +81,7 @@ npx skills add deusyu/translate-book
 ## 翻译长书
 
 - **中断后接着译。** 工具会逐块记录进度。重新运行时，仍然有效的译文可以直接复用。
-- **统一全书译名。** 人名和地名可以记在同一份术语表里。改了译名，先看看哪些分块受影响，再决定重译哪些。
+- **统一全书译名。** 人名和地名可以记在同一份术语表里。改了译名，先看看哪些分块受影响，再决定重译哪些。[给“白兔”改名，要重翻多少？](https://translate.dyu.sh/notes/rename/)
 - **保留部分原文。** 可以要求“翻译正文，版权页和索引保留英文”。[选译](docs/guide.zh-CN.md#sections)仅适用于 EPUB、PDF、DOCX 和 Markdown。
 - **处理复杂 PDF。** 扫描件需要 OCR，公式或表格密集的书可以先[解析为 Markdown](docs/guide.zh-CN.md#convert)。转换后版式可能变化。
 
