@@ -1626,7 +1626,7 @@ _PAIR_STYLES = """
             }
         }
 """
-_BILINGUAL_CSS = expand_tokens(_PAIR_STYLES)
+_BILINGUAL_CSS = expand_tokens(_PAIR_STYLES, themed=True)
 # Where build_bilingual_page puts the font and alignment rules of the page's columns.
 _COLUMN_FONTS = '        /* 各栏的字体与对齐 */\n'
 _TEMPLATE_EDITS = (

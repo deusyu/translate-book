@@ -3443,7 +3443,7 @@ class TocTests(unittest.TestCase):
             self.assertEqual(len(values), 1, (selector, prop))
             return int(values[0])
 
-        wide, narrow = style.split("@media screen and (max-width: 768px)")
+        wide, narrow = style.split("@media screen and (max-width: 768px)", 1)
         panel = px(wide, ".toc-sidebar", "width")
         # The button travels with the panel on the compositor. Verify that its
         # translated resting position includes the original inset exactly once.

@@ -1,0 +1,187 @@
+/* The print and Calibre layouts always use the original type and palette. */
+@media screen {
+    :root[data-paper="warm"] {
+        --tb-paper: $tb-warm-paper$;
+        --tb-ink: $tb-warm-ink$;
+        --tb-heading: $tb-warm-heading$;
+        --tb-secondary: $tb-warm-secondary$;
+        --tb-line: $tb-warm-line$;
+        --tb-muted: $tb-warm-muted$;
+        --tb-accent: $tb-warm-accent$;
+        --tb-highlight: $tb-warm-highlight$;
+    }
+    :root[data-paper="night"] {
+        color-scheme: dark;
+        --tb-paper: $tb-night-paper$;
+        --tb-ink: $tb-night-ink$;
+        --tb-heading: $tb-night-heading$;
+        --tb-secondary: $tb-night-secondary$;
+        --tb-line: $tb-night-line$;
+        --tb-muted: $tb-night-muted$;
+        --tb-accent: $tb-night-accent$;
+        --tb-highlight: $tb-night-highlight$;
+    }
+    main {
+        font-size: calc(100% * var(--tb-scale, 1));
+        line-height: var(--tb-leading, $tb-leading-reading$);
+    }
+    .tb-settings {
+        position: fixed;
+        z-index: 1;
+        left: $tb-control-inset$;
+        top: calc(50% + $tb-icon$ + $tb-space-2$);
+        width: $tb-control$;
+        height: $tb-control$;
+        background: $tb-paper$;
+        color: $tb-accent$;
+        font: min($tb-type-subhead$, $tb-icon$) / 1 Georgia, serif;
+        white-space: nowrap;
+        border: $tb-hairline$ solid $tb-line$;
+        box-shadow: $tb-shadow$;
+        border-radius: $tb-radius-block$;
+        cursor: pointer;
+    }
+    .toc-open .tb-settings { visibility: hidden; }
+    html:has(.tb-preferences[open]) { overflow: hidden; }
+    .tb-preferences {
+        position: fixed;
+        inset: 0 auto 0 $tb-rail$;
+        margin: auto 0;
+        width: $tb-preferences$;
+        max-width: calc(100% - $tb-rail$ - $tb-space-4$);
+        max-height: calc(100% - $tb-space-6$);
+        overflow: auto;
+        overscroll-behavior: contain;
+        color: $tb-ink$;
+        background: $tb-paper$;
+        border: $tb-hairline$ solid $tb-line$;
+        border-radius: $tb-radius-block$;
+        box-shadow: $tb-shadow$;
+        padding: $tb-space-3$ $tb-space-4$ $tb-space-4$;
+        font: $tb-type-secondary$ / $tb-leading-heading$ system-ui, sans-serif;
+        text-align: start;
+    }
+    .tb-preferences::backdrop { background: $tb-scrim$; }
+    .tb-preferences header, .tb-adjust, .tb-adjust > div, .tb-options {
+        display: flex;
+        align-items: center;
+        gap: $tb-space-1$;
+    }
+    .tb-preferences header {
+        flex-wrap: wrap;
+        border-bottom: $tb-hairline$ solid $tb-line$;
+        padding-bottom: $tb-space-2$;
+    }
+    .tb-preferences #tbDone { margin-inline-start: auto; }
+    .tb-preferences header strong {
+        font-size: $tb-type-base$;
+        flex: 1 0 auto;
+        max-width: 100%;
+    }
+    .tb-preferences button {
+        font: inherit;
+        border: 0;
+        background: transparent;
+        border-radius: $tb-radius-inline$;
+        color: $tb-accent$;
+        cursor: pointer;
+        min-width: $tb-touch$;
+        min-height: $tb-touch$;
+        padding: $tb-space-1$;
+        overflow-wrap: anywhere;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .tb-preferences button:active { opacity: .72; }
+    .tb-preferences button:disabled { opacity: .4; cursor: default; }
+    .tb-preferences #tbDone, .tb-adjust button { font-size: $tb-type-section$; }
+    .tb-adjust { padding-top: $tb-space-2$; flex-wrap: wrap; }
+    .tb-adjust > div { margin-inline-start: auto; max-width: 100%; }
+    .tb-adjust span { flex: 1 0 auto; max-width: 100%; }
+    .tb-adjust output {
+        min-width: $tb-control$;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+    }
+    .tb-options {
+        margin-top: $tb-space-3$;
+        border-radius: $tb-radius-block$;
+        padding: $tb-space-1$;
+        background: $tb-muted$;
+        align-items: stretch;
+        flex-wrap: wrap;
+    }
+    .tb-options button { color: $tb-secondary$; flex: 1 1 auto; }
+    .tb-options [aria-pressed="true"] {
+        color: $tb-paper$;
+        background: $tb-accent$;
+    }
+    /* A paper sample stays recognizable even before selecting it. */
+    .tb-options :is(#tbWhite, #tbWarm, #tbNight) {
+        border: $tb-hairline$ solid $tb-line$;
+    }
+    .tb-options #tbWhite { color: $tb-folio-ink$; background: $tb-image-paper$; }
+    .tb-options #tbWarm { color: $tb-warm-ink$; background: $tb-warm-paper$; }
+    .tb-options #tbNight { color: $tb-night-ink$; background: $tb-night-paper$; }
+    .tb-options :is(#tbWhite, #tbWarm, #tbNight)[aria-pressed="true"] {
+        outline: $tb-focus-ring$ solid $tb-accent$;
+        outline-offset: calc(-1 * $tb-focus-ring$);
+        font-weight: 600;
+    }
+    .tb-options :is(#tbWhite, #tbWarm, #tbNight):focus-visible {
+        outline-offset: $tb-focus-ring$;
+    }
+    .tb-preferences small {
+        display: block;
+        font-size: $tb-type-small$;
+        margin-top: $tb-space-2$;
+        color: $tb-secondary$;
+    }
+}
+@media screen and (hover: hover) {
+    .tb-settings:hover { border-color: $tb-accent$; background: $tb-muted$; }
+    .tb-preferences button:enabled:not([aria-pressed="true"]):hover { text-decoration: underline; }
+}
+@media screen and (max-width: $tb-stack$) {
+    main .pair .src { font-size: calc($tb-type-secondary$ * var(--tb-scale, 1)); }
+    .tb-equipped .toc-bar {
+        padding-right: calc($tb-control-inset$ + $tb-touch$ * 2 + $tb-space-4$ + env(safe-area-inset-right));
+    }
+    .tb-settings {
+        top: auto;
+        left: auto;
+        right: calc($tb-control-inset$ + env(safe-area-inset-right));
+        bottom: calc($tb-bar-inset$ + env(safe-area-inset-bottom));
+        width: $tb-touch$;
+        height: $tb-touch$;
+        border: 0;
+        box-shadow: none;
+    }
+    .toc-toggle:not([hidden]) ~ .tb-settings {
+        right: calc($tb-control-inset$ + $tb-touch$ + $tb-space-2$ + env(safe-area-inset-right));
+    }
+    .tb-preferences {
+        inset: auto 0 calc($tb-control-inset$ + env(safe-area-inset-bottom));
+        margin: 0 auto;
+        max-width: calc(100% - $tb-control-inset$ * 2);
+        max-height: calc(100dvh - $tb-space-6$ - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+    }
+    .tb-immersed :is(.toc-bar, .tb-settings, #tocToggle) {
+        transform: translateY(calc($tb-bar$ + $tb-hairline$ + env(safe-area-inset-bottom)));
+        pointer-events: none;
+    }
+}
+@media screen and (max-width: $tb-stack$) and (prefers-reduced-motion: no-preference) {
+    .tb-equipped :is(.toc-bar, .tb-settings, #tocToggle) {
+        transition: transform $tb-panel-in$ $tb-ease-inward$;
+    }
+    .tb-immersed :is(.toc-bar, .tb-settings, #tocToggle) {
+        transition: transform $tb-panel-out$ ease-in;
+    }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+    .tb-preferences[open] { animation: tb-preferences-in $tb-feedback$ ease-out; }
+    @keyframes tb-preferences-in { from { opacity: 0; transform: translateY($tb-space-2$); } }
+}
+@media print {
+    .tb-settings, .tb-preferences, .tb-preferences::backdrop { display: none; }
+}

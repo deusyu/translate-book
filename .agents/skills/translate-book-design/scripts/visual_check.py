@@ -30,6 +30,9 @@ from check_chapter_position import check_chapter_position
 from check_comic import check_comic
 from check_comic_titles import check_comic_titles
 from check_motion import check_motion
+from check_images import check_images
+from check_pairs import check_pairs
+from check_preferences import check_preferences
 
 
 def render_books(folder):
@@ -517,7 +520,10 @@ def main():
             inspect(browser, folder, name, failures)
         for name, width in (("book", 769), ("book_bilingual", 390), ("book_bilingual", 1100)):
             check_motion(browser, folder, name, width, failures, capture_page)
+        check_preferences(browser, folder, capture_page)
+        check_pairs(browser, folder, capture_page)
         check_overlay(browser, folder)
+        check_images(browser, folder, capture_page)
         check_chapters(browser, folder)
         check_chapter_figures(browser, folder)
         check_chapter_layout(browser, folder)

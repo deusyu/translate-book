@@ -1,0 +1,83 @@
+.tb-show-original { display: none; }
+
+/* The existing spread stays still. A single wash joins the two columns
+   across the gutter, without duplicating the stronger arrival mark. */
+@media screen and (min-width: $tb-columns$) {
+    main:not(.tb-demand) > .pair:not(.figure, .preserved, .notes):focus-within {
+        background-color: $tb-muted$;
+    }
+}
+@media screen and (min-width: $tb-columns$) and (hover: hover) {
+    main:not(.tb-demand) > .pair:not(.figure, .preserved, .notes):hover {
+        background-color: $tb-muted$;
+    }
+}
+@media screen {
+    .tb-demand {
+        max-width: $tb-page$;
+        margin-inline: auto;
+    }
+    .tb-demand > .pair {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: $tb-space-2$;
+    }
+    .tb-demand > .pair:not(.preserved, .whole) > .src > :is(h1, h2, h3, h4, h5, h6) {
+        color: $tb-secondary$;
+        font-size: $tb-type-base$;
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+    .tb-demand > .pair:not(.whole) > .src + .tgt > :is(h1, h2):first-child {
+        padding-top: 0;
+    }
+    .tb-demand > .pair:has(> .tb-show-original) {
+        position: relative;
+        padding-block: $tb-space-3$;
+    }
+    .tb-demand .tb-show-original ~ .tgt {
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .tb-demand .tb-show-original ~ .tgt a { -webkit-tap-highlight-color: $tb-muted$; }
+    .tb-demand .tb-show-original ~ .tgt > p { text-indent: max($tb-space-8$, $tb-indent$); }
+    .tb-demand .tb-show-original {
+        position: absolute;
+        inset-inline-start: calc(-1 * $tb-control-inset$);
+        top: calc($tb-space-3$ + (1lh - $tb-touch$) / 2);
+        display: grid;
+        place-items: center;
+        width: $tb-touch$;
+        height: $tb-touch$;
+        font: inherit;
+        border: none;
+        background: transparent;
+        color: $tb-secondary$;
+        cursor: pointer;
+    }
+    .tb-show-original::before {
+        content: "";
+        width: $tb-space-2$;
+        height: $tb-space-2$;
+        border: solid currentColor;
+        border-width: 0 $tb-focus-ring$ $tb-focus-ring$ 0;
+        transform: rotate(-45deg);
+    }
+    .tb-demand .tb-show-original:is(:hover, :focus-visible, [aria-expanded="true"]) {
+        color: $tb-accent$;
+    }
+    .tb-show-original[aria-expanded="true"]::before { transform: rotate(45deg); }
+    .tb-demand .tb-show-original ~ .src { display: none; }
+    .tb-demand .tb-revealed > .src {
+        display: block;
+        order: 1;
+        padding-inline-start: $tb-space-4$;
+        border-inline-start: $tb-focus-ring$ solid $tb-line$;
+        font-size: calc($tb-type-secondary$ * var(--tb-scale, 1));
+    }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+    .tb-show-original::before { transition: transform $tb-feedback$ ease-out; }
+}
+@media screen and (min-width: $tb-columns$) and (prefers-reduced-motion: no-preference) {
+    main:not(.tb-demand) > .pair { transition: background-color $tb-feedback$ ease-out; }
+}
