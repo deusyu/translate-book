@@ -53,7 +53,9 @@ control.
 Edit [the token registry](scripts/design_tokens.py) first. Reference a name such
 as `$tb-space-4$` in a trusted template. The builder expands these to literal
 values **before** adding book data. This keeps media queries and Calibre output
-portable and leaves examples inside a book alone.
+portable and leaves examples inside a book alone. In the browser only, the
+eight palette tokens resolve to custom properties with the original colors
+as fallbacks. The paper choice overrides them on screen.
 
 | Role | Scale and use |
 | --- | --- |
@@ -175,6 +177,35 @@ Calibre styles. The times below live in the token registry.
 * With reduced motion, switch states immediately and show a temporary,
   still mark. Never animate the focus ring or depend on a transition ending
   to unlock the page or take a closing panel out of keyboard navigation.
+
+## Immersive reading
+
+Keep the paragraph still while changing its surroundings. All three modules
+below are inlined in the HTML reader. They need no fonts, servers or libraries.
+
+* Put Aa beside the contents button on the phone and below it in the desktop
+  margin. A downward reading gesture of one touch target hides the phone bar.
+  Reversing by one control inset, tapping, using the keyboard or reaching either
+  end brings it back. Use the same 140/180 ms travel as the contents panel.
+  Move the controls together, without changing the book's height.
+* Let Aa open a 22 rem settings dialog. Use 120 ms for its short entrance.
+  Apply size and leading to the manuscript, retaining the paragraph near the
+  upper quarter of the screen. Keep controls independently sized. White, warm
+  and night paper share the same contrast requirements. Keep transparent
+  artwork on white at night. Store only the settings in local browser storage.
+  If storage is unavailable the controls still work for this visit.
+* Default to the existing bilingual layout. On wide screens, lightly shade both
+  sides of a hovered or focused pair together. In on-demand mode use a single
+  manuscript. Put the disclosure in the translated paragraph's indent. Reveal
+  the source underneath with a hairline at the start and turn the chevron in
+  120 ms. Never hide unpaired sections, fallback chunks, poetry, illustrations,
+  headings, tables or notes. Allow text selection and links in both languages.
+* Open an unlinked illustration in a full-screen dialog. Keep the aspect ratio
+  and the diagram's visible labels. Allow 120 ms to fade in. Follow two fingers
+  directly during zoom and pan. Keep the zoom controls outside the artwork,
+  and restore focus and reading position on exit.
+* Skip transitions with reduced motion. Keep all text and original image
+  placement on paper and when scripting is disabled.
 
 ## Every frontend change
 

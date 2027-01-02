@@ -50,6 +50,24 @@ TOKENS = {
     "ease-inward": "cubic-bezier(.2, 0, 0, 1)",
     "near-jump": "200ms",
     "arrival": "1200ms",
+    "preferences": "22rem",
+    "image-paper": "#ffffff",
+    "warm-paper": "#fbf5e9",
+    "warm-ink": "#392f26",
+    "warm-heading": "#2c2118",
+    "warm-secondary": "#695844",
+    "warm-line": "#ded3be",
+    "warm-muted": "#f1e8d7",
+    "warm-accent": "#7b4522",
+    "warm-highlight": "#ffe5a8",
+    "night-paper": "#191e26",
+    "night-ink": "#dce2ea",
+    "night-heading": "#f3f5f8",
+    "night-secondary": "#b3bece",
+    "night-line": "#434e60",
+    "night-muted": "#28313d",
+    "night-accent": "#9acbff",
+    "night-highlight": "#493d21",
     "folio-paper": "#fbf8f2",
     "folio-ink": "#241e1a",
     "folio-secondary": "#6e6159",
@@ -83,12 +101,17 @@ TOKENS = {
 _TOKEN = re.compile(r"\$tb-([a-z0-9-]+)\$")
 
 
-def expand_tokens(text):
+_PALETTE = {"paper", "ink", "heading", "secondary", "line", "muted", "accent", "highlight"}
+
+
+def expand_tokens(text, *, themed=False):
     """Resolve trusted template text only, before interpolating book data."""
     def replace(match):
         name = match[1]
         if name not in TOKENS:
             raise ValueError(f"Unknown reader token: {name}")
+        if themed and name in _PALETTE:
+            return f"var(--tb-{name}, {TOKENS[name]})"
         return TOKENS[name]
 
     return _TOKEN.sub(replace, text)
@@ -96,8 +119,13 @@ def expand_tokens(text):
 
 def reader_template(text):
     """Inline trusted assets before any book content enters the template."""
+    browser = "$preferences_script$" in text
     for key, asset in (("$reader_styles$", "reader.css"), ("$chapter_styles$", "chapters.css"),
-                       ("$chapter_script$", "chapters.js")):
+                       ("$chapter_script$", "chapters.js"),
+                       ("$preferences_styles$", "reader_preferences.css"),
+                       ("$preferences_script$", "reader_preferences.js"),
+                       ("$pairs_styles$", "reader_pairs.css"), ("$pairs_script$", "reader_pairs.js"),
+                       ("$image_styles$", "reader_images.css"), ("$image_script$", "reader_images.js")):
         if key in text:
             text = text.replace(key, Path(__file__).with_name(asset).read_text(encoding="utf-8"))
-    return expand_tokens(text)
+    return expand_tokens(text, themed=browser)

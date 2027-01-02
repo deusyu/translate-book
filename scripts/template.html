@@ -199,7 +199,7 @@ $chapter_styles$
             html { scroll-padding-bottom: calc($tb-rail$ + env(safe-area-inset-bottom)); }
             body { padding-bottom: calc($tb-rail$ + env(safe-area-inset-bottom)); }
 
-            .toc-toggle:not([hidden]) + .toc-bar {
+            .toc-toggle:not([hidden]) + .toc-bar, .tb-equipped .toc-bar {
                 position: fixed;
                 z-index: 1;
                 left: 0;
@@ -240,13 +240,17 @@ $chapter_styles$
         @media screen and (max-width: $tb-compact$) {
             p { text-indent: $tb-compact-indent$; }
             .toc-sidebar { width: $tb-panel-small$; }
-            .toc-toggle:not([hidden]) + .toc-bar { padding-left: $tb-space-4$; }
+            .toc-toggle:not([hidden]) + .toc-bar, .tb-equipped .toc-bar { padding-left: $tb-space-4$; }
         }
 
         @media print {
             .toc-toggle, .toc-sidebar, .toc-overlay { display: none !important; }
             body.toc-open { overflow: visible; }
         }
+
+$preferences_styles$
+$pairs_styles$
+$image_styles$
     </style>
 </head>
 <body>
@@ -465,7 +469,7 @@ $chapter_styles$
             }
         });
         document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape' && sidebar.classList.contains('active')) {
+            if (e.key === 'Escape' && !document.querySelector('dialog[open]') && sidebar.classList.contains('active')) {
                 closeToc();
                 tocOpener.focus({preventScroll: true});
             }
@@ -485,7 +489,16 @@ $chapter_styles$
             }
         });
 
+        function readerLabel(en, zh, hant, ja, fr, de, es, ko) {
+            const lang = document.documentElement.lang;
+            if (/^zh-(TW|HK|MO|Hant)/i.test(lang)) return hant;
+            return {zh, ja, fr, de, es, ko}[lang.split('-')[0].toLowerCase()] || en;
+        }
+
+$pairs_script$
+$preferences_script$
 $chapter_script$
+$image_script$
     </script>
 </body>
 </html>

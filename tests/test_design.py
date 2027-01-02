@@ -47,7 +47,9 @@ class DesignTests(unittest.TestCase):
     def test_only_reader_templates_get_the_inline_chapter_controls(self):
         for name in ('template.html', 'template_ebook.html'):
             template = design_tokens.reader_template((SCRIPTS / name).read_text(encoding='utf-8'))
-            self.assertNotIn('$chapter_', template)
+            self.assertNotRegex(template, r'\$(?:chapter|image|pairs|preferences)_(?:script|styles)\$')
+            for marker in ('tbPreferences', 'tb-demand', 'tb-immersed', 'tb-image-viewer'):
+                self.assertEqual(marker in template, name == 'template.html', marker)
             self.assertEqual('tb-paged' in template, name == 'template.html')
             self.assertNotIn('<script src=', template)
 
@@ -77,7 +79,7 @@ class DesignTests(unittest.TestCase):
             with self.subTest(sheet=name):
                 css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
                 self.assertNotRegex(css, literal)
-                if name in ("template.html", "reader.css", "chapters.css", "bilingual"):
+                if name in ("template.html", "reader.css", "chapters.css", "bilingual") or name.startswith("reader_"):
                     self.assertNotRegex(css, r"(?:\d*\.)?\d+(?:ms|s)\b")
                 self.assertNotIn("$tb-", design_tokens.expand_tokens(css))
                 self.assertNotRegex(css, r"\bline-height:\s*\d")
@@ -115,7 +117,9 @@ class DesignTests(unittest.TestCase):
                       for v in (channel / 255 for channel in rgb)]
             return sum(c * w for c, w in zip(linear, (0.2126, 0.7152, 0.0722)))
 
-        for ink in ("heading", "ink", "secondary", "accent"):
-            for paper in ("paper", "muted", "highlight"):
-                with self.subTest(ink=ink, paper=paper):
-                    self.assertGreaterEqual((luminance(paper) + 0.05) / (luminance(ink) + 0.05), 4.5)
+        for palette in ("", "warm-", "night-"):
+            for ink in ("heading", "ink", "secondary", "accent"):
+                for paper in ("paper", "muted", "highlight"):
+                    with self.subTest(palette=palette, ink=ink, paper=paper):
+                        a, b = sorted((luminance(palette + ink), luminance(palette + paper)))
+                        self.assertGreaterEqual((b + 0.05) / (a + 0.05), 4.5)
