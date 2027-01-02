@@ -29,6 +29,7 @@ from check_chapter_links import check_chapter_links
 from check_chapter_position import check_chapter_position
 from check_comic import check_comic
 from check_comic_titles import check_comic_titles
+from check_motion import check_motion
 
 
 def render_books(folder):
@@ -139,6 +140,8 @@ def check_toc(page, mobile, side, capture, errors):
                 toggle.tap()
             else:
                 toggle.press("Enter")
+            if page.evaluate("document.getAnimations().length"):
+                errors.append("unexpected motion with reduced motion enabled")
             page.wait_for_function("!document.getAnimations().length")
             capture("toc")
         box = toggle.bounding_box()
@@ -184,6 +187,9 @@ def check_toc(page, mobile, side, capture, errors):
     link.press("Enter")
     if not page.evaluate("location.hash && !!document.querySelector(':target')"):
         errors.append("contents link did not navigate")
+    page.wait_for_selector("main .tb-arrival", state="attached")
+    if page.evaluate("document.getAnimations().length"):
+        errors.append("reduced motion should use a static target mark")
     if link.is_visible() != side:
         errors.append("contents link left the wrong panel state")
     if side:
@@ -192,17 +198,17 @@ def check_toc(page, mobile, side, capture, errors):
             errors.append("click outside did not dismiss the side panel")
 
 
-def capture_page(page, path):
+def capture_page(page, path, *, animations="disabled"):
     """Retry one failed Chromium frame capture without reloading the page."""
     try:
-        page.screenshot(path=path, animations="disabled")
+        page.screenshot(path=path, animations=animations)
     except BrowserError as exc:
         if "Protocol error (Page.captureScreenshot): Unable to capture screenshot" not in str(exc):
             raise
         print(f"Chromium could not capture {path.name}. Retrying after the next paint.", flush=True)
         page.wait_for_function("""() => new Promise(resolve =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))""")
-        page.screenshot(path=path, animations="disabled")
+        page.screenshot(path=path, animations=animations)
 
 
 def inspect(browser, folder, name, failures):
@@ -509,6 +515,8 @@ def main():
         browser = pw.chromium.launch()
         for name in ("book", "book_bilingual", "book_doc"):
             inspect(browser, folder, name, failures)
+        for name, width in (("book", 769), ("book_bilingual", 390), ("book_bilingual", 1100)):
+            check_motion(browser, folder, name, width, failures, capture_page)
         check_overlay(browser, folder)
         check_chapters(browser, folder)
         check_chapter_figures(browser, folder)

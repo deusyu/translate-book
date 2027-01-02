@@ -81,7 +81,6 @@
         background: $tb-muted$;
         font-weight: bold;
     }
-    .tb-paged > :target:is(h1, h2, h3, .pair) { background: transparent; }
 }
 
 @media screen and (max-width: $tb-compact$) {
