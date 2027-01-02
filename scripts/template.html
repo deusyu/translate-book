@@ -17,9 +17,6 @@ $chapter_styles$
 
         p { text-indent: $tb-indent$; }
         li p, blockquote p, p:has(> br) { text-indent: 0; }
-        @media screen {
-            :target { background-color: $tb-highlight$; }
-        }
 
         :focus-visible {
             outline: $tb-focus-ring$ solid $tb-accent$;
@@ -79,17 +76,18 @@ $chapter_styles$
         }
 
         @media (hover: hover) {
-            .toc-toggle:hover { background: $tb-muted$; }
+            .toc-toggle:hover { background: $tb-muted$; border-color: $tb-accent$; }
+            main a:hover { color: $tb-heading$; }
         }
 
         .toc-toggle.active {
-            left: $tb-panel-offset$;
+            transform: translate(calc($tb-panel-offset$ - $tb-control-inset$), -50%);
             background: $tb-accent$;
             color: $tb-paper$;
         }
 
         .toc-toggle svg { width: $tb-icon$; height: $tb-icon$; }
-        .toc-toggle.active .menu, .toc-toggle:not(.active) .close { display: none; }
+        .toc-toggle.active .menu, .toc-toggle:not(.active) .close { opacity: 0; }
 
         .toc-sidebar {
             position: fixed;
@@ -126,10 +124,12 @@ $chapter_styles$
             inset: 0;
             background: $tb-scrim$;
             z-index: 1;
+            opacity: 0;
             visibility: hidden;
+            pointer-events: none;
         }
 
-        .toc-overlay.active { visibility: visible; }
+        .toc-overlay.active { visibility: visible; opacity: 1; pointer-events: auto; }
         body.toc-open { overflow: hidden; }
 
         .simple-toc ul {
@@ -158,9 +158,41 @@ $chapter_styles$
             color: $tb-accent$;
         }
 
-        @media (prefers-reduced-motion: no-preference) {
-            html { scroll-behavior: smooth; }
-            .toc-sidebar.active { transition: transform 160ms ease-out; }
+        @media screen {
+            main [id] { scroll-margin-top: $tb-space-4$; }
+            main .tb-arrival { background-color: $tb-highlight$; background-clip: content-box; }
+        }
+
+        /* Hold the mark from 120 to 720 ms. The text itself never fades. */
+        @keyframes tb-arrive {
+            0%, 100% { background-color: transparent; }
+            10%, 60% { background-color: $tb-highlight$; }
+        }
+
+        @media screen and (prefers-reduced-motion: no-preference) {
+            main .tb-arrival { animation: tb-arrive $tb-arrival$ linear; }
+
+            .toc-sidebar, .toc-toggle, .toc-overlay {
+                --slide: $tb-panel-out$ ease-in;
+            }
+            .toc-sidebar.active, .toc-toggle.active, .toc-overlay.active {
+                --slide: $tb-panel-in$ $tb-ease-inward$;
+            }
+            .toc-sidebar { transition: transform var(--slide), visibility var(--slide); }
+            /* The first link must be focusable in the very first frame. */
+            .toc-sidebar.active { transition: transform var(--slide); }
+            .toc-overlay { transition: opacity var(--slide), visibility var(--slide); }
+            /* Swap paper and ink together so the icon stays legible mid-slide. */
+            .toc-toggle {
+                transition: transform var(--slide), border-color $tb-feedback$ ease-out;
+            }
+            .toc-toggle path { transition: opacity $tb-feedback$ ease-out; }
+            .toc-toggle svg { transition: transform $tb-press$ ease-out; }
+            .toc-toggle:active svg { transform: scale(.9); }
+            .simple-toc a {
+                transition: background-color $tb-feedback$ ease-out, color $tb-feedback$ ease-out;
+            }
+            main a { transition: color $tb-feedback$ ease-out; }
         }
 
         @media screen and (max-width: $tb-stack$) {
@@ -227,7 +259,7 @@ $chapter_styles$
     </button>
     <div class="toc-bar" aria-hidden="true">$title$</div>
 
-    <div class="toc-sidebar" id="tocSidebar" role="navigation" aria-label="$toc_label$">
+    <div class="toc-sidebar" id="tocSidebar" role="navigation" aria-label="$toc_label$" inert>
         <h3>$toc_label$</h3>
         <div class="toc-content simple-toc">
             <!-- 目录内容将插入到这里 -->
@@ -271,14 +303,43 @@ $chapter_styles$
             expand(false);
         }
 
+        const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+
+        // Only the wide bilingual layout changes line breaks. Hit-test the
+        // gutter near the top of the viewport, even in a book of thousands of rows.
+        function readingPosition() {
+            if (!window.scrollY || getComputedStyle(overlay).display !== 'none') return;
+            const page = content.getBoundingClientRect();
+            const row = document.elementFromPoint(page.left + page.width / 2, innerHeight / 4)?.closest('.pair');
+            if (!row?.id) return;
+            const {top, height} = row.getBoundingClientRect();
+            return {id: row.id, top, height, width: page.width};
+        }
+
+        function restorePosition(position) {
+            if (!position || content.getBoundingClientRect().width === position.width) return;
+            const row = document.getElementById(position.id);
+            if (!row) return;
+            const after = row.getBoundingClientRect();
+            // A long paragraph may start several screens above the reader.
+            const hidden = Math.max(0, -position.top / position.height);
+            window.scrollBy(0, after.top - position.top + hidden * (after.height - position.height));
+        }
+
         // The CSS decides whether the open panel floats above or beside the book.
         function syncPanel() {
-            content.inert = sidebar.classList.contains('active') &&
-                            getComputedStyle(overlay).display !== 'none';
+            sidebar.inert = !sidebar.classList.contains('active');
+            content.inert = !sidebar.inert && getComputedStyle(overlay).display !== 'none';
         }
 
         let tocOpener = toggle;
-        let preservePosition = change => change();
+        // The chapter reader supplies its own position tracking, including
+        // short chapters and paragraphs clipped by a mode switch.
+        let preservePosition = change => {
+            const position = readingPosition();
+            change();
+            restorePosition(position);
+        };
         function setExpanded(open) {
             for (const button of [toggle, ...content.querySelectorAll('.tb-contents')]) {
                 button.setAttribute('aria-expanded', String(open));
@@ -312,8 +373,97 @@ $chapter_styles$
             });
         }
 
+        const jumpDuration = parseFloat('$tb-near-jump$');
+        let frame, clearMark, activeHash;
+        let marked = [];
+
+        function stopJump() {
+            if (!activeHash) return;
+            activeHash = null;
+            cancelAnimationFrame(frame);
+            clearTimeout(clearMark);
+            for (const el of marked) el.classList.remove('tb-arrival');
+            marked = [];
+        }
+
+        function markTarget(target) {
+            // A bilingual chapter link points at a row, including its white
+            // space. Mark the two headings together, not the entire spread.
+            const headings = 'h1, h2, h3, h4, h5, h6';
+            const pair = target.closest('.pair');
+            if (pair && (pair === target || target.matches(headings))) {
+                marked = [...pair.querySelectorAll(headings)];
+            }
+            if (!marked.length) marked = [target];
+            for (const el of marked) el.classList.add('tb-arrival');
+            clearMark = setTimeout(stopJump, parseFloat('$tb-arrival$'));
+        }
+
+        // Keep the row separately from the chapter reader's block index.
+        // After the sidebar closes, Back may return at another column width.
+        function recordPosition(chapter) {
+            const tbRow = content.classList.contains('tb-paged') ? null : readingPosition();
+            if (!chapter && !tbRow && !history.state?.tbRow) return;
+            try { history.replaceState({...history.state, ...chapter, tbRow}, ''); }
+            catch (_) { /* Native links still work if the browser denies history writes. */ }
+        }
+
+        function followLink(link) {
+            stopJump();
+            activeHash = link.hash;
+            const from = window.scrollY;
+            const paged = content.classList.contains('tb-paged');
+            const hasModes = !!content.querySelector('.tb-reader');
+            if (!hasModes && link.hash !== location.hash) recordPosition();
+            // Let the browser handle the hash, focus, scroll margins and
+            // history. Read its actual landing position before the next paint.
+            frame = requestAnimationFrame(start => {
+                const target = content.querySelector(':target');
+                if (!target || location.hash !== activeHash) return stopJump();
+                const distance = window.scrollY - from;
+                // Chapter switches can hide the destination until hashchange.
+                // An immediate mode change also needs the final paragraph.
+                if (paged || (hasModes && sidebar.contains(link)) ||
+                    !motion.matches || !distance || Math.abs(distance) > innerHeight) {
+                    markTarget(target);
+                    return;
+                }
+                function advance(now) {
+                    const progress = motion.matches ? Math.min(1, (now - start) / jumpDuration) : 1;
+                    window.scrollTo(0, from + distance * (1 - (1 - progress) ** 3));
+                    if (progress < 1) frame = requestAnimationFrame(advance);
+                    else markTarget(target);
+                }
+                advance(start);
+            });
+        }
+
         toggle.hidden = !sidebar.querySelector('a');
         window.addEventListener('resize', syncPanel);
+        window.addEventListener('pageshow', event => {
+            if (event.persisted || !location.hash ||
+                performance.getEntriesByType('navigation')[0]?.type !== 'navigate') return;
+            requestAnimationFrame(() => {
+                const target = content.querySelector(':target');
+                if (target && !activeHash) {
+                    activeHash = location.hash;
+                    markTarget(target);
+                }
+            });
+        });
+        for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'pagehide']) {
+            window.addEventListener(event, stopJump, {passive: true});
+        }
+        // Fragment links also fire popstate. Cancel only when leaving the
+        // current destination, including Back during a short scroll.
+        window.addEventListener('popstate', event => {
+            if (location.hash === activeHash) return;
+            stopJump();
+            const position = event.state?.tbRow;
+            if (position && !content.classList.contains('tb-paged')) {
+                requestAnimationFrame(() => restorePosition(position));
+            }
+        });
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && sidebar.classList.contains('active')) {
                 closeToc();
@@ -327,6 +477,11 @@ $chapter_styles$
             if (sidebar.classList.contains('active') && !sidebar.contains(e.target) &&
                 !toggle.contains(e.target) && !e.target.closest('.tb-contents')) {
                 closeToc();
+            }
+            const link = e.target.closest('a[href^="#"]');
+            if (link && link.hash && !link.closest('.tb-turn') && !e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey &&
+                !e.shiftKey && !e.altKey && !link.target && !link.hasAttribute('download')) {
+                followLink(link);
             }
         });
 

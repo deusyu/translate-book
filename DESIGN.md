@@ -150,6 +150,32 @@ shrink it, which would make the lettering harder to read. With scripting
 disabled or when printing, show all original pages and pairs. Size limits for
 the screen never apply to paper.
 
+## Motion in the offline readers
+
+Keep the manuscript still on load, while reading and on history traversal.
+Only the browser template uses motion. Keep it out of the shared print and
+Calibre styles. The times below live in the token registry.
+
+* The contents panel opens in 180 ms with a quick start and closes in 140 ms
+  with ease-in. Reverse from the current position on a second click. Move the
+  desktop button with the panel and leave the phone button in its corner.
+  Fade the scrim with the panel. Switch the button's ink and paper together
+  to keep its icon legible. Allow 80 ms for a press and 120 ms for feedback.
+* On wide bilingual pages, reflow once. Keep the chapter reader's saved
+  paragraph in place. Books without chapter controls use the row a quarter of
+  the way down the screen, including the visible fraction of a tall paragraph.
+  On Back, correct the saved scroll position only if the column width changed.
+* Keep the browser's link destination, history and focus. An explicit jump
+  within one viewport takes up to 200 ms. Go straight to farther destinations.
+  Keep chapter turns and contents jumps with a reading mode switch instant
+  so a mode change always sees the selected chapter. Leave 16 px above the target. Mark both headings of a
+  bilingual chapter together, or just the selected footnote or reference.
+  The pale yellow builds for 120 ms, holds for 600 ms and fades over 480 ms.
+  Reader input and Back interrupt the jump.
+* With reduced motion, switch states immediately and show a temporary,
+  still mark. Never animate the focus ring or depend on a transition ending
+  to unlock the page or take a closing panel out of keyboard navigation.
+
 ## Every frontend change
 
 1. Read this file and the [reader design skill](.agents/skills/translate-book-design/SKILL.md)

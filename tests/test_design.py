@@ -77,6 +77,8 @@ class DesignTests(unittest.TestCase):
             with self.subTest(sheet=name):
                 css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
                 self.assertNotRegex(css, literal)
+                if name in ("template.html", "reader.css", "chapters.css", "bilingual"):
+                    self.assertNotRegex(css, r"(?:\d*\.)?\d+(?:ms|s)\b")
                 self.assertNotIn("$tb-", design_tokens.expand_tokens(css))
                 self.assertNotRegex(css, r"\bline-height:\s*\d")
 
@@ -101,7 +103,10 @@ class DesignTests(unittest.TestCase):
                     self.assertIn("overflow-wrap: anywhere", html)
                     self.assertIn("@media print", html)
                     if name == "template_ebook.html":
-                        self.assertNotRegex(html, r"var\(|<script|toc-toggle")
+                        self.assertNotRegex(html, r"var\(|<script|toc-toggle|@keyframes|transition:|animation:")
+                    else:
+                        self.assertIn("prefers-reduced-motion: no-preference", html)
+                        self.assertNotIn("scroll-behavior: smooth", html)
 
     def test_text_and_controls_have_sufficient_contrast(self):
         def luminance(token):

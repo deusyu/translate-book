@@ -244,8 +244,7 @@
     // Keep native fragment navigation (including :target). A history entry
     // can have an empty or stale hash when the reader scrolled before turning.
     function remember() {
-        try { history.replaceState({...history.state, tbPosition: position()}, ''); }
-        catch (_) { /* Navigation still works without history state. */ }
+        recordPosition({tbPosition: position()});
     }
     function follow(turning, pos) {
         restored = null;
@@ -300,13 +299,6 @@
         const link = e.target.closest('a[href^="#"]');
         if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey ||
                 e.shiftKey || e.altKey || link.hasAttribute('download') || link.target) return;
-        // A long smooth scroll can outlast the next click in the contents.
-        // Let the browser handle this jump instantly, including its history.
-        if (!paged && sidebar.contains(link)) {
-            const root = document.documentElement;
-            root.style.scrollBehavior = 'auto';
-            requestAnimationFrame(() => root.style.removeProperty('scroll-behavior'));
-        }
         const turning = !!link.closest('.tb-turn');
         if (paged && link.hash === location.hash) {
             // Selecting the same fragment produces no hashchange.

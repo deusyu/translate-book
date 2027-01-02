@@ -3445,7 +3445,13 @@ class TocTests(unittest.TestCase):
 
         wide, narrow = style.split("@media screen and (max-width: 768px)")
         panel = px(wide, ".toc-sidebar", "width")
-        button_left = px(wide, ".toc-toggle.active", "left")
+        # The button travels with the panel on the compositor. Verify that its
+        # translated resting position includes the original inset exactly once.
+        shift = re.search(r"\.toc-toggle\.active\s*\{\s*transform:\s*translate\("
+                          r"calc\((\d+)px - (\d+)px\), -50%\)", wide)
+        self.assertIsNotNone(shift)
+        button_left, inset = map(int, shift.groups())
+        self.assertEqual(inset, px(wide, ".toc-toggle", "left"))
         self.assertGreaterEqual(button_left, panel)
         self.assertLessEqual(button_left + px(wide, ".toc-toggle", "width"), 769)
 
